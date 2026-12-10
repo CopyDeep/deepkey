@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.1.0-007AFF" alt="v1.1.0">
+  <img src="https://img.shields.io/badge/version-v1.1.2-007AFF" alt="v1.1.2">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| **当前版本** | `v1.1.0 (261210)` |
+| **当前版本** | `v1.1.2` |
 | **包名** | `com.copydeep.deepkey` |
 | **系统支持** | Android 9+（`minSdk 28` / `targetSdk 36`） |
 | **架构支持** | `arm64-v8a`（现代 64 位 Android 设备） |
@@ -42,7 +42,7 @@
 
 ### 交互与高频手势
 - **地球键与功能菜单**：双语启用时点按切换语言；长按呼出三行胶囊菜单（剪切板 / 表情 / 收起），支持右滑离轨取消。
-- **空格长按轨迹板**：长按空格精细移动光标，内置横竖屏步距调优、边界防焦点逃逸（空框与首尾不失焦）、按字素簇跳过多码点 Emoji，拖动期间冻结自动大写防 Shift 闪烁。
+- **空格长按轨迹板**：长按空格精细移动光标，内置横竖屏步距调优、边界防焦点逃逸（空框与首尾不失焦）、按字素簇跳过多码点 Emoji；激活瞬间同步渐隐候选栏（英文保留竖分割线）并冻结自动大写与候选重算，松手后按最终光标位置恢复计算。
 - **完整修饰键与长按拓展**：支持 Shift 单击 / 双击大写锁定 / 双指和弦 / 斜滑、`123 / #+= / ABC` 临时切页滑选与和弦、退格加速连发（整组删除复杂 Emoji），以及全平面统一长按拓展字符与下滑取消。
 - **状态保持**：同一输入框横竖屏旋转自动保留平面、表情分类与位置、剪切板页签、Shift/Caps 与颜文字条。
 
@@ -65,11 +65,11 @@
 
 ## 安装与启用
 
-1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.1.0-arm64-v8a-release.apk`）。
+1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.1.2-arm64-v8a-release.apk`）。
 2. 安装后打开 **DeepKey**，点击 **启用键盘** 在系统设置中勾选 DeepKey，并在输入法切换器中设为当前输入法。
 3. 使用 `adb` 安装（部分 ROM 如 ColorOS 需关闭 streaming install）：
    ```bash
-   adb install --no-streaming -r dist/deepkey-v1.1.0-arm64-v8a-release.apk
+   adb install --no-streaming -r dist/deepkey-v1.1.2-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```
@@ -94,7 +94,7 @@
 tools/build-apk.sh
 ```
 
-连接已解锁的 Android 真机后，可运行仪器测试（常规 128 项，另有按需预编译测试 1 项）：
+连接已解锁的 Android 真机后，可运行仪器测试（常规 130 项，另有按需预编译测试 1 项）：
 ```bash
 ./gradlew :app:connectedDebugAndroidTest --console=plain
 ```

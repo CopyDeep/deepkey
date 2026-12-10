@@ -1034,6 +1034,7 @@ class KeyboardView @JvmOverloads constructor(
             if (suggestionBarVisible) {
                 val barHeight = metrics.suggestionBarHeightPx
                 if (barHeight > 0f) {
+                    val stripContentAlpha = 1f - trackpadFade.progress.coerceIn(0f, 1f)
                     // A Chinese candidate strip or the kaomoji list: both use
                     // the same scrollable strip and expandable panel layout.
                     if (stripMode.isScrollable) {
@@ -1048,6 +1049,7 @@ class KeyboardView @JvmOverloads constructor(
                             pressedIndex = candidates.pressedSuggestion,
                             scrollPx = candidates.stripScrollPx,
                             chevronPressed = candidates.chineseExpandPressed,
+                            contentAlpha = stripContentAlpha,
                         )
                     } else {
                         stripPainter.drawQuickType(
@@ -1060,6 +1062,7 @@ class KeyboardView @JvmOverloads constructor(
                             previousSuggestions = quickTypeFade.previousSuggestions,
                             fadeSnappedSlot = quickTypeFade.snappedSlot,
                             fadeProgress = quickTypeFade.progress,
+                            contentAlpha = stripContentAlpha,
                         )
                     }
                 }
@@ -1111,6 +1114,8 @@ class KeyboardView @JvmOverloads constructor(
     internal fun returnActionForTest(): Boolean = returnAction
 
     internal fun isQuickTypeFadeActiveForTest(): Boolean = quickTypeFade.isActive
+
+    internal fun trackpadFadeProgressForTest(): Float = trackpadFade.progress
 
     internal fun onTrackpadEnded() {
         listener?.onTrackpadEnded()

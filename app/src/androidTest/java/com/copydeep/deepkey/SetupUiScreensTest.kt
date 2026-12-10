@@ -53,9 +53,9 @@ class SetupUiScreensTest {
                         activity.findViewById<TextView>(R.id.brand_wordmark_tail).text.toString(),
                     )
                     val aboutVersion = activity.findViewById<TextView>(R.id.about_version_value)
-                    assertTrue(aboutVersion.text.toString().startsWith("v"))
-                    assertTrue(
-                        aboutVersion.text.toString().endsWith("(${activity.getString(R.string.app_build_date)})"),
+                    assertEquals(
+                        "v${IosScreenChrome.appVersionName(activity)}",
+                        aboutVersion.text.toString(),
                     )
 
                     assertNotNull(activity.findViewById<View>(R.id.author_info))
@@ -162,6 +162,10 @@ class SetupUiScreensTest {
                         dialog.findViewById<TextView>(R.id.author_value_email).text.toString(),
                     )
                     assertEquals(
+                        activity.getString(R.string.author_info_github_value),
+                        dialog.findViewById<TextView>(R.id.author_value_github).text.toString(),
+                    )
+                    assertEquals(
                         activity.getString(R.string.author_info_bilibili_value),
                         dialog.findViewById<TextView>(R.id.author_value_bilibili).text.toString(),
                     )
@@ -170,12 +174,22 @@ class SetupUiScreensTest {
                         dialog.findViewById<TextView>(R.id.author_value_note).text.toString(),
                     )
 
+                    val githubRow = dialog.findViewById<View>(R.id.author_row_github)
+                    assertFalse("display-only row should not be clickable", githubRow.isClickable)
+                    assertTrue("row should support long-press copy", githubRow.isLongClickable)
+                    assertTrue(githubRow.performLongClick())
+
+                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    assertEquals(
+                        activity.getString(R.string.author_info_github_value),
+                        clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
+                    )
+
                     val emailRow = dialog.findViewById<View>(R.id.author_row_email)
                     assertFalse("display-only row should not be clickable", emailRow.isClickable)
                     assertTrue("row should support long-press copy", emailRow.isLongClickable)
                     assertTrue(emailRow.performLongClick())
 
-                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     assertEquals(
                         activity.getString(R.string.author_info_email_value),
                         clipboard.primaryClip?.getItemAt(0)?.text?.toString(),

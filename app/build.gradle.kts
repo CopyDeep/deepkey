@@ -43,15 +43,10 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = libs.versions.appVersionCode.get().toInt()
         versionName = libs.versions.appVersionName.get()
-        resValue("string", "app_build_date", libs.versions.appBuildDate.get())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
         }
-    }
-
-    buildFeatures {
-        resValues = true
     }
 
     bundle {

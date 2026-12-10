@@ -38,6 +38,12 @@ internal object AuthorInfoDialog {
         )
         bindLongPressCopy(
             view = view,
+            rowId = R.id.author_row_github,
+            labelRes = R.string.author_info_github_label,
+            valueRes = R.string.author_info_github_value,
+        )
+        bindLongPressCopy(
+            view = view,
             rowId = R.id.author_row_bilibili,
             labelRes = R.string.author_info_bilibili_label,
             valueRes = R.string.author_info_bilibili_value,

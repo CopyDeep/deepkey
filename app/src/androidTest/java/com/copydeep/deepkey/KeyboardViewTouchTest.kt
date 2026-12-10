@@ -9,9 +9,15 @@ import android.text.InputType
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.copydeep.deepkey.ime.InputSession
+import com.copydeep.deepkey.ime.SuggestionCoordinator
+import com.copydeep.deepkey.ime.chinese.PendingChineseEngine
+import com.copydeep.deepkey.ime.prediction.AssetLexicon
+import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.keyboard.AccentRows
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeySpec
@@ -1565,6 +1571,254 @@ class KeyboardViewTouchTest {
         send(0, space, MotionEvent.ACTION_UP)
         assertEquals(1, spaceCount)
         assertEquals(1, trackpadEnds)
+    }
+
+    @Test
+    fun spaceTrackpadFadesQuickTypeTextWhileKeepingDividers() {
+        for (theme in listOf(KeyboardTheme.Light, KeyboardTheme.Dark)) {
+            onMain {
+                view.theme = theme
+                view.setInputMode(InputMode.ENGLISH)
+                view.setSuggestionBarVisible(true)
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                view.layout(0, 0, metrics.widthPx, view.measuredHeight)
+                view.setSuggestions(listOf("Hello", "World", "Today"))
+            }
+            val bar = onMain { view.metrics }
+            val cellWidth = bar.contentWidthPx / 3f
+            val pillTop = bar.strip.quickTypeHighlightTopInsetPx
+            val pillBottom = bar.suggestionBarHeightPx - bar.strip.quickTypeHighlightBottomInsetPx
+            val contentMidY = ((pillTop + pillBottom) / 2f).toInt()
+            val div1X = (bar.contentLeftPx + cellWidth).toInt()
+            val div2X = (bar.contentLeftPx + 2f * cellWidth).toInt()
+            val barHeightInt = bar.suggestionBarHeightPx.toInt()
+            val spaceKey = KeyboardLayout.rows(Plane.LETTERS, InputMode.ENGLISH)
+                .flatten()
+                .first { it.id == "space" }
+            val space = Point(
+                x = bar.contentLeftPx + (spaceKey.xRef + spaceKey.widthRef / 2f) * bar.scaleX,
+                y = bar.keyAreaTopPx + (spaceKey.row + 0.5f) * bar.rowPitchPx,
+            )
+
+            // Before trackpad: every QuickType slot draws ink and both dividers exist.
+            val beforeBmp = renderViewBitmap()
+            try {
+                for (col in 0..2) {
+                    assertTrue(
+                        "col $col text missing before trackpad",
+                        hasNonBackgroundInRect(
+                            beforeBmp,
+                            (bar.contentLeftPx + col * cellWidth + 6f).toInt(),
+                            4,
+                            (bar.contentLeftPx + (col + 1) * cellWidth - 6f).toInt(),
+                            barHeightInt - 4,
+                            theme.background,
+                        ),
+                    )
+                }
+                assertTrue(hasColorInXBand(beforeBmp, div1X, contentMidY, theme.suggestionDivider))
+                assertTrue(hasColorInXBand(beforeBmp, div2X, contentMidY, theme.suggestionDivider))
+            } finally {
+                beforeBmp.recycle()
+            }
+
+            // Activate trackpad and let the 140ms fade complete.
+            send(0, space, MotionEvent.ACTION_DOWN)
+            waitForLongPress()
+            waitForTrackpadFade(target = 1f)
+
+            val activeBmp = renderViewBitmap()
+            try {
+                for (col in 0..2) {
+                    assertFalse(
+                        "col $col text should fade out while trackpad is active",
+                        hasNonBackgroundInRect(
+                            activeBmp,
+                            (bar.contentLeftPx + col * cellWidth + 6f).toInt(),
+                            4,
+                            (bar.contentLeftPx + (col + 1) * cellWidth - 6f).toInt(),
+                            barHeightInt - 4,
+                            theme.background,
+                        ),
+                    )
+                }
+                assertTrue(
+                    "divider 1 must remain visible while trackpad is active",
+                    hasColorInXBand(activeBmp, div1X, contentMidY, theme.suggestionDivider),
+                )
+                assertTrue(
+                    "divider 2 must remain visible while trackpad is active",
+                    hasColorInXBand(activeBmp, div2X, contentMidY, theme.suggestionDivider),
+                )
+            } finally {
+                activeBmp.recycle()
+            }
+
+            // Release trackpad and let the 140ms fade restore the labels.
+            send(0, space, MotionEvent.ACTION_UP)
+            waitForTrackpadFade(target = 0f)
+
+            val afterBmp = renderViewBitmap()
+            try {
+                for (col in 0..2) {
+                    assertTrue(
+                        "col $col text should fade back in after trackpad ends",
+                        hasNonBackgroundInRect(
+                            afterBmp,
+                            (bar.contentLeftPx + col * cellWidth + 6f).toInt(),
+                            4,
+                            (bar.contentLeftPx + (col + 1) * cellWidth - 6f).toInt(),
+                            barHeightInt - 4,
+                            theme.background,
+                        ),
+                    )
+                }
+            } finally {
+                afterBmp.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun spaceTrackpadFadesChineseStripAndDefersSuggestionRefresh() {
+        onMain {
+            view.theme = KeyboardTheme.Dark
+            view.setInputMode(InputMode.CHINESE_PINYIN)
+            view.setSuggestionBarVisible(true)
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            view.layout(0, 0, metrics.widthPx, view.measuredHeight)
+            view.setChineseCandidates(listOf("你好", "泥嚎", "拟好"))
+        }
+        val bar = onMain { view.metrics }
+        val barHeightInt = bar.suggestionBarHeightPx.toInt()
+        val spaceKey = KeyboardLayout.rows(Plane.LETTERS, InputMode.CHINESE_PINYIN)
+            .flatten()
+            .first { it.id == "space" }
+        val space = Point(
+            x = bar.contentLeftPx + (spaceKey.xRef + spaceKey.widthRef / 2f) * bar.scaleX,
+            y = bar.keyAreaTopPx + (spaceKey.row + 0.5f) * bar.rowPitchPx,
+        )
+
+        val beforeBmp = renderViewBitmap()
+        try {
+            assertTrue(
+                "Chinese candidate strip should draw text/highlight/chevron before trackpad",
+                hasNonBackgroundInRect(
+                    beforeBmp,
+                    bar.contentLeftPx.toInt(),
+                    2,
+                    (bar.contentLeftPx + bar.contentWidthPx).toInt() - 1,
+                    barHeightInt - 2,
+                    KeyboardTheme.Dark.background,
+                ),
+            )
+        } finally {
+            beforeBmp.recycle()
+        }
+
+        // Activate trackpad: candidate text, primary pill, and chevron must all fade completely.
+        send(0, space, MotionEvent.ACTION_DOWN)
+        waitForLongPress()
+        waitForTrackpadFade(target = 1f)
+
+        val activeBmp = renderViewBitmap()
+        try {
+            assertFalse(
+                "Chinese candidate strip must be completely clear once trackpad fade completes",
+                hasNonBackgroundInRect(
+                    activeBmp,
+                    bar.contentLeftPx.toInt(),
+                    2,
+                    (bar.contentLeftPx + bar.contentWidthPx).toInt() - 1,
+                    barHeightInt - 2,
+                    KeyboardTheme.Dark.background,
+                ),
+            )
+        } finally {
+            activeBmp.recycle()
+        }
+
+        // Verify SuggestionCoordinator performs zero getTextBeforeCursor IPCs while trackpad is active.
+        var beforeCalls = 0
+        var fakeTextBefore = "hel"
+        val fakeIc = object : BaseInputConnection(view, false) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
+                beforeCalls++
+                return fakeTextBefore
+            }
+        }
+        val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+        val session = InputSession(
+            EnglishPredictor(AssetLexicon.load(context)),
+            PendingChineseEngine(),
+        ).apply { updateEditorPolicy(info) }
+        val coordinator = SuggestionCoordinator(
+            viewProvider = { view },
+            sessionProvider = { session },
+            editorInfoProvider = { info },
+            inputModeProvider = { InputMode.ENGLISH },
+            connectionProvider = { fakeIc },
+        )
+
+        onMain {
+            assertTrue(view.isTrackpadActive)
+            coordinator.refresh()
+            assertEquals(
+                "SuggestionCoordinator must skip context reads while trackpad is active",
+                0,
+                beforeCalls,
+            )
+        }
+
+        // Releasing trackpad restores the strip and allows refresh to recompute at the final cursor.
+        send(0, space, MotionEvent.ACTION_UP)
+        waitForTrackpadFade(target = 0f)
+        onMain {
+            view.setInputMode(InputMode.ENGLISH)
+            fakeTextBefore = "wor"
+            coordinator.refresh()
+            assertTrue(
+                "SuggestionCoordinator should recompute once trackpad ends",
+                beforeCalls > 0,
+            )
+        }
+        session.close()
+    }
+
+    private fun waitForTrackpadFade(target: Float) {
+        val deadline = SystemClock.uptimeMillis() + 600L
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (onMain { view.trackpadFadeProgressForTest() == target }) return
+            SystemClock.sleep(16)
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        assertEquals(target, onMain { view.trackpadFadeProgressForTest() }, 0.001f)
+    }
+
+    private fun hasNonBackgroundInRect(
+        bitmap: Bitmap,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        backgroundColor: Int,
+    ): Boolean {
+        val x0 = left.coerceIn(0, bitmap.width - 1)
+        val x1 = right.coerceIn(0, bitmap.width - 1)
+        val y0 = top.coerceIn(0, bitmap.height - 1)
+        val y1 = bottom.coerceIn(0, bitmap.height - 1)
+        for (y in y0..y1) {
+            for (x in x0..x1) {
+                if (bitmap.getPixel(x, y) != backgroundColor) return true
+            }
+        }
+        return false
     }
 
     @Test

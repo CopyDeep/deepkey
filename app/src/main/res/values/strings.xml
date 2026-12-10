@@ -6,7 +6,7 @@
 
     <string name="subpage_back">‹ Back</string>
 
-    <string name="app_version_badge">v%1$s (%2$s)</string>
+    <string name="app_version_badge">v%1$s</string>
     <string name="app_intro">Light, offline, iOS-style Android keyboard.</string>
     <string name="about_version_label">Version</string>
     <string name="about_license_label">License</string>
@@ -230,6 +230,8 @@
     <string name="author_info_name_value">CopyDeep</string>
     <string name="author_info_email_label">Email</string>
     <string name="author_info_email_value">realchiny57733@icloud.com</string>
+    <string name="author_info_github_label">GitHub</string>
+    <string name="author_info_github_value">https://github.com/CopyDeep</string>
     <string name="author_info_bilibili_label">Bilibili</string>
     <string name="author_info_bilibili_value">https://space.bilibili.com/44988197</string>
     <string name="author_info_note_label">Author\'s Note</string>

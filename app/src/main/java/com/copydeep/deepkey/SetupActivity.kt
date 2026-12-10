@@ -55,7 +55,6 @@ class SetupActivity : AppLocaleActivity() {
         findViewById<TextView>(R.id.about_version_value).text = getString(
             R.string.app_version_badge,
             IosScreenChrome.appVersionName(this),
-            getString(R.string.app_build_date),
         )
 
         findViewById<View>(R.id.author_info).setOnClickListener {

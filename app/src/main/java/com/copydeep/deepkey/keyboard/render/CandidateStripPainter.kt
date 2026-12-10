@@ -1,6 +1,7 @@
 package com.copydeep.deepkey.keyboard.render
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
@@ -11,6 +12,7 @@ import com.copydeep.deepkey.keyboard.layout.ChineseStripLayout
 import com.copydeep.deepkey.keyboard.layout.QuickTypeStripLayout
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Draws the collapsed candidate bar: three QuickType cells or the variable
@@ -30,10 +32,12 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         previousSuggestions: List<String> = emptyList(),
         fadeSnappedSlot: Int = -1,
         fadeProgress: Float = 1f,
+        contentAlpha: Float = 1f,
     ) {
         val contentLeft = metrics.contentLeftPx
         val cellWidth = QuickTypeStripLayout.cellWidth(metrics.contentWidthPx)
         if (cellWidth <= 0f) return
+        val alphaScale = contentAlpha.coerceIn(0f, 1f)
 
         val pillTop = metrics.strip.quickTypeHighlightTopInsetPx
         val pillBottom = max(pillTop, barHeight - metrics.strip.quickTypeHighlightBottomInsetPx)
@@ -79,6 +83,10 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             )
         }
 
+        // Keep the two QuickType dividers visible even while trackpad fades
+        // suggestion text out; skip all text measurement and drawing once fully faded.
+        if (alphaScale <= 0f) return
+
         val fading = fadeProgress < 1f && previousSuggestions.isNotEmpty()
         val slotCount = if (fading) {
             min(3, max(suggestions.size, previousSuggestions.size))
@@ -93,6 +101,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         val baseline = contentCenterY - (fm.ascent + fm.descent) / 2f
         val inset = metrics.strip.quickTypeTextInsetPx
         val maxCellTextWidth = max(0f, cellWidth - 2f * inset)
+        val steadyAlpha = (alphaScale * 255f).roundToInt().coerceIn(0, 255)
         for (i in 0 until slotCount) {
             val left = QuickTypeStripLayout.cellLeft(i, contentLeft, cellWidth)
             val nextLabel = suggestions.getOrNull(i).orEmpty()
@@ -101,16 +110,16 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             canvas.save()
             canvas.clipRect(left + inset, 0f, left + cellWidth - inset, barHeight)
             if (animateSlot) {
-                val outAlpha = ((1f - fadeProgress) * 255f).toInt().coerceIn(0, 255)
-                val inAlpha = (fadeProgress * 255f).toInt().coerceIn(0, 255)
+                val outAlpha = ((1f - fadeProgress) * alphaScale * 255f).roundToInt().coerceIn(0, 255)
+                val inAlpha = (fadeProgress * alphaScale * 255f).roundToInt().coerceIn(0, 255)
                 if (outAlpha > 0 && prevLabel.isNotEmpty()) {
                     drawQuickTypeLabel(canvas, prevLabel, left, cellWidth, maxCellTextWidth, baseline, outAlpha)
                 }
                 if (inAlpha > 0 && nextLabel.isNotEmpty()) {
                     drawQuickTypeLabel(canvas, nextLabel, left, cellWidth, maxCellTextWidth, baseline, inAlpha)
                 }
-            } else if (nextLabel.isNotEmpty()) {
-                drawQuickTypeLabel(canvas, nextLabel, left, cellWidth, maxCellTextWidth, baseline, 255)
+            } else if (steadyAlpha > 0 && nextLabel.isNotEmpty()) {
+                drawQuickTypeLabel(canvas, nextLabel, left, cellWidth, maxCellTextWidth, baseline, steadyAlpha)
             }
             canvas.restore()
         }
@@ -143,7 +152,12 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         pressedIndex: Int,
         scrollPx: Float,
         chevronPressed: Boolean,
+        contentAlpha: Float = 1f,
     ) {
+        val alphaScale = contentAlpha.coerceIn(0f, 1f)
+        val textAlpha = (alphaScale * 255f).roundToInt().coerceIn(0, 255)
+        if (textAlpha == 0) return
+
         val contentLeft = metrics.contentLeftPx
         val contentRight = contentLeft +
             max(0f, metrics.contentWidthPx - metrics.strip.expandWidthPx)
@@ -163,6 +177,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
                 scrollPx = scrollPx,
                 barHeight = barHeight,
                 color = theme.candidateSelected,
+                alphaScale = alphaScale,
             )
         }
         // Pressing the already-selected primary candidate keeps its appearance
@@ -176,6 +191,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
                 scrollPx = scrollPx,
                 barHeight = barHeight,
                 color = theme.candidateSelected,
+                alphaScale = alphaScale,
             )
         }
 
@@ -190,7 +206,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             canvas.save()
             canvas.clipRect(max(contentLeft, left), 0f, min(contentRight, right), barHeight)
             paints.text.color = theme.text
-            paints.text.alpha = 255
+            paints.text.alpha = textAlpha
             val x = KeyboardText.inkCenteredX(
                 paints.text,
                 label,
@@ -201,6 +217,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             canvas.drawText(label, x, baseline, paints.text)
             canvas.restore()
         }
+        paints.text.alpha = 255
         canvas.restore()
 
         if (suggestions.isNotEmpty()) {
@@ -213,6 +230,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
                 centerY = barHeight / 2f,
                 up = false,
                 pressed = chevronPressed,
+                contentAlpha = alphaScale,
             )
         }
     }
@@ -225,17 +243,22 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         centerY: Float,
         up: Boolean,
         pressed: Boolean,
+        contentAlpha: Float = 1f,
     ) {
+        val alphaScale = contentAlpha.coerceIn(0f, 1f)
+        if (alphaScale <= 0f) return
         if (pressed) {
             val maxSide = min(
                 min(metrics.suggestionBarHeightPx, metrics.panel.rowHeightPx),
                 metrics.strip.expandWidthPx,
             ) - 2f * metrics.strip.chevronPressedMarginPx
             val size = min(metrics.panel.chevronPressedSizePx, maxSide)
-            if (size > 0f) {
+            val fillAlpha = scaledAlpha(theme.pressOverlay, alphaScale)
+            if (size > 0f && fillAlpha > 0) {
                 val half = size / 2f
                 paints.fill.style = Paint.Style.FILL
                 paints.fill.color = theme.pressOverlay
+                paints.fill.alpha = fillAlpha
                 val highlight = metrics.appearance.candidateHighlight
                 KeyShapePaths.buildSquircleRect(
                     path = paints.capPath,
@@ -250,17 +273,19 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             }
         }
         val size = metrics.strip.chevronHalfSizePx
-        if (size <= 0f) return
+        val iconAlpha = scaledAlpha(theme.text, alphaScale)
+        if (size <= 0f || iconAlpha <= 0) return
         val direction = if (up) -1f else 1f
         paints.iconPath.reset()
         paints.iconPath.moveTo(centerX - size, centerY - direction * size * 0.55f)
         paints.iconPath.lineTo(centerX, centerY + direction * size * 0.55f)
         paints.iconPath.lineTo(centerX + size, centerY - direction * size * 0.55f)
         paints.icon.color = theme.text
-        paints.icon.alpha = 255
+        paints.icon.alpha = iconAlpha
         paints.icon.style = Paint.Style.STROKE
         paints.icon.strokeWidth = max(1f, metrics.strip.chevronStrokePx)
         canvas.drawPath(paints.iconPath, paints.icon)
+        paints.icon.alpha = 255
     }
 
     private fun drawChineseCellSquircle(
@@ -271,7 +296,10 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         scrollPx: Float,
         barHeight: Float,
         color: Int,
+        alphaScale: Float,
     ) {
+        val fillAlpha = scaledAlpha(color, alphaScale)
+        if (fillAlpha <= 0) return
         val left = layout.cellLeft(index, scrollPx)
         val inset = metrics.strip.selectedInsetPx
         val rect = selectionRect.apply {
@@ -279,6 +307,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         }
         paints.fill.style = Paint.Style.FILL
         paints.fill.color = color
+        paints.fill.alpha = fillAlpha
         val highlight = metrics.appearance.candidateHighlight
         KeyShapePaths.buildSquircleRect(
             path = paints.capPath,
@@ -288,6 +317,9 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
         )
         canvas.drawPath(paints.capPath, paints.fill)
     }
+
+    private fun scaledAlpha(color: Int, scale: Float): Int =
+        (Color.alpha(color) * scale).roundToInt().coerceIn(0, 255)
 
     private fun prepareText(metrics: KeyboardMetrics, chinese: Boolean) {
         paints.text.typeface = paints.typefaceCandidate

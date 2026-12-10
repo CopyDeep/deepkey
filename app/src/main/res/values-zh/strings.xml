@@ -6,7 +6,7 @@
 
     <string name="subpage_back">‹ 返回</string>
 
-    <string name="app_version_badge">v%1$s (%2$s)</string>
+    <string name="app_version_badge">v%1$s</string>
     <string name="app_intro">一款轻量、离线、iOS 风格的 Android 键盘。</string>
     <string name="about_version_label">版本信息</string>
     <string name="about_license_label">开源协议</string>
@@ -220,6 +220,8 @@
     <string name="author_info_name_value">CopyDeep</string>
     <string name="author_info_email_label">邮箱</string>
     <string name="author_info_email_value">realchiny57733@icloud.com</string>
+    <string name="author_info_github_label">GitHub</string>
+    <string name="author_info_github_value">https://github.com/CopyDeep</string>
     <string name="author_info_bilibili_label">哔哩哔哩</string>
     <string name="author_info_bilibili_value">https://space.bilibili.com/44988197</string>
     <string name="author_info_note_label">作者寄语</string>

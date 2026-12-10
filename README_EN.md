@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.1.0-007AFF" alt="v1.1.0">
+  <img src="https://img.shields.io/badge/version-v1.1.2-007AFF" alt="v1.1.2">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) featuring a 
 
 | Item | Details |
 |---|---|
-| **Version** | `v1.1.0 (261210)` |
+| **Version** | `v1.1.2` |
 | **Package** | `com.copydeep.deepkey` |
 | **Android Support** | Android 9+ (`minSdk 28` / `targetSdk 36`) |
 | **ABI** | `arm64-v8a` (64-bit Android devices) |
@@ -42,7 +42,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) featuring a 
 
 ### Gestures & Ergonomics
 - **Globe Key & Menu**: Tap to toggle between enabled languages; long-press to open the 3-row floating menu (Clipboard / Emoji / Hide) with off-axis drag-to-cancel.
-- **Spacebar Trackpad**: Long-press Space to glide the cursor with portrait/landscape-tuned steps, boundary clamping (prevents Android focus escape in empty fields or at text edges), grapheme-cluster stepping across multi-codepoint emoji, and deferred AutoCaps so Shift never flickers mid-drag.
+- **Spacebar Trackpad**: Long-press Space to glide the cursor with portrait/landscape-tuned steps, boundary clamping (prevents Android focus escape in empty fields or at text edges), grapheme-cluster stepping across multi-codepoint emoji; fades the candidate strip on activation (keeping English dividers) while deferring AutoCaps and candidate recomputation until release.
 - **Modifiers & Extended Characters**: Single-tap Shift, double-tap Caps Lock, Shift chord/slide, temporary `123 / #+= / ABC` slide & chord, accelerating Backspace repeat (deletes full emoji clusters), and unified long-press accent/symbol popups with downward drag-to-cancel.
 - **Orientation Continuity**: Preserves active plane, emoji category/position, clipboard tab, Shift/Caps state, and kaomoji strip across screen rotations in the same field.
 
@@ -65,11 +65,11 @@ A minimalist, 100% offline native Android Input Method Editor (IME) featuring a 
 
 ## Installation & Setup
 
-1. Download the latest APK from [Releases](https://github.com/CopyDeep/deepkey/releases) (`deepkey-v1.1.0-arm64-v8a-release.apk`).
+1. Download the latest APK from [Releases](https://github.com/CopyDeep/deepkey/releases) (`deepkey-v1.1.2-arm64-v8a-release.apk`).
 2. Open **DeepKey**, tap **Enable Keyboard** in Android Settings, and select DeepKey in the input method picker.
 3. Optional `adb` install (`--no-streaming` is required on some OEM ROMs such as ColorOS):
    ```bash
-   adb install --no-streaming -r dist/deepkey-v1.1.0-arm64-v8a-release.apk
+   adb install --no-streaming -r dist/deepkey-v1.1.2-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```
@@ -94,7 +94,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) featuring a 
 tools/build-apk.sh
 ```
 
-With an unlocked Android device connected, run instrumentation tests (128 regular tests + 1 on-demand prebuild test):
+With an unlocked Android device connected, run instrumentation tests (130 regular tests + 1 on-demand prebuild test):
 ```bash
 ./gradlew :app:connectedDebugAndroidTest --console=plain
 ```

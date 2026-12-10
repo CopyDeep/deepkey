@@ -41,14 +41,22 @@ class SuggestionCoordinator(
         val session = sessionProvider()
         val chinese = inputModeProvider().isChinese
 
+        // While the spacebar trackpad is active, freeze AutoCaps and defer all
+        // candidate prediction until release (onTrackpadEnded) so the strip
+        // fades quietly and avoids per-step IPCs. Still sync composing/Return
+        // state in case cursor movement just committed pending pinyin.
+        if (view.isTrackpadActive) {
+            val composing = chinese && info != null && session?.chineseComposing != null
+            view.setChineseComposing(composing)
+            updateReturnKey(info, view)
+            return
+        }
+
         // Fetch text-before-cursor at most once per refresh and share it
         // between AutoCaps and English QuickType (halving per-keystroke IPCs).
-        // Defer AutoCaps while the spacebar trackpad is active so Shift never
-        // flashes when the cursor sweeps past a sentence start mid-drag.
         val englishEligible = !chinese && info != null &&
             SuggestionEligibility.showsSuggestions(info.inputType)
-        val allowAutoCaps = refreshAutoCaps && !view.isTrackpadActive
-        val needAutoCaps = allowAutoCaps && !chinese && info != null
+        val needAutoCaps = refreshAutoCaps && !chinese && info != null
         val needEnglishContext = englishEligible && session != null
         val sharedBefore: CharSequence? = if (needAutoCaps || needEnglishContext) {
             val chars = when {
@@ -62,7 +70,7 @@ class SuggestionCoordinator(
             null
         }
 
-        if (allowAutoCaps) {
+        if (refreshAutoCaps) {
             if (chinese) {
                 view.setAutoCaps(false)
             } else if (info != null && sharedBefore != null) {
