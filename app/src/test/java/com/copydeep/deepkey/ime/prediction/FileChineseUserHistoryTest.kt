@@ -1,0 +1,138 @@
+package com.copydeep.deepkey.ime.prediction
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FileChineseUserHistoryTest {
+
+    @Test
+    fun persistsStartersAndPairsWithFrequencyAndRecencyOrdering() {
+        val dir = Files.createTempDirectory("zh-history-test").toFile()
+        try {
+            val file = File(dir, "zh_history.tsv")
+            var now = 1_000L
+            val history = FileChineseUserHistory.load(file) { now }
+
+            history.recordStarter("报价")
+            now += 10
+            history.recordStarter("在吗")
+            now += 10
+            history.recordStarter("报价")
+            now += 10
+            // Non-CJK or overlong strings are silently ignored.
+            history.recordStarter("hello")
+            history.recordStarter("一二三四五")
+
+            history.recordPair("今天", "爬山")
+            now += 10
+            history.recordPair("今天", "加班")
+            now += 10
+            history.recordPair("今天", "加班")
+            history.recordPair("一二三四", "超长前词")
+            history.close()
+
+            assertTrue(file.isFile)
+            val reloaded = FileChineseUserHistory.load(file) { now }
+            assertEquals(
+                listOf(ChineseHistoryEntry("报价", 2), ChineseHistoryEntry("在吗", 1)),
+                reloaded.starters(10),
+            )
+            assertEquals(
+                listOf(ChineseHistoryEntry("加班", 2), ChineseHistoryEntry("爬山", 1)),
+                reloaded.continuations("今天", 10),
+            )
+
+            val snap = FileChineseUserHistory.readSnapshot(file)
+            assertEquals(listOf("报价" to 2, "在吗" to 1), snap.starters)
+            assertEquals(
+                listOf(Triple("今天", "加班", 2), Triple("今天", "爬山", 1)),
+                snap.bigrams,
+            )
+
+            assertTrue(reloaded.clearAndConfirm())
+            assertFalse(file.exists())
+            assertTrue(reloaded.snapshot().isEmpty)
+            reloaded.close()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearBeforeAsyncHydrationPreventsStaleDiskResurrection() {
+        val dir = Files.createTempDirectory("zh-history-race").toFile()
+        try {
+            val file = File(dir, "zh_history.tsv")
+            val seed = FileChineseUserHistory.load(file) { 100L }
+            seed.recordStarter("报价")
+            seed.recordPair("今天", "加班")
+            seed.close()
+
+            val pending = mutableListOf<Runnable>()
+            val history = FileChineseUserHistory.loadAsync(file, executor = { pending += it })
+            // User clears before background hydration runs.
+            assertTrue(history.clearAndConfirm())
+            pending.forEach(Runnable::run)
+
+            assertTrue(history.snapshot().isEmpty)
+            assertFalse(file.exists())
+            history.close()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun learningTrackerCapturesConsecutiveCommitsAndRejectsCursorJumps() {
+        val recordedStarters = mutableListOf<String>()
+        val recordedPairs = mutableListOf<Pair<String, String>>()
+        val fakeHistory = object : ChineseUserHistory {
+            override fun recordStarter(word: String) {
+                recordedStarters += word
+            }
+
+            override fun recordPair(previous: String, next: String) {
+                recordedPairs += previous to next
+            }
+        }
+        val tracker = ChineseLearningTracker(
+            history = fakeHistory,
+            matchedHeadProvider = { before ->
+                if (before?.endsWith("手机") == true) "手机" else null
+            },
+        )
+
+        // 1. Empty field -> records starter "报价".
+        tracker.onChineseCommitted("报价", "", fromPrediction = false, learningAllowed = true)
+        assertEquals(listOf("报价"), recordedStarters)
+        assertTrue(recordedPairs.isEmpty())
+
+        // 2. Consecutive pinyin commit -> records ("报价" -> "单").
+        tracker.onChineseCommitted("单", "报价", fromPrediction = false, learningAllowed = true)
+        assertEquals(listOf("报价" to "单"), recordedPairs)
+
+        // 3. Cursor jumped elsewhere (context does not end with "单") -> normal pinyin commit
+        // must NOT guess a broken pair.
+        tracker.onChineseCommitted("早", "今", fromPrediction = false, learningAllowed = true)
+        assertEquals(listOf("报价" to "单"), recordedPairs)
+
+        // 4. Prediction tap after cursor jump uses matchedHeadProvider cleanly.
+        tracker.reset()
+        tracker.onChineseCommitted("屏幕", "买手机", fromPrediction = true, learningAllowed = true)
+        assertEquals(listOf("报价" to "单", "手机" to "屏幕"), recordedPairs)
+
+        // 5. Privacy-restricted field records nothing.
+        tracker.onChineseCommitted("密码", "", fromPrediction = false, learningAllowed = false)
+        assertEquals(listOf("报价"), recordedStarters)
+
+        // 6. Suffix stripping sanity checks.
+        assertEquals("", ChineseLearningTracker.stripCommittedSuffix("报价", "报价")?.toString())
+        assertEquals("今天", ChineseLearningTracker.stripCommittedSuffix("今天加班", "加班")?.toString())
+        assertNull(ChineseLearningTracker.stripCommittedSuffix("今天", "加班"))
+    }
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_ios_sheet_card"
+    android:orientation="vertical">
+
+    <include layout="@layout/view_ios_dialog_header" />
+
+    <com.copydeep.deepkey.MaxHeightScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:overScrollMode="ifContentScrolls"
+        android:padding="16dp"
+        android:scrollbars="vertical">
+
+        <TextView
+            android:id="@+id/viewer_body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_ios_detail_surface"
+            android:fontFamily="monospace"
+            android:lineSpacingExtra="3dp"
+            android:padding="14dp"
+            android:textColor="@color/ios_text_primary"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </com.copydeep.deepkey.MaxHeightScrollView>
+</LinearLayout>
