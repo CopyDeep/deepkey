@@ -25,7 +25,9 @@ jobs:
           BUILD_TOOLS=$(sed -nE 's/^[[:space:]]*buildTools[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}"
+          PLATFORM_PKG=$("$SDKMANAGER" --list 2>/dev/null | awk -F'|' -v sdk="$COMPILE_SDK" '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); if ($1 == "platforms;android-" sdk || $1 == "platforms;android-" sdk ".0") { print $1; exit }}')
+          PLATFORM_PKG="${PLATFORM_PKG:-platforms;android-${COMPILE_SDK}}"
+          "$SDKMANAGER" "$PLATFORM_PKG" "build-tools;${BUILD_TOOLS}"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
