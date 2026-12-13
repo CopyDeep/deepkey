@@ -1,4 +1,5 @@
 import java.io.File
+import java.io.StringReader
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -20,10 +21,14 @@ fun loadReleaseSigning(): Properties? {
         }
     }
 
-    val propsFile = rootProject.file("keystore.properties")
-    if (!propsFile.isFile) return null
+    val propsText = providers
+        .fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
+        .asText
+        .orNull
+        ?.takeIf { it.isNotBlank() }
+        ?: return null
     val props = Properties()
-    propsFile.inputStream().use(props::load)
+    StringReader(propsText).use(props::load)
     val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
     if (required.any { props.getProperty(it).isNullOrBlank() }) return null
     return props

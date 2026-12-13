@@ -22,9 +22,37 @@ class PredictionAssetsTest {
         val completions = lexicon.completions("hel", 20).map { it.word }
         assertTrue("hello missing from $completions", completions.contains("hello"))
 
-        val nextWords = lexicon.nextWords("i", 20).map { it.word }
-        assertFalse("no bigrams for 'i'", nextWords.isEmpty())
-        assertTrue("expected a common 'I ...' bigram in $nextWords", nextWords.contains("have"))
+        val im = lexicon.completions("im", 10).map { it.display }
+        assertTrue("I'm missing from 'im' completions: $im", im.contains("I'm"))
+
+        val dont = lexicon.completions("dont", 10).map { it.display }
+        assertTrue("don't missing from 'dont' completions: $dont", dont.contains("don't"))
+
+        val ok = lexicon.completions("ok", 10).map { it.display }
+        assertTrue("OK missing from 'ok' completions: $ok", ok.contains("OK"))
+
+        val nextAfterI = lexicon.nextWords("i", 20).map { it.word }
+        assertFalse("no bigrams for 'i'", nextAfterI.isEmpty())
+        assertTrue("expected 'don't' after 'i' in $nextAfterI", nextAfterI.contains("don't"))
+        assertTrue("expected 'have' after 'i' in $nextAfterI", nextAfterI.contains("have"))
+
+        val nextAfterIm = lexicon.nextWords("i'm", 20).map { it.word }
+        assertTrue("expected 'not' after \"i'm\" in $nextAfterIm", nextAfterIm.contains("not"))
+        assertTrue("expected 'sorry' after \"i'm\" in $nextAfterIm", nextAfterIm.contains("sorry"))
+
+        val nextAfterDont = lexicon.nextWords("don't", 20).map { it.word }
+        assertTrue("expected 'know' after \"don't\" in $nextAfterDont", nextAfterDont.contains("know"))
+        assertTrue("expected 'think' after \"don't\" in $nextAfterDont", nextAfterDont.contains("think"))
+
+        val nextAfterLets = lexicon.nextWords("let's", 20).map { it.word }
+        assertTrue("expected 'go' after \"let's\" in $nextAfterLets", nextAfterLets.contains("go"))
+
+        val nextAfterSee = lexicon.nextWords("see", 20).map { it.word }
+        assertTrue("expected 'you' after 'see' in $nextAfterSee", nextAfterSee.contains("you"))
+        assertFalse("proper noun bias 'tom' leaked into 'see': $nextAfterSee", nextAfterSee.contains("tom"))
+
+        val nextAfterThanks = lexicon.nextWords("thanks", 20).map { it.word }
+        assertTrue("expected 'for' after 'thanks' in $nextAfterThanks", nextAfterThanks.contains("for"))
     }
 
     @Test

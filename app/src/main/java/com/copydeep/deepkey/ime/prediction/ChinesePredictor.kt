@@ -183,12 +183,15 @@ class ChinesePredictor(
     }
 
     private fun trailingCjkLength(before: CharSequence): Int {
-        var start = before.length - 1
-        val minStart = (before.length - MAX_CONTEXT_CHARS).coerceAtLeast(0)
-        while (start > minStart && isCjkIdeograph(before[start - 1])) {
-            start--
+        var index = before.length
+        var codePoints = 0
+        while (index > 0 && codePoints < MAX_CONTEXT_CHARS) {
+            val cp = Character.codePointBefore(before, index)
+            if (!isHanCodePoint(cp)) break
+            index -= Character.charCount(cp)
+            codePoints++
         }
-        return before.length - start
+        return before.length - index
     }
 
     private fun collectUnique(items: List<String>, limit: Int): List<String> {
@@ -239,7 +242,9 @@ class ChinesePredictor(
             if (before.isNullOrEmpty()) return ContextKind.START
             val lastRaw = before[before.length - 1]
             if (lastRaw == '\n' || lastRaw == '\r') return ContextKind.START
-            if (isCjkIdeograph(lastRaw)) return ContextKind.CJK
+            if (isHanCodePoint(Character.codePointBefore(before, before.length))) {
+                return ContextKind.CJK
+            }
 
             var end = before.length - 1
             while (end >= 0 && isHorizontalSpace(before[end])) {
@@ -261,13 +266,19 @@ class ChinesePredictor(
         private fun isHorizontalSpace(ch: Char): Boolean =
             ch == ' ' || ch == '\t' || ch == '\u3000'
 
+        internal fun isHanCodePoint(codePoint: Int): Boolean =
+            Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN
+
         internal fun isCjkIdeograph(ch: Char): Boolean =
-            ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF'
+            isHanCodePoint(ch.code)
 
         internal fun isPureCjk(text: CharSequence): Boolean {
             if (text.isEmpty()) return false
-            for (i in 0 until text.length) {
-                if (!isCjkIdeograph(text[i])) return false
+            var index = 0
+            while (index < text.length) {
+                val cp = Character.codePointAt(text, index)
+                if (!isHanCodePoint(cp)) return false
+                index += Character.charCount(cp)
             }
             return true
         }

@@ -18,6 +18,9 @@ class EnglishPredictor(
     private val history: UserHistory? = null,
     private val prior: (String) -> Double = ConversationalPrior::multiplier,
 ) {
+    /** False if backed by an [AssetLexicon] that failed to load its word table. */
+    val isReady: Boolean
+        get() = (lexicon as? AssetLexicon)?.isEmpty != true
 
     fun suggest(
         before: CharSequence?,
@@ -86,15 +89,15 @@ class EnglishPredictor(
         val seen = HashSet<String>()
         val candidates = lexicon.completions(lowerToken, limit * 6)
             .asSequence()
-            .filter { !it.word.equals(token, ignoreCase = true) }
             .map { it to score(it, lowerPrevious) }
             .sortedByDescending { it.second }
 
         for ((entry, _) in candidates) {
             if (out.size >= limit) break
+            val display = displayCompletion(entry.display, token, capitalization)
+            if (display == token) continue
             val key = entry.word.lowercase(Locale.ROOT)
             if (!seen.add(key)) continue
-            val display = displayCompletion(entry.display, token, capitalization)
             out += Suggestion(
                 label = display,
                 commitText = display,
@@ -134,7 +137,7 @@ class EnglishPredictor(
             for (starter in lexicon.starters(limit)) {
                 if (out.size >= limit) break
                 if (!seen.add(starter.lowercase(Locale.ROOT))) continue
-                val display = displayStarter(starter, capitalization)
+                val display = displayStarter(starter, capitalization, context.sentenceStart)
                 out += predictionSuggestion(display, context, previous)
             }
         }
@@ -189,11 +192,22 @@ class EnglishPredictor(
         val endsWithWhitespace = text.isNotEmpty() && text.last().isWhitespace()
 
         var previousEnd = index
-        while (previousEnd >= 0 && !isTokenCharacter(text[previousEnd])) previousEnd--
-        var previousStart = previousEnd
-        while (previousStart >= 0 && isTokenCharacter(text[previousStart])) previousStart--
-        val previousWord = if (previousEnd > previousStart) {
-            text.substring(previousStart + 1, previousEnd + 1)
+        var crossedSentenceBoundary = false
+        while (previousEnd >= 0 && !isTokenCharacter(text[previousEnd])) {
+            if (isSentenceBoundary(text[previousEnd])) {
+                crossedSentenceBoundary = true
+                break
+            }
+            previousEnd--
+        }
+        val previousWord = if (!crossedSentenceBoundary && previousEnd >= 0) {
+            var previousStart = previousEnd
+            while (previousStart >= 0 && isTokenCharacter(text[previousStart])) previousStart--
+            if (previousEnd > previousStart) {
+                text.substring(previousStart + 1, previousEnd + 1)
+            } else {
+                null
+            }
         } else {
             null
         }
@@ -232,8 +246,26 @@ class EnglishPredictor(
         Capitalization.OFF -> if (sentenceStart) capitalize(word) else word
     }
 
-    private fun displayStarter(word: String, capitalization: Capitalization): String =
-        if (capitalization == Capitalization.CAPS) word.uppercase(Locale.ROOT) else word
+    private fun displayStarter(
+        word: String,
+        capitalization: Capitalization,
+        sentenceStart: Boolean,
+    ): String = when (capitalization) {
+        Capitalization.CAPS -> word.uppercase(Locale.ROOT)
+        Capitalization.SHIFT -> capitalize(word)
+        Capitalization.OFF -> if (sentenceStart || isFirstPersonPronoun(word)) {
+            word
+        } else {
+            word.lowercase(Locale.ROOT)
+        }
+    }
+
+    private fun isFirstPersonPronoun(word: String): Boolean =
+        word == "I" || word.startsWith("I'") || word.startsWith("I’")
+
+    private fun isSentenceBoundary(character: Char): Boolean =
+        character == '.' || character == '!' || character == '?' ||
+            character == '\n' || character == '\r'
 
     private fun applyCase(word: String, prefix: String): String {
         if (prefix.isEmpty()) return word

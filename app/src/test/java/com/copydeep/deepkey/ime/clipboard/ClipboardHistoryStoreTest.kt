@@ -187,6 +187,71 @@ class ClipboardHistoryStoreTest {
         }
     }
 
+    @Test
+    fun closeBeforeAsyncHydrationPreservesDiskHistoryAndMergesNewRecord() {
+        val file = File.createTempFile("clipboard-history", ".tsv").apply { delete() }
+        try {
+            val seed = ClipboardHistoryStore.load(file)
+            seed.record("old-recent", now = 1L)
+            seed.addFavorite("old-fav", now = 2L)
+            seed.close()
+
+            var deferredLoad: Runnable? = null
+            val live = ClipboardHistoryStore.loadAsync(
+                file = file,
+                executor = { runnable -> deferredLoad = runnable },
+            )
+            // Record a new clip and close BEFORE async load finishes.
+            live.record("new-recent", now = 3L)
+            live.close()
+
+            // Disk must NOT be overwritten with only the single pre-hydration record.
+            val beforeHydrate = ClipboardHistoryStore.readEntries(file)
+            assertEquals(listOf("old-fav", "old-recent"), beforeHydrate.map { it.text })
+
+            // Once the queued async load completes, it merges disk + new record and flushes.
+            deferredLoad?.run()
+            val afterHydrate = ClipboardHistoryStore.load(file)
+            assertEquals(listOf("new-recent", "old-recent"), afterHydrate.recentEntries().map { it.text })
+            assertEquals(listOf("old-fav"), afterHydrate.favoriteEntries().map { it.text })
+            afterHydrate.close()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun preHydrationDeleteAndTabClearAreNotResurrectedOnLoad() {
+        val file = File.createTempFile("clipboard-history", ".tsv").apply { delete() }
+        try {
+            val seed = ClipboardHistoryStore.load(file)
+            seed.record("keep-me", now = 1L)
+            seed.record("delete-me", now = 2L)
+            seed.addFavorite("fav-1", now = 3L)
+            seed.close()
+
+            var deferredLoad: Runnable? = null
+            val live = ClipboardHistoryStore.loadAsync(
+                file = file,
+                executor = { runnable -> deferredLoad = runnable },
+            )
+            live.deleteRecent("delete-me")
+            live.clearFavorites()
+            deferredLoad?.run()
+
+            assertEquals(listOf("keep-me"), live.recentEntries().map { it.text })
+            assertTrue(live.favoriteEntries().isEmpty())
+            live.close()
+
+            val reloaded = ClipboardHistoryStore.load(file)
+            assertEquals(listOf("keep-me"), reloaded.recentEntries().map { it.text })
+            assertTrue(reloaded.favoriteEntries().isEmpty())
+            reloaded.close()
+        } finally {
+            file.delete()
+        }
+    }
+
     private fun newStore(): ClipboardHistoryStore {
         val file = File.createTempFile("clipboard-history", ".tsv").apply { delete() }
         return ClipboardHistoryStore.load(file)

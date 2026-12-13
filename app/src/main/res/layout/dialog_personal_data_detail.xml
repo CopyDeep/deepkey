@@ -8,7 +8,7 @@
     <include layout="@layout/view_ios_dialog_header" />
 
     <!-- Scrollable structured content -->
-    <com.copydeep.deepkey.MaxHeightScrollView
+    <com.copydeep.deepkey.ui.chrome.MaxHeightScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:clipToPadding="false"
@@ -24,7 +24,7 @@
             android:paddingTop="14dp"
             android:paddingEnd="16dp"
             android:paddingBottom="16dp" />
-    </com.copydeep.deepkey.MaxHeightScrollView>
+    </com.copydeep.deepkey.ui.chrome.MaxHeightScrollView>
 
     <!-- Bottom destructive clear action (hidden when empty) -->
     <LinearLayout

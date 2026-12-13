@@ -27,11 +27,12 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOURCE = ROOT / "tools" / "rime" / "source" / "rime-ice.zip"
+DEFAULT_PATCH = ROOT / "tools" / "rime" / "rime_ice.custom.yaml"
+DEFAULT_T9_PATCH = ROOT / "tools" / "rime" / "t9.custom.yaml"
 DEFAULT_OUTPUT = ROOT / "app" / "src" / "main" / "assets" / "rime" / "rime-ice-prebuilt.zip"
 DEFAULT_MANIFEST = ROOT / "app" / "src" / "main" / "assets" / "rime" / "prebuilt-manifest.properties"
 BUILD_SCRIPT = ROOT / "tools" / "rime" / "build-android.sh"
@@ -51,6 +52,8 @@ REQUIRED_BUILD_FILES = (
     "build/default.yaml",
     "build/rime_ice.schema.yaml",
     "build/rime_ice.table.bin",
+    "build/t9.schema.yaml",
+    "build/t9.prism.bin",
     "build/melt_eng.schema.yaml",
     "build/radical_pinyin.schema.yaml",
 )
@@ -66,6 +69,20 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def read_patch_rules(patch_path: Path) -> list[str]:
+    """Reads all YAML list entries (`- ...`) declared in a Rime schema patch."""
+    rules: list[str] = []
+    for raw in patch_path.read_text(encoding="utf-8").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("- "):
+            rule = stripped[2:].split("#", 1)[0].strip()
+            if rule:
+                rules.append(rule)
+    if not rules:
+        raise SystemExit(f"no patch rules found in {patch_path}")
+    return rules
 
 
 def read_rime_version() -> str:
@@ -205,6 +222,8 @@ def zip_staging(staging: Path, output: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
+    parser.add_argument("--patch", type=Path, default=DEFAULT_PATCH)
+    parser.add_argument("--t9-patch", type=Path, default=DEFAULT_T9_PATCH)
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--pull", action="store_true", help="pull files/rime/user/build over adb")
     parser.add_argument("--adb", default="adb")
@@ -218,6 +237,14 @@ def main() -> int:
     source = args.source.resolve()
     if not source.is_file():
         raise SystemExit(f"source zip not found: {source}")
+    patch = args.patch.resolve()
+    if not patch.is_file():
+        raise SystemExit(f"schema patch not found: {patch}")
+    patch_rules = read_patch_rules(patch)
+    t9_patch = args.t9_patch.resolve()
+    if not t9_patch.is_file():
+        raise SystemExit(f"t9 schema patch not found: {t9_patch}")
+    t9_patch_rules = read_patch_rules(t9_patch)
     rime_version = args.rime_version or read_rime_version()
 
     temp_root: Path | None = None
@@ -236,20 +263,22 @@ def main() -> int:
         copy_build_dir(build, staging)
 
         source_sha = sha256_file(source)
+        patch_sha = sha256_file(patch)
+        t9_patch_sha = sha256_file(t9_patch)
         build_sha = build_sha256(build)
         asset_version = args.asset_version or (
             f"rime-ice-prebuilt-{source_sha[:12]}-{rime_version}-{build_sha[:8]}"
         )
         size = uncompressed_bytes(staging)
-        generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         manifest = {
             "format": "1",
             "assetVersion": asset_version,
             "rimeVersion": rime_version,
             "sourceSha256": source_sha,
+            "patchSha256": patch_sha,
+            "t9PatchSha256": t9_patch_sha,
             "buildSha256": build_sha,
             "uncompressedBytes": str(size),
-            "generatedAt": generated_at,
         }
         write_manifest(staging / MANIFEST_NAME, manifest)
         write_manifest(args.manifest, manifest)
@@ -258,13 +287,36 @@ def main() -> int:
         if missing:
             raise SystemExit(f"staging is missing required files: {missing}")
 
+        compiled_schema = (staging / "build" / "rime_ice.schema.yaml").read_text(encoding="utf-8")
+        missing_rules = [rule for rule in patch_rules if rule not in compiled_schema]
+        if missing_rules:
+            raise SystemExit(
+                f"build/rime_ice.schema.yaml is missing patched rules: {missing_rules}; "
+                "ensure rime_ice.custom.yaml was pushed before running RimeDeployBuildTest",
+            )
+
+        compiled_t9 = (staging / "build" / "t9.schema.yaml").read_text(encoding="utf-8")
+        missing_t9_rules = [rule for rule in t9_patch_rules if rule not in compiled_t9]
+        if missing_t9_rules:
+            raise SystemExit(
+                f"build/t9.schema.yaml is missing patched rules: {missing_t9_rules}; "
+                "ensure t9.custom.yaml was pushed before running RimeDeployBuildTest",
+            )
+        if "t9_processor" in compiled_t9:
+            raise SystemExit(
+                "build/t9.schema.yaml still references unavailable t9_processor; "
+                "ensure t9.custom.yaml was applied",
+            )
+
         zip_staging(staging, args.output)
-        print(f"assetVersion: {asset_version}")
-        print(f"source sha256: {source_sha}")
-        print(f"build sha256:  {build_sha}")
-        print(f"uncompressed:  {size / 1048576:.1f} MiB")
-        print(f"prebuilt zip:  {args.output} ({args.output.stat().st_size / 1048576:.1f} MiB)")
-        print(f"manifest:      {args.manifest}")
+        print(f"assetVersion:    {asset_version}")
+        print(f"source sha256:   {source_sha}")
+        print(f"patch sha256:    {patch_sha}")
+        print(f"t9 patch sha256: {t9_patch_sha}")
+        print(f"build sha256:    {build_sha}")
+        print(f"uncompressed:    {size / 1048576:.1f} MiB")
+        print(f"prebuilt zip:    {args.output} ({args.output.stat().st_size / 1048576:.1f} MiB)")
+        print(f"manifest:        {args.manifest}")
         return 0
     finally:
         shutil.rmtree(staging, ignore_errors=True)

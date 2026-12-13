@@ -7,7 +7,7 @@
 
     <include layout="@layout/view_ios_dialog_header" />
 
-    <com.copydeep.deepkey.MaxHeightScrollView
+    <com.copydeep.deepkey.ui.chrome.MaxHeightScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:overScrollMode="ifContentScrolls"
@@ -25,5 +25,5 @@
             android:textColor="@color/ios_text_primary"
             android:textIsSelectable="true"
             android:textSize="12sp" />
-    </com.copydeep.deepkey.MaxHeightScrollView>
+    </com.copydeep.deepkey.ui.chrome.MaxHeightScrollView>
 </LinearLayout>

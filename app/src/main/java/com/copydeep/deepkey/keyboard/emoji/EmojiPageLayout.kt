@@ -3,7 +3,7 @@ package com.copydeep.deepkey.keyboard.emoji
 import com.copydeep.deepkey.ime.StoragePaths
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
 import com.copydeep.deepkey.ime.emoji.EmojiSection
-import com.copydeep.deepkey.keyboard.EmojiPageMetrics
+import com.copydeep.deepkey.keyboard.core.EmojiPageMetrics
 import kotlin.math.floor
 import kotlin.math.max
 

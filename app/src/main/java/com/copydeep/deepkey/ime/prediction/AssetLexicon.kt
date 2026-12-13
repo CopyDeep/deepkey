@@ -16,21 +16,31 @@ import java.util.Locale
 class AssetLexicon private constructor(
     private val sortedWords: Array<WordEntry>,
     private val bigrams: Map<String, List<WordEntry>>,
+    private val contractionLookup: Map<String, List<WordEntry>>,
 ) : Lexicon {
+
+    val isEmpty: Boolean
+        get() = sortedWords.isEmpty()
 
     override fun completions(prefix: String, limit: Int): List<WordEntry> {
         if (prefix.isEmpty() || limit <= 0 || sortedWords.isEmpty()) return emptyList()
         val lower = prefix.lowercase(Locale.ROOT)
-        val start = lowerBound(lower)
-        if (start >= sortedWords.size) return emptyList()
-
         val top = ArrayList<WordEntry>(limit)
+        val start = lowerBound(lower)
         var i = start
         while (i < sortedWords.size) {
             val entry = sortedWords[i]
             if (!entry.word.startsWith(lower)) break
             insertTopK(top, entry, limit)
             i++
+        }
+        val contractions = contractionLookup[lower]
+        if (contractions != null) {
+            for (entry in contractions) {
+                if (top.none { it.word == entry.word }) {
+                    insertTopK(top, entry, limit)
+                }
+            }
         }
         return top
     }
@@ -76,34 +86,85 @@ class AssetLexicon private constructor(
         private const val BIGRAMS_ASSET = "prediction/en_bigrams.tsv"
         private const val MAX_BIGRAMS_PER_WORD = 8
 
+        private val S_CONTRACTIONS = setOf(
+            "it's", "that's", "what's", "there's", "here's", "who's", "where's",
+            "when's", "how's", "why's", "he's", "she's", "let's", "everyone's",
+            "someone's", "nobody's", "nothing's", "everything's", "something's",
+        )
+
+        private fun isContraction(word: String): Boolean {
+            if ('\'' !in word) return false
+            return word.endsWith("n't") ||
+                word.endsWith("'m") ||
+                word.endsWith("'re") ||
+                word.endsWith("'ve") ||
+                word.endsWith("'ll") ||
+                word.endsWith("'d") ||
+                word in S_CONTRACTIONS
+        }
+
         internal fun fromData(
             words: Map<String, Long>,
             bigrams: Map<String, List<WordEntry>> = emptyMap(),
+        ): AssetLexicon = fromEntries(
+            words = words.entries.map { (w, c) -> WordEntry(w.lowercase(Locale.ROOT), c) },
+            bigrams = bigrams,
+        )
+
+        internal fun fromEntries(
+            words: Collection<WordEntry>,
+            bigrams: Map<String, List<WordEntry>> = emptyMap(),
         ): AssetLexicon {
-            val array = words.entries
+            val array = words
                 .asSequence()
-                .filter { it.key.isNotEmpty() && it.value > 0L }
-                .map { WordEntry(it.key.lowercase(Locale.ROOT), it.value) }
+                .filter { it.word.isNotEmpty() && it.count > 0L }
+                .map { entry ->
+                    val lower = entry.word.lowercase(Locale.ROOT)
+                    if (lower == entry.word) entry else WordEntry(lower, entry.count, entry.display)
+                }
                 .sortedBy { it.word }
                 .toList()
                 .toTypedArray()
-            return AssetLexicon(array, bigrams)
+
+            val contractions = HashMap<String, MutableList<WordEntry>>()
+            for (entry in array) {
+                if (!isContraction(entry.word)) continue
+                val stripped = entry.word.replace("'", "")
+                if (stripped.length >= 2) {
+                    contractions.getOrPut(stripped) { ArrayList(2) }.add(entry)
+                }
+            }
+            val contractionLookup = contractions.mapValues { (_, list) ->
+                list.sortedByDescending { it.count }
+            }
+            return AssetLexicon(array, bigrams, contractionLookup)
         }
 
         fun load(context: Context): AssetLexicon {
-            val wordCounts = HashMap<String, Long>(12_000)
+            val wordEntries = HashMap<String, WordEntry>(34_000)
             try {
                 context.assets.open(WORDS_ASSET).use { stream ->
                     stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
-                        val tab = line.indexOf('\t')
-                        if (tab <= 0) return@forEachLine
-                        val word = line.substring(0, tab).lowercase(Locale.ROOT)
+                        val tab1 = line.indexOf('\t')
+                        if (tab1 <= 0) return@forEachLine
+                        val word = line.substring(0, tab1).lowercase(Locale.ROOT)
                         if (word.isEmpty()) return@forEachLine
-                        val count = line.substring(tab + 1).toLongOrNull() ?: return@forEachLine
+                        val tab2 = line.indexOf('\t', tab1 + 1)
+                        val countStr = if (tab2 < 0) {
+                            line.substring(tab1 + 1)
+                        } else {
+                            line.substring(tab1 + 1, tab2)
+                        }
+                        val count = countStr.toLongOrNull() ?: return@forEachLine
                         if (count <= 0L) return@forEachLine
-                        val existing = wordCounts[word]
-                        if (existing == null || count > existing) {
-                            wordCounts[word] = count
+                        val display = if (tab2 < 0) {
+                            word
+                        } else {
+                            line.substring(tab2 + 1).ifEmpty { word }
+                        }
+                        val existing = wordEntries[word]
+                        if (existing == null || count > existing.count) {
+                            wordEntries[word] = WordEntry(word, count, display)
                         }
                     }
                 }
@@ -111,7 +172,7 @@ class AssetLexicon private constructor(
                 Log.w(TAG, "could not load $WORDS_ASSET", error)
             }
 
-            val bigramBuilder = HashMap<String, HashMap<String, WordEntry>>()
+            val bigramBuilder = HashMap<String, HashMap<String, WordEntry>>(12_000)
             try {
                 context.assets.open(BIGRAMS_ASSET).use { stream ->
                     stream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
@@ -136,7 +197,7 @@ class AssetLexicon private constructor(
             val bigrams = bigramBuilder.mapValues { (_, nexts) ->
                 nexts.values.sortedByDescending { it.count }.take(MAX_BIGRAMS_PER_WORD)
             }
-            return fromData(wordCounts, bigrams)
+            return fromEntries(wordEntries.values, bigrams)
         }
     }
 }

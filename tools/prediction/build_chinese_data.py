@@ -358,7 +358,7 @@ def write_license(license_text: str) -> None:
     LICENSE_PATH.write_text(header + license_text.lstrip(), encoding="utf-8", newline="\n")
 
 
-def parse_args(argv: list[str]) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--predict-file",
@@ -372,7 +372,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv or [])
+    args = parse_args(argv)
     predict_tsv = (
         Path(args.predict_file).read_text(encoding="utf-8")
         if args.predict_file

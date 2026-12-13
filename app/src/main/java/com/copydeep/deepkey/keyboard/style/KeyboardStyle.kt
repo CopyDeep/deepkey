@@ -1,6 +1,6 @@
 package com.copydeep.deepkey.keyboard.style
 
-import com.copydeep.deepkey.keyboard.appearance.KeyAppearanceSpec
+import com.copydeep.deepkey.keyboard.theme.KeyAppearanceSpec
 
 /**
  * Orientation-specific geometry and type. Implementations own every numeric
@@ -111,6 +111,8 @@ data class StripMetrics(
 data class PanelSpec(
     val rowHeight: Length,
     val columns: Int,
+    /** Reduced column count when the expanded panel renders wider kaomoji items. */
+    val kaomojiColumns: Int,
     val leftInset: Length,
     /** Extra horizontal inset for the grid cells; dividers keep leftInset. */
     val contentInset: Length,
@@ -130,6 +132,7 @@ data class PanelSpec(
 data class PanelMetrics(
     val rowHeightPx: Float,
     val columns: Int,
+    val kaomojiColumns: Int = columns,
     val leftInsetPx: Float,
     val contentInsetPx: Float,
     val itemGapPx: Float,

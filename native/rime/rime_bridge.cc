@@ -53,7 +53,7 @@ void FillTraits(RimeTraits* traits, const Paths& paths) {
     traits->distribution_code_name = "deepkey";
     traits->distribution_version = g_version.c_str();
     traits->app_name = "rime.deepkey";
-    // No glog in this build; these only keep librime from asking for it.
+    // Logging (spdlog) is disabled in this build; keep these benign defaults.
     traits->min_log_level = 3;
     traits->log_dir = "";
 }

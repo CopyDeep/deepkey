@@ -25,7 +25,7 @@ if (NOT EXISTS "${BOOST_SRC}/libs/config/include/boost/config.hpp")
     message(FATAL_ERROR "BOOST_SRC must point at an unpacked Boost")
 endif()
 if (NOT RIME_VERSION)
-    message(FATAL_ERROR "RIME_VERSION must be set (e.g. 1.17.0)")
+    message(FATAL_ERROR "RIME_VERSION must be set (e.g. 1.18.0)")
 endif()
 
 # Everything static, nothing installed, no tests or tools.
@@ -72,19 +72,19 @@ add_subdirectory("${RIME_SRC}/deps/marisa-trie" marisa EXCLUDE_FROM_ALL)
 # cannot do; the data ships with the schema packs instead, as text
 # dictionaries OpenCC reads directly.
 set(OPENCC_SRC "${RIME_SRC}/deps/opencc")
-set(OPENCC_GEN "${CMAKE_CURRENT_BINARY_DIR}/opencc-gen")
-file(WRITE "${OPENCC_GEN}/opencc_config.h" "#pragma once\n#define OPENCC_ENABLE_DARTS\n")
-file(WRITE "${OPENCC_GEN}/Opencc_Export.h"
-    "#pragma once\n#define OPENCC_EXPORT\n#define OPENCC_NO_EXPORT\n#define OPENCC_DEPRECATED\n")
 # librime includes <opencc/Config.hpp>, so the headers sit under an opencc/ directory.
 file(GLOB OPENCC_HEADERS "${OPENCC_SRC}/src/*.hpp" "${OPENCC_SRC}/src/opencc.h")
-file(COPY ${OPENCC_HEADERS} "${OPENCC_GEN}/opencc_config.h" "${OPENCC_GEN}/Opencc_Export.h"
+file(COPY ${OPENCC_HEADERS}
     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/include/opencc")
 add_library(deepkey_opencc STATIC
+    ${OPENCC_SRC}/src/BinaryDict.cpp
     ${OPENCC_SRC}/src/Config.cpp
     ${OPENCC_SRC}/src/Conversion.cpp
+    ${OPENCC_SRC}/src/ConversionAmbiguities.cpp
+    ${OPENCC_SRC}/src/ConversionCandidates.cpp
     ${OPENCC_SRC}/src/ConversionChain.cpp
     ${OPENCC_SRC}/src/Converter.cpp
+    ${OPENCC_SRC}/src/DartsDict.cpp
     ${OPENCC_SRC}/src/Dict.cpp
     ${OPENCC_SRC}/src/DictConverter.cpp
     ${OPENCC_SRC}/src/DictEntry.cpp
@@ -93,33 +93,41 @@ add_library(deepkey_opencc STATIC
     ${OPENCC_SRC}/src/MarisaDict.cpp
     ${OPENCC_SRC}/src/MaxMatchSegmentation.cpp
     ${OPENCC_SRC}/src/PhraseExtract.cpp
+    ${OPENCC_SRC}/src/PipelineConverter.cpp
+    ${OPENCC_SRC}/src/PluginSegmentation.cpp
+    ${OPENCC_SRC}/src/PrefixMatch.cpp
+    ${OPENCC_SRC}/src/ResourceProvider.cpp
+    ${OPENCC_SRC}/src/Segmentation.cpp
+    ${OPENCC_SRC}/src/SerializableDict.cpp
     ${OPENCC_SRC}/src/SerializedValues.cpp
     ${OPENCC_SRC}/src/SimpleConverter.cpp
-    ${OPENCC_SRC}/src/Segmentation.cpp
+    ${OPENCC_SRC}/src/SingleStageConverter.cpp
     ${OPENCC_SRC}/src/TextDict.cpp
     ${OPENCC_SRC}/src/UTF8StringSlice.cpp
-    ${OPENCC_SRC}/src/UTF8Util.cpp
-    ${OPENCC_SRC}/src/BinaryDict.cpp
-    ${OPENCC_SRC}/src/DartsDict.cpp)
+    ${OPENCC_SRC}/src/UTF8Util.cpp)
 target_include_directories(deepkey_opencc
     PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/include"
-    PRIVATE "${OPENCC_GEN}" "${OPENCC_SRC}/src"
-        "${OPENCC_SRC}/deps/rapidjson-1.1.0" "${OPENCC_SRC}/deps/darts-clone-0.32")
+    PRIVATE "${OPENCC_SRC}/src"
+        "${OPENCC_SRC}/deps/rapidjson-1.1.0" "${OPENCC_SRC}/deps/darts-clone-0.32h/include")
 target_compile_definitions(deepkey_opencc PUBLIC Opencc_BUILT_AS_STATIC)
-target_link_libraries(deepkey_opencc PUBLIC marisa)
+target_link_libraries(deepkey_opencc PUBLIC marisa PRIVATE dl)
 
-# librime itself: core, dict, gears and levers, no plugins, no glog. Object
+# librime itself: core, dict, gears and levers, no plugins, no logging (spdlog). Object
 # files rather than an archive, because each module registers itself from a
 # static initialiser that nothing references, and the linker drops archive
 # members nothing references.
+# Match librime/src/CMakeLists.txt: rime_api_impl.cc is #included by the two
+# API flavor files rather than compiled as its own translation unit.
 file(GLOB RIME_SOURCES
-    "${RIME_SRC}/src/*.cc"
     "${RIME_SRC}/src/rime/*.cc"
     "${RIME_SRC}/src/rime/algo/*.cc"
     "${RIME_SRC}/src/rime/config/*.cc"
     "${RIME_SRC}/src/rime/dict/*.cc"
     "${RIME_SRC}/src/rime/gear/*.cc"
     "${RIME_SRC}/src/rime/lever/*.cc")
+list(APPEND RIME_SOURCES
+    "${RIME_SRC}/src/rime_api.cc"
+    "${RIME_SRC}/src/rime_api_stdbool.cc")
 list(SORT RIME_SOURCES)
 set(RIME_GEN "${CMAKE_CURRENT_BINARY_DIR}/rime-gen")
 file(WRITE "${RIME_GEN}/rime/build_config.h"
@@ -127,8 +135,10 @@ file(WRITE "${RIME_GEN}/rime/build_config.h"
 add_library(deepkey_rime_obj OBJECT ${RIME_SOURCES})
 target_include_directories(deepkey_rime_obj PUBLIC
     "${RIME_GEN}" "${RIME_SRC}/src" "${RIME_SRC}/include")
+# librime 1.18.0's no_logging.h omits <rime_api.h>, leaving RIME_DLL undefined
+# in internal headers when RIME_ENABLE_LOGGING is off.
 target_compile_definitions(deepkey_rime_obj PUBLIC
-    RIME_VERSION="${RIME_VERSION}" RIME_EXTRA_MODULES= YAML_CPP_STATIC_DEFINE)
+    RIME_VERSION="${RIME_VERSION}" RIME_EXTRA_MODULES= RIME_DLL= YAML_CPP_STATIC_DEFINE)
 target_compile_options(deepkey_rime_obj PRIVATE -Wno-deprecated-declarations)
 target_link_libraries(deepkey_rime_obj PUBLIC deepkey_boost yaml-cpp leveldb marisa deepkey_opencc)
 

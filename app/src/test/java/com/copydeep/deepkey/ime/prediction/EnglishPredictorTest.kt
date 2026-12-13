@@ -111,19 +111,41 @@ class EnglishPredictorTest {
     }
 
     @Test
-    fun aNewSentenceCapitalizesThePrediction() {
+    fun aNewSentenceResetsPreviousWordAndShowsCapitalizedStarters() {
         val suggestions = predictor().suggest("Hello. ")
 
-        assertEquals("There", suggestions.first().label)
+        assertEquals(listOf("I", "The", "I'm"), suggestions.map { it.label })
         assertTrue(suggestions.all { it.kind == SuggestionKind.PREDICTION })
+        assertTrue(suggestions.all { it.previousWord == null })
     }
 
     @Test
-    fun aNewlineStartsASentenceAndCapitalizesThePrediction() {
+    fun aNewlineResetsPreviousWordAndShowsCapitalizedStarters() {
         val suggestions = predictor().suggest("Hello\n")
 
-        assertEquals("There", suggestions.first().label)
+        assertEquals(listOf("I", "The", "I'm"), suggestions.map { it.label })
         assertTrue(suggestions.all { it.kind == SuggestionKind.PREDICTION })
+        assertTrue(suggestions.all { it.previousWord == null })
+    }
+
+    @Test
+    fun midSentenceStartersLowercaseNonPronouns() {
+        val suggestions = predictor().suggest("unknown ")
+
+        assertEquals(listOf("I", "the", "I'm"), suggestions.map { it.label })
+        val shifted = predictor().suggest("unknown ", capitalization = Capitalization.SHIFT)
+        assertEquals(listOf("I", "The", "I'm"), shifted.map { it.label })
+    }
+
+    @Test
+    fun recordWordBeforeDoesNotLearnCrossSentenceBigrams() {
+        val recorded = mutableListOf<Pair<String?, String>>()
+        val predictor = predictor(recordingHistory(recorded))
+
+        predictor.recordWordBefore("Hello. World")
+        predictor.recordWordBefore("First\nSecond")
+
+        assertEquals(listOf(null to "world", null to "second"), recorded)
     }
 
     @Test
@@ -292,5 +314,39 @@ class EnglishPredictorTest {
 
         predictor.recordCommitted("hello", "The")
         assertEquals(listOf("The" to "hello"), recorded)
+    }
+
+    @Test
+    fun canonicalDisplayAndContractionSuggestionsKeepLiteralFirst() {
+        val lexicon = AssetLexicon.fromEntries(
+            words = listOf(
+                WordEntry("i", 5000L, "I"),
+                WordEntry("i'm", 2000L, "I'm"),
+                WordEntry("don't", 3000L, "don't"),
+                WordEntry("ok", 1500L, "OK"),
+                WordEntry("important", 400L, "important"),
+            ),
+        )
+        val predictor = EnglishPredictor(lexicon, prior = { 1.0 })
+
+        val dont = predictor.suggest("dont")
+        assertEquals(listOf("“dont”", "don't"), dont.map { it.label })
+        assertEquals(4, dont[1].replacePrefix)
+
+        val im = predictor.suggest("im")
+        assertEquals(listOf("“im”", "I'm", "important"), im.map { it.label })
+
+        val imCaps = predictor.suggest("IM")
+        assertEquals(listOf("“IM”", "I'M", "IMPORTANT"), imCaps.map { it.label })
+
+        // Canonical casing (i -> I, ok -> OK) is offered as a suggestion without rewriting.
+        val lowerI = predictor.suggest("i")
+        assertEquals("“i”", lowerI[0].label)
+        assertEquals("I", lowerI[1].label)
+        assertTrue(predictor.suggest("I").drop(1).none { it.label == "I" })
+
+        val lowerOk = predictor.suggest("ok")
+        assertEquals(listOf("“ok”", "OK"), lowerOk.map { it.label })
+        assertEquals(listOf("“OK”"), predictor.suggest("OK").map { it.label })
     }
 }

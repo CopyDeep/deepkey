@@ -11,13 +11,13 @@
 #   DEEPKEY_ABIS="arm64-v8a" tools/rime/build-android.sh
 set -euo pipefail
 
-RIME_TAG=1.17.0
-RIME_COMMIT=33e78140250125871856cdc5b42ddc6a5fcd3cd4
+RIME_TAG=1.18.0
+RIME_COMMIT=1c0a468e7fff2b2763400abe1e892ed66d08b00e
 # The dependencies are librime's own submodules at the commits it pins.
-DEPS="leveldb:99b3c03b3284f5886f9ef9a4ef703d57373e61be
+DEPS="leveldb:bb74ef739973a70ca9f0d90788a1da89b788c0ad
 marisa-trie:3e87d53b78e15f2f43783d5e376561a8c9722051
-opencc:556ed22496d650bd0b13b6c163be9814637970ae
-yaml-cpp:2f86d13775d119edbb69af52e5f566fd65c6953b"
+opencc:025f371dc76b598d77384fbdab90c937471844d8
+yaml-cpp:56e3bb550c91fd7005566f19c079cb7a503223cf"
 BOOST_VERSION=1.92.0
 BOOST_SHA256=9bed76128d4e46755dbe818487788c6fceb6f72b378f4daa49b7e1e600d9088d
 

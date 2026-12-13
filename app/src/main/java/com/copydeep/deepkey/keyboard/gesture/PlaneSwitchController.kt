@@ -1,30 +1,29 @@
 package com.copydeep.deepkey.keyboard.gesture
 
 import com.copydeep.deepkey.keyboard.KeyType
-import com.copydeep.deepkey.keyboard.Plane
 
 /**
- * Temporary plane switch (holding 123 / #+= / ABC and sliding to a key).
+ * Temporary page/plane switch (holding 123 / #+= / #@¥ / ABC and sliding to a key).
  *
- * The controller owns the gesture state; the keyboard view supplies geometry,
- * popup and plane effects through [Host]. This keeps the transition logic
- * testable without MotionEvent or a real keyboard.
+ * Parameterized by page token [P] so QWERTY ([com.copydeep.deepkey.keyboard.Plane])
+ * and Chinese T9 ([com.copydeep.deepkey.keyboard.t9.T9Page]) share one state machine
+ * without collapsing distinct T9 pages onto the 3-value QWERTY plane enum.
  */
-class PlaneSwitchController(private val host: Host) {
+class PlaneSwitchController<P : Any>(private val host: Host<P>) {
 
-    interface Host {
+    interface Host<P : Any> {
         /** Movement threshold in pixels (`moveSlopPt * visualPtPx`). */
         val moveSlopPx: Float
 
-        /** Plane before the switch key was pressed. */
-        val currentPlane: Plane
+        /** Page/plane before the switch key was pressed. */
+        val currentPage: P
 
         /** Index of the key under (x, y), or -1. */
         fun keyIndexAt(x: Float, y: Float): Int
 
         fun keyTypeAt(index: Int): KeyType
         fun dismissPopup()
-        fun setPlane(plane: Plane)
+        fun setPage(page: P)
 
         /** Shows the character callout and schedules its long-press menu when present. */
         fun previewCharKey(pointerId: Int, keyIndex: Int, x: Float, y: Float)
@@ -35,70 +34,86 @@ class PlaneSwitchController(private val host: Host) {
         fun invalidate()
     }
 
-    private data class State(
+    /** Explicit interaction mode of an active temporary page/plane switch. */
+    enum class Mode {
+        /** Switch key held inside moveSlop, no second-finger interaction yet (lift stays on target page). */
+        PENDING,
+        /** Primary switch finger dragged past moveSlop to pick one target on the temporary page. */
+        SLIDE,
+        /** Primary switch finger held as a chord modifier while another finger interacts with the temporary page. */
+        CHORD,
+    }
+
+    private data class State<P : Any>(
         val pointerId: Int,
-        val returnPlane: Plane,
+        val returnPage: P,
         val downX: Float,
         val downY: Float,
+        var mode: Mode = Mode.PENDING,
         var targetIndex: Int = -1,
-        var moved: Boolean = false,
         var onExcluded: Boolean = false,
-        var chordUsed: Boolean = false,
     )
 
-    private var state: State? = null
+    private var state: State<P>? = null
+
+    /** Current interaction mode, or null when no temporary page switch is active. */
+    val mode: Mode? get() = state?.mode
 
     val isActive: Boolean get() = state != null
 
     /** True while the switch finger itself is sliding across keys to pick a target. */
-    val isSliding: Boolean get() = state?.moved == true
+    val isSliding: Boolean get() = state?.mode == Mode.SLIDE
+
+    /** True once a second finger has interacted with the temporary page (chord hold). */
+    val isChordActive: Boolean get() = state?.mode == Mode.CHORD
 
     val activePointerId: Int get() = state?.pointerId ?: -1
 
     /** Key index currently previewed by the slide, or -1. */
     val targetKeyIndex: Int get() = state?.targetIndex ?: -1
 
-    fun begin(pointerId: Int, targetPlane: Plane, x: Float, y: Float) {
+    fun begin(pointerId: Int, targetPage: P, x: Float, y: Float) {
         host.dismissPopup()
         state = State(
             pointerId = pointerId,
-            returnPlane = host.currentPlane,
+            returnPage = host.currentPage,
             downX = x,
             downY = y,
         )
-        host.setPlane(targetPlane)
+        host.setPage(targetPage)
         host.invalidate()
     }
 
     /**
-     * Another finger pressed a key while the switch key was held. Locks the
-     * switch finger into chord-hold mode so minor drift never starts a single-
-     * finger slide, and releasing the switch finger returns to the start plane.
+     * Another finger interacted with the temporary page (key, candidate strip,
+     * or pinyin bar) while the switch key was held. Promotes [Mode.PENDING] to
+     * [Mode.CHORD] so minor drift on the switch finger never starts a slide,
+     * and releasing the switch finger returns to the start page.
      */
-    fun onChordKeyDown() {
+    fun onChordInteraction() {
         val current = state ?: return
-        current.chordUsed = true
+        if (current.mode == Mode.SLIDE) return
+        current.mode = Mode.CHORD
         if (current.targetIndex >= 0) {
             current.targetIndex = -1
             host.clearPreview(current.pointerId)
         }
-        current.moved = false
         current.onExcluded = false
     }
 
     fun update(pointerId: Int, x: Float, y: Float) {
         val current = state ?: return
         if (current.pointerId != pointerId) return
-        if (current.chordUsed) return
+        if (current.mode == Mode.CHORD) return
 
-        // The new plane has a different key under the same finger (123 becomes
-        // ABC); a tap with slight jitter must not select it.
+        // The new page has a different key under the same finger (123 becomes
+        // ABC / 拼音); a tap with slight jitter must not select it.
         val dx = x - current.downX
         val dy = y - current.downY
         val slop = host.moveSlopPx
         if (dx * dx + dy * dy < slop * slop) {
             val hadTarget = current.targetIndex >= 0
-            current.moved = false
+            current.mode = Mode.PENDING
             current.onExcluded = false
             current.targetIndex = -1
             if (hadTarget) {
@@ -108,17 +123,21 @@ class PlaneSwitchController(private val host: Host) {
             return
         }
 
-        current.moved = true
+        current.mode = Mode.SLIDE
         val rawIndex = host.keyIndexAt(x, y)
         val excluded = rawIndex >= 0 &&
-            GesturePolicy.isPlaneSwitchExcluded(host.keyTypeAt(rawIndex))
+            GesturePolicy.isPlaneSwitchSlideExcluded(host.keyTypeAt(rawIndex))
         current.onExcluded = excluded
         val target = if (excluded) -1 else rawIndex
         if (target == current.targetIndex) return
 
         current.targetIndex = target
         val targetType = if (target >= 0) host.keyTypeAt(target) else null
-        if (targetType == KeyType.CHAR || targetType == KeyType.KAOMOJI) {
+        if (targetType == KeyType.CHAR ||
+            targetType == KeyType.KAOMOJI ||
+            targetType == KeyType.T9_LETTER ||
+            targetType == KeyType.T9_PUNCT_CYCLE
+        ) {
             host.previewCharKey(pointerId, target, x, y)
         } else {
             host.clearPreview(pointerId)
@@ -130,46 +149,41 @@ class PlaneSwitchController(private val host: Host) {
         val current = state ?: return
         if (current.pointerId != pointerId) return
 
+        val mode = current.mode
         val target = current.targetIndex
-        val returnPlane = current.returnPlane
-        val moved = current.moved
+        val returnPage = current.returnPage
         val onExcluded = current.onExcluded
-        val chordUsed = current.chordUsed
         state = null
         host.clearPreview(pointerId)
 
-        if (chordUsed) {
-            if (host.currentPlane != returnPlane) {
-                host.setPlane(returnPlane)
+        when (mode) {
+            Mode.CHORD -> {
+                if (host.currentPage != returnPage) {
+                    host.setPage(returnPage)
+                }
             }
-            host.invalidate()
-            return
-        }
-
-        if (!moved) {
-            // Released on the switch key itself: stay on the new plane.
-            host.invalidate()
-            return
-        }
-        if (target < 0 || onExcluded) {
-            // Excluded key or outside the keys: no output, go back.
-            host.setPlane(returnPlane)
-            host.invalidate()
-            return
-        }
-        when (host.keyTypeAt(target)) {
-            KeyType.SWITCH_NUMBERS,
-            KeyType.SWITCH_ALPHA,
-            KeyType.KAOMOJI,
-            -> host.performKey(target)
-            else -> {
-                val planeBefore = host.currentPlane
-                host.performKey(target)
-                // Respect an auto-return plane transition already performed by
-                // the committed character (e.g. jump punctuation returning to
-                // LETTERS) instead of overwriting it and rebuilding twice.
-                if (host.currentPlane == planeBefore) {
-                    host.setPlane(returnPlane)
+            Mode.PENDING -> Unit // Released on the switch key itself: stay on the new page.
+            Mode.SLIDE -> {
+                if (target < 0 || onExcluded) {
+                    // Excluded key or outside the keys: no output, go back.
+                    host.setPage(returnPage)
+                } else {
+                    when (host.keyTypeAt(target)) {
+                        KeyType.SWITCH_NUMBERS,
+                        KeyType.SWITCH_ALPHA,
+                        KeyType.KAOMOJI,
+                        -> host.performKey(target)
+                        else -> {
+                            val pageBefore = host.currentPage
+                            host.performKey(target)
+                            // Respect an auto-return page transition already performed by
+                            // the committed character (e.g. jump punctuation returning to
+                            // LETTERS) instead of overwriting it and rebuilding twice.
+                            if (host.currentPage == pageBefore) {
+                                host.setPage(returnPage)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -180,7 +194,7 @@ class PlaneSwitchController(private val host: Host) {
         val current = state ?: return
         state = null
         host.clearPreview(current.pointerId)
-        if (revert) host.setPlane(current.returnPlane)
+        if (revert) host.setPage(current.returnPage)
         host.invalidate()
     }
 }

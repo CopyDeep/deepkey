@@ -15,13 +15,19 @@ import java.util.concurrent.Executor
 class FrequencyHistoryStore private constructor(
     private val file: File,
     private val maxEntries: Int,
+    initiallyHydrated: Boolean = true,
 ) {
 
     private data class Entry(var count: Int, var lastUsed: Long)
 
     private val entries = HashMap<String, Entry>()
     private var clearedBeforeHydrate = false
-    private val saveController = DebouncedSaveController(this, SAVE_DELAY_SECONDS, ::saveLocked)
+    private val saveController = DebouncedSaveController(
+        lock = this,
+        delaySeconds = SAVE_DELAY_SECONDS,
+        saveLocked = ::saveLocked,
+        initiallyHydrated = initiallyHydrated,
+    )
 
     @Synchronized
     fun record(key: String, now: Long = System.currentTimeMillis()) {
@@ -121,17 +127,19 @@ class FrequencyHistoryStore private constructor(
 
     @Synchronized
     private fun mergeLoaded(loaded: Map<String, Entry>) {
-        if (saveController.isClosed || clearedBeforeHydrate || loaded.isEmpty()) return
-        for ((key, disk) in loaded) {
-            val existing = entries[key]
-            if (existing == null) {
-                entries[key] = Entry(disk.count, disk.lastUsed)
-            } else {
-                existing.count += disk.count
-                existing.lastUsed = maxOf(existing.lastUsed, disk.lastUsed)
+        if (!clearedBeforeHydrate && loaded.isNotEmpty()) {
+            for ((key, disk) in loaded) {
+                val existing = entries[key]
+                if (existing == null) {
+                    entries[key] = Entry(disk.count, disk.lastUsed)
+                } else {
+                    existing.count += disk.count
+                    existing.lastUsed = maxOf(existing.lastUsed, disk.lastUsed)
+                }
             }
+            prune()
         }
-        prune()
+        saveController.markHydratedLocked()
     }
 
     companion object {
@@ -154,7 +162,7 @@ class FrequencyHistoryStore private constructor(
             executor: Executor,
             onLoaded: () -> Unit = {},
         ): FrequencyHistoryStore {
-            val store = FrequencyHistoryStore(file, maxEntries)
+            val store = FrequencyHistoryStore(file, maxEntries, initiallyHydrated = false)
             executor.execute {
                 val loaded = HashMap<String, Entry>()
                 if (file.isFile) {

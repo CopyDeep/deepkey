@@ -6,6 +6,8 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
+import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 
 /**
  * Secondary screen presenting DeepKey's open-source license, JNI bridge attribution,
@@ -180,6 +182,18 @@ class LicensesActivity : AppLocaleActivity() {
                         badge = "GPL-3.0",
                         descRes = R.string.license_item_zh_predict_desc,
                         assetFileName = "rime-predict-zh-GPL-3.0.txt",
+                    ),
+                    LicenseItem(
+                        titleRes = R.string.license_item_tatoeba_title,
+                        badge = "CC BY 2.0",
+                        descRes = R.string.license_item_tatoeba_desc,
+                        assetFileName = "tatoeba-CC-BY-2.0.txt",
+                    ),
+                    LicenseItem(
+                        titleRes = R.string.license_item_aosp_latinime_title,
+                        badge = "Apache-2.0",
+                        descRes = R.string.license_item_aosp_latinime_desc,
+                        assetFileName = "apache-2.0.txt",
                     ),
                     LicenseItem(
                         titleRes = R.string.license_item_ngram_title,

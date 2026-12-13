@@ -1,5 +1,6 @@
 package com.copydeep.deepkey.keyboard
 
+
 /**
  * A fixed candidate row. [left] and [right] are the variants on either side of
  * the anchored cell; [anchor] is the candidate aligned over the key. English

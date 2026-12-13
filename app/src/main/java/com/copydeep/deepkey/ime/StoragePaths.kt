@@ -2,6 +2,8 @@ package com.copydeep.deepkey.ime
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
 import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
@@ -14,6 +16,7 @@ import java.io.IOException
 object StoragePaths {
 
     const val KEYBOARD_PREFS = "keyboard"
+    const val APP_UI_PREFS = "app_ui"
 
     const val RIME_ROOT_DIR = "rime"
     const val RIME_SHARED_DIR = "shared"
@@ -109,6 +112,13 @@ object StoragePaths {
 
     fun appVersionName(context: Context, fallback: String = "1.0.0"): String =
         runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            info.versionName
         }.getOrNull().orEmpty().ifEmpty { fallback }
 }

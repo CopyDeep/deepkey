@@ -9,21 +9,40 @@ data class CandidateSelection(
     val state: ComposingState?,
 )
 
+/** Active Chinese librime schema backing [ChineseEngine]. */
+enum class ChineseSchema(val schemaId: String) {
+    QWERTY("rime_ice"),
+    T9("t9"),
+}
+
 /**
  * Engine-neutral Chinese input front end. [RimeChineseEngine] is the
  * librime-backed production engine and [PendingChineseEngine] buffers raw
- * pinyin during cold start.
+ * input during cold start.
  */
 interface ChineseEngine {
 
-    /** Current pinyin buffer and candidates, or null when not composing. */
+    /** Active schema (full-pinyin QWERTY vs 9-key T9). */
+    val schema: ChineseSchema
+        get() = ChineseSchema.QWERTY
+
+    /** Current composing state, or null when not composing. */
     val composing: ComposingState?
 
-    /** Appends a pinyin letter and returns the new state. */
+    /** Switches the active schema and resets any in-progress composition. */
+    fun setSchema(schema: ChineseSchema): Boolean = schema == ChineseSchema.QWERTY
+
+    /** Appends an input character (QWERTY: `a`–`z`; T9: `2`–`9`, `a`–`z`, `'`). */
     fun input(letter: Char): ComposingState?
 
-    /** Removes the last pinyin letter; returns null when the buffer is empty. */
+    /** Removes the last input token; returns null when the buffer is empty. */
     fun backspace(): ComposingState?
+
+    /** Toggles locking the T9 first-syllable pinyin option at [index] (no-op in QWERTY). */
+    fun selectPinyin(index: Int): ComposingState? = composing
+
+    /** Cycles T9 first-syllable pinyin options (no-op in QWERTY). */
+    fun cyclePinyin(): ComposingState? = composing
 
     /** Commits candidate [index], possibly leaving a prefix of the input. */
     fun select(index: Int): CandidateSelection?
@@ -31,8 +50,8 @@ interface ChineseEngine {
     /** Commits the default candidate, or the raw buffer when none matches. */
     fun commit(): String?
 
-    /** Rebuilds the composition for [buffer] after a configuration change. */
-    fun restore(buffer: String): ComposingState?
+    /** Rebuilds the composition for [buffer] (and optional T9 [lockedPinyin]). */
+    fun restore(buffer: String, lockedPinyin: String? = null): ComposingState?
 
     /** Enables or disables persisting selections into the user dictionary. */
     fun setLearningEnabled(enabled: Boolean) {}

@@ -33,8 +33,7 @@
         <activity
             android:name=".KeyboardSettingsActivity"
             android:exported="false"
-            android:parentActivityName=".SetupActivity"
-            android:windowSoftInputMode="adjustResize" />
+            android:parentActivityName=".SetupActivity" />
 
         <activity
             android:name=".PersonalDataActivity"

@@ -1,6 +1,6 @@
 package com.copydeep.deepkey.keyboard.style
 
-import com.copydeep.deepkey.keyboard.appearance.KeyAppearanceSpec
+import com.copydeep.deepkey.keyboard.theme.KeyAppearanceSpec
 import kotlin.math.max
 import kotlin.math.min
 
@@ -68,6 +68,7 @@ object PortraitStyle : KeyboardStyle {
         // Every expanded row uses the collapsed candidate row height.
         rowHeight = Length.BarHeight(1f),
         columns = 6,
+        kaomojiColumns = 2,
         // The grid divider starts 1pt from the content edge. The cell content
         // is inset so the expanded first-row selection lines up with the
         // collapsed strip's first candidate background (strip.leftInset).

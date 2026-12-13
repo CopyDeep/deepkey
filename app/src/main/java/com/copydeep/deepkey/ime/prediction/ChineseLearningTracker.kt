@@ -29,8 +29,12 @@ class ChineseLearningTracker(
         fromPrediction: Boolean,
         learningAllowed: Boolean,
     ) {
+        if (!learningAllowed) {
+            lastCommittedWord = null
+            return
+        }
         val nextTracked = committed.takeIf(FileChineseUserHistory::isLearnableHead)
-        if (!learningAllowed || !FileChineseUserHistory.isLearnableWord(committed)) {
+        if (!FileChineseUserHistory.isLearnableWord(committed)) {
             lastCommittedWord = nextTracked
             return
         }

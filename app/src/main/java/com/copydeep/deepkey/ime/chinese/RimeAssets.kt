@@ -40,6 +40,8 @@ internal object RimeAssets {
     private val REQUIRED_FILES = listOf(
         "build/rime_ice.table.bin",
         "build/rime_ice.schema.yaml",
+        "build/t9.prism.bin",
+        "build/t9.schema.yaml",
         "build/default.yaml",
         "opencc/emoji.json",
         "en_dicts/cn_en.txt",
@@ -47,6 +49,8 @@ internal object RimeAssets {
     private val ASSET_VERSION_REGEX = Regex("[A-Za-z0-9._-]+")
     private val SHA256_REGEX = Regex("[0-9a-f]{64}")
     private const val SPACE_MARGIN_BYTES = 16L * 1024 * 1024
+    private const val BYTES_PER_MIB = 1024L * 1024L
+    private const val FALLBACK_REQUIRED_SPACE_MB = 80
     private const val BUFFER_SIZE = 64 * 1024
 
     enum class Error { UNSUPPORTED, NO_SPACE, VERSION_MISMATCH, EXTRACT_FAILED }
@@ -90,7 +94,7 @@ internal object RimeAssets {
             mainHandler.post { onError(Error.UNSUPPORTED) }
             return
         }
-        if (verifiedInProcess && StoragePaths.rimeSharedDir(app).isDirectory) {
+        if (verifiedInProcess) {
             mainHandler.post(onReady)
             return
         }
@@ -164,6 +168,12 @@ internal object RimeAssets {
             Error.EXTRACT_FAILED
         }
     }
+
+    /** Estimated storage needed (in MiB, rounded up) to extract the prebuilt Rime bundle. */
+    fun requiredSpaceMb(context: Context): Int = runCatching {
+        val bytes = loadManifest(context).uncompressedBytes + SPACE_MARGIN_BYTES
+        ((bytes + BYTES_PER_MIB - 1L) / BYTES_PER_MIB).toInt().coerceAtLeast(1)
+    }.getOrDefault(FALLBACK_REQUIRED_SPACE_MB)
 
     internal fun loadManifest(context: Context): Manifest {
         val properties = Properties()

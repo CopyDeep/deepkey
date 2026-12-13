@@ -64,6 +64,21 @@ class InputController internal constructor(
         }
     }
 
+    /** Runs [block] inside a single editor batch edit when an input connection is active. */
+    fun batchEdit(block: () -> Unit) {
+        val connection = ic
+        if (connection == null) {
+            block()
+            return
+        }
+        connection.beginBatchEdit()
+        try {
+            block()
+        } finally {
+            connection.endBatchEdit()
+        }
+    }
+
     /** Shows or replaces the pinyin buffer as marked text in the editor. */
     fun setComposingText(text: String) {
         ic?.setComposingText(text, 1)
@@ -148,7 +163,14 @@ class InputController internal constructor(
             connection.commitText("", 1)
             return true
         }
-        val before = connection.getTextBeforeCursor(DELETE_CONTEXT, 0) ?: return false
+        val before = connection.getTextBeforeCursor(DELETE_CONTEXT, 0)
+        if (before == null) {
+            // Raw-key / TYPE_NULL editors (terminals, games, custom views)
+            // return null from getTextBeforeCursor(); fall back to KEYCODE_DEL.
+            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            return true
+        }
         if (before.isEmpty()) return false
         // Delete the whole grapheme cluster: skin-tone, ZWJ and flag emoji are
         // made of several code points, and removing one leaves a different

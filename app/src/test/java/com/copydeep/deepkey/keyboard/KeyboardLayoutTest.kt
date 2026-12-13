@@ -1,7 +1,7 @@
 package com.copydeep.deepkey.keyboard
 
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
-import com.copydeep.deepkey.keyboard.render.KeyLabels
+import com.copydeep.deepkey.keyboard.theme.KeyLabels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

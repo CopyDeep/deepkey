@@ -1,12 +1,13 @@
 package com.copydeep.deepkey.ime.chinese
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.io.File
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 /**
  * Guards the prebuilt rime asset against drifting from its source zip or the
@@ -26,6 +27,14 @@ class PrebuiltManifestTest {
     private val source = findFile(
         "../tools/rime/source/rime-ice.zip",
         "tools/rime/source/rime-ice.zip",
+    )
+    private val patch = findFile(
+        "../tools/rime/rime_ice.custom.yaml",
+        "tools/rime/rime_ice.custom.yaml",
+    )
+    private val t9Patch = findFile(
+        "../tools/rime/t9.custom.yaml",
+        "tools/rime/t9.custom.yaml",
     )
     private val buildScript = findFile(
         "../tools/rime/build-android.sh",
@@ -47,6 +56,16 @@ class PrebuiltManifestTest {
             sha256(source),
             properties.getProperty("sourceSha256"),
         )
+        assertEquals(
+            "patchSha256 does not match tools/rime/rime_ice.custom.yaml",
+            sha256(patch),
+            properties.getProperty("patchSha256"),
+        )
+        assertEquals(
+            "t9PatchSha256 does not match tools/rime/t9.custom.yaml",
+            sha256(t9Patch),
+            properties.getProperty("t9PatchSha256"),
+        )
 
         val rimeTag = Regex("^RIME_TAG=(\\S+)\\s*$", RegexOption.MULTILINE)
             .find(buildScript.readText())?.groupValues?.get(1)
@@ -64,6 +83,8 @@ class PrebuiltManifestTest {
             "build/default.yaml",
             "build/rime_ice.schema.yaml",
             "build/rime_ice.table.bin",
+            "build/t9.schema.yaml",
+            "build/t9.prism.bin",
             "build/melt_eng.schema.yaml",
             "build/radical_pinyin.schema.yaml",
             "opencc/emoji.json",
@@ -95,7 +116,33 @@ class PrebuiltManifestTest {
                 assets.readText().replace("\r\n", "\n"),
                 embedded.replace("\r\n", "\n"),
             )
+
+            assertPatchApplied(zip, patch, "build/rime_ice.schema.yaml")
+            val compiledT9 = assertPatchApplied(zip, t9Patch, "build/t9.schema.yaml")
+            assertFalse(
+                "prebuilt build/t9.schema.yaml still references unavailable t9_processor",
+                compiledT9.contains("t9_processor"),
+            )
         }
+    }
+
+    private fun assertPatchApplied(zip: ZipFile, patchFile: File, schemaEntry: String): String {
+        val patchRules = patchFile.readLines()
+            .map { it.trim() }
+            .filter { it.startsWith("- ") }
+            .map { it.removePrefix("- ").substringBefore('#').trim() }
+            .filter { it.isNotEmpty() }
+        assertTrue("expected patch rules in ${patchFile.path}", patchRules.isNotEmpty())
+        val compiledSchema = zip.getInputStream(zip.getEntry(schemaEntry))
+            .bufferedReader()
+            .readText()
+        patchRules.forEach { rule ->
+            assertTrue(
+                "prebuilt $schemaEntry is missing patched rule: $rule",
+                compiledSchema.contains(rule),
+            )
+        }
+        return compiledSchema
     }
 
     private fun findFile(vararg candidates: String): File =

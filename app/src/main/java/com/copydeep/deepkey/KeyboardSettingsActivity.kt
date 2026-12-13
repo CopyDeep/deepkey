@@ -10,11 +10,13 @@ import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import com.copydeep.deepkey.keyboard.style.LandscapeStyle
 import com.copydeep.deepkey.keyboard.style.PortraitStyle
+import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
+import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 import kotlin.math.roundToInt
 
 /**
  * Secondary screen for keyboard appearance customization (portrait/landscape
- * bottom spacing and key/candidate font sizes) alongside a live test field.
+ * bottom spacing and key/candidate font sizes).
  */
 class KeyboardSettingsActivity : AppLocaleActivity() {
 
@@ -62,6 +64,7 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isRecreatingForLocale) return
         isButtonNavigation = KeyboardEnvironment.isButtonNavigation(this)
         syncSettingsUi()
     }

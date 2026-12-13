@@ -168,6 +168,15 @@ class ChinesePredictorTest {
         assertEquals(null, predictor.matchedHead(""))
     }
 
+    @Test
+    fun cjkExtensionBSurrogatePairsRecognizedAsHan() {
+        val extB = "\uD840\uDC00" // U+20000 (CJK Unified Ideographs Extension B)
+        assertTrue(ChinesePredictor.isPureCjk(extB))
+        assertTrue(ChinesePredictor.isPureCjk("你$extB"))
+        assertEquals(ChinesePredictor.ContextKind.CJK, ChinesePredictor.classifyContext(extB))
+        assertEquals(ChinesePredictor.ContextKind.CJK, ChinesePredictor.classifyContext("你好$extB"))
+    }
+
     private fun CharSequence?.inspect(): String =
         if (this == null) "null" else "\"${toString().replace("\n", "\\n").replace("\r", "\\r")}\""
 }

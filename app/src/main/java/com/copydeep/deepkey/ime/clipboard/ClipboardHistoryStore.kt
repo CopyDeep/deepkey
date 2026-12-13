@@ -39,16 +39,27 @@ data class ClipboardEntry(
  */
 class ClipboardHistoryStore private constructor(
     private val file: File,
+    initiallyHydrated: Boolean = true,
 ) {
 
     private val recent = ArrayList<ClipboardEntry>()
     private val favorites = ArrayList<ClipboardEntry>()
     private var clearedBeforeHydrate = false
-    private val saveController = DebouncedSaveController(this, SAVE_DELAY_SECONDS, ::saveLocked)
+    private var clearedRecentBeforeHydrate = false
+    private var clearedFavoritesBeforeHydrate = false
+    private val deletedRecentBeforeHydrate = HashSet<String>()
+    private val deletedFavoritesBeforeHydrate = HashSet<String>()
+    private val saveController = DebouncedSaveController(
+        lock = this,
+        delaySeconds = SAVE_DELAY_SECONDS,
+        saveLocked = ::saveLocked,
+        initiallyHydrated = initiallyHydrated,
+    )
 
     @Synchronized
     fun record(text: String, now: Long = System.currentTimeMillis()) {
         if (saveController.isClosed || text.isBlank() || text.length > MAX_TEXT_LENGTH) return
+        if (!saveController.isHydrated) deletedRecentBeforeHydrate.remove(text)
         recent.removeAll { it.text == text }
         recent.add(0, ClipboardEntry(text, now, favorite = false))
         while (recent.size > MAX_ENTRIES) {
@@ -61,7 +72,12 @@ class ClipboardHistoryStore private constructor(
     fun deleteRecent(text: String): Boolean {
         if (saveController.isClosed) return false
         val removed = recent.removeAll { it.text == text }
-        if (removed) saveController.markDirtyLocked()
+        if (!saveController.isHydrated) {
+            deletedRecentBeforeHydrate.add(text)
+            saveController.markDirtyLocked()
+        } else if (removed) {
+            saveController.markDirtyLocked()
+        }
         return removed
     }
 
@@ -69,6 +85,13 @@ class ClipboardHistoryStore private constructor(
     fun clearRecent(): Int {
         if (saveController.isClosed) return 0
         val removed = recent.size
+        if (!saveController.isHydrated) {
+            clearedRecentBeforeHydrate = true
+            deletedRecentBeforeHydrate.clear()
+            recent.clear()
+            saveController.markDirtyLocked()
+            return removed
+        }
         if (removed == 0) return 0
         recent.clear()
         saveController.markDirtyLocked()
@@ -82,6 +105,7 @@ class ClipboardHistoryStore private constructor(
         }
         if (favorites.any { it.text == text }) return FavoriteAddResult.ALREADY_EXISTS
         if (favorites.size >= MAX_FAVORITES) return FavoriteAddResult.LIMIT_REACHED
+        if (!saveController.isHydrated) deletedFavoritesBeforeHydrate.remove(text)
         favorites.add(ClipboardEntry(text, now, favorite = true))
         saveController.markDirtyLocked()
         return FavoriteAddResult.ADDED
@@ -91,7 +115,12 @@ class ClipboardHistoryStore private constructor(
     fun deleteFavorite(text: String): Boolean {
         if (saveController.isClosed) return false
         val removed = favorites.removeAll { it.text == text }
-        if (removed) saveController.markDirtyLocked()
+        if (!saveController.isHydrated) {
+            deletedFavoritesBeforeHydrate.add(text)
+            saveController.markDirtyLocked()
+        } else if (removed) {
+            saveController.markDirtyLocked()
+        }
         return removed
     }
 
@@ -114,6 +143,13 @@ class ClipboardHistoryStore private constructor(
     fun clearFavorites(): Int {
         if (saveController.isClosed) return 0
         val removed = favorites.size
+        if (!saveController.isHydrated) {
+            clearedFavoritesBeforeHydrate = true
+            deletedFavoritesBeforeHydrate.clear()
+            favorites.clear()
+            saveController.markDirtyLocked()
+            return removed
+        }
         if (removed == 0) return 0
         favorites.clear()
         saveController.markDirtyLocked()
@@ -184,17 +220,29 @@ class ClipboardHistoryStore private constructor(
         loadedRecent: List<ClipboardEntry>,
         loadedFavorites: List<ClipboardEntry>,
     ) {
-        if (saveController.isClosed || clearedBeforeHydrate) return
-        for (disk in loadedRecent) {
-            if (recent.size >= MAX_ENTRIES) break
-            if (recent.any { it.text == disk.text }) continue
-            recent += disk.copy(favorite = false)
+        if (!clearedBeforeHydrate) {
+            if (!clearedRecentBeforeHydrate) {
+                for (disk in loadedRecent) {
+                    if (recent.size >= MAX_ENTRIES) break
+                    if (disk.text in deletedRecentBeforeHydrate) continue
+                    if (recent.any { it.text == disk.text }) continue
+                    recent += disk.copy(favorite = false)
+                }
+            }
+            if (!clearedFavoritesBeforeHydrate) {
+                for (disk in loadedFavorites) {
+                    if (favorites.size >= MAX_FAVORITES) break
+                    if (disk.text in deletedFavoritesBeforeHydrate) continue
+                    if (favorites.any { it.text == disk.text }) continue
+                    favorites += disk.copy(favorite = true)
+                }
+            }
         }
-        for (disk in loadedFavorites) {
-            if (favorites.size >= MAX_FAVORITES) break
-            if (favorites.any { it.text == disk.text }) continue
-            favorites += disk.copy(favorite = true)
-        }
+        clearedRecentBeforeHydrate = false
+        clearedFavoritesBeforeHydrate = false
+        deletedRecentBeforeHydrate.clear()
+        deletedFavoritesBeforeHydrate.clear()
+        saveController.markHydratedLocked()
     }
 
     companion object {
@@ -224,7 +272,7 @@ class ClipboardHistoryStore private constructor(
             executor: Executor,
             onLoaded: () -> Unit = {},
         ): ClipboardHistoryStore {
-            val store = ClipboardHistoryStore(file)
+            val store = ClipboardHistoryStore(file, initiallyHydrated = false)
             executor.execute {
                 val loadedRecent = ArrayList<ClipboardEntry>(MAX_ENTRIES)
                 val loadedFavorites = ArrayList<ClipboardEntry>(MAX_FAVORITES)

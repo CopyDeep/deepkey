@@ -1,0 +1,168 @@
+package com.copydeep.deepkey.keyboard.t9
+
+import com.copydeep.deepkey.keyboard.KeyboardMetrics
+import com.copydeep.deepkey.keyboard.style.AdaptivePolicy
+import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
+import com.copydeep.deepkey.keyboard.style.KeyboardSettings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class T9MetricsTest {
+
+    @Test
+    fun portraitGeometryPreservesIos378PtProportionsOnTargetPhone() {
+        // Target phone PLQ110: 1272 x 2800 @ 560 dpi (density 3.5).
+        val env = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            displayWidthPx = 1272,
+            displayHeightPx = 2800,
+        )
+        val m = T9Metrics.computePortrait(env, suggestionBarVisible = true)
+        val expectedScale = 1272f / T9Metrics.REFERENCE_WIDTH_PT
+
+        assertEquals(expectedScale, m.scaleX, 0.001f)
+        assertEquals(expectedScale, m.scaleY, 0.001f)
+        assertEquals(32f * expectedScale, m.pinyinBarHeightPx, 0.01f)
+        assertEquals(51f * expectedScale, m.candidateBarHeightPx, 0.01f)
+        assertEquals(217f * expectedScale, m.keyAreaHeightPx, 0.01f)
+        assertEquals(78f * expectedScale, m.bottomAreaHeightPx, 0.01f)
+        assertEquals(378f * expectedScale, m.totalHeightPx.toFloat(), 1.0f)
+        assertEquals(m.pinyinBarHeightPx, m.candidateBarTopPx, 0.001f)
+        assertEquals(m.pinyinBarHeightPx + m.candidateBarHeightPx, m.keyAreaTopPx, 0.001f)
+        assertEquals(m.keyAreaHeightPx / T9Metrics.EXPANDED_PANEL_ROWS, m.expandedPanelRowHeightPx, 0.01f)
+    }
+
+    @Test
+    fun shortScreenCapsPortraitHeightRatioCleanly() {
+        // Compact 16:9 screen: 1080 x 1920 @ 3.0.
+        val env = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1080,
+            density = 3.0f,
+            displayWidthPx = 1080,
+            displayHeightPx = 1920,
+        )
+        val m = T9Metrics.computePortrait(env, suggestionBarVisible = true)
+        assertTrue(
+            "total height ${m.totalHeightPx} should stay within 42% cap",
+            m.totalHeightPx <= (1920f * T9Metrics.MAX_PORTRAIT_T9_HEIGHT_RATIO + 2f),
+        )
+        assertTrue(m.scaleY < m.scaleX)
+    }
+
+    @Test
+    fun buttonNavigationAndCustomOverridesApplyUniformly() {
+        val buttonEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            displayWidthPx = 1272,
+            displayHeightPx = 2800,
+            isButtonNavigation = true,
+        )
+        val buttonMetrics = T9Metrics.computePortrait(buttonEnv, suggestionBarVisible = true)
+        assertEquals(
+            AdaptivePolicy.BUTTON_NAV_PORTRAIT_BOTTOM_AREA_PT * buttonMetrics.scaleY,
+            buttonMetrics.bottomAreaHeightPx,
+            0.01f,
+        )
+
+        val customEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            displayWidthPx = 1272,
+            displayHeightPx = 2800,
+            settings = KeyboardSettings(
+                portraitBottomAreaPt = 40f,
+                keyFontScale = 1.15f,
+                chineseCandidateFontScale = 0.90f,
+            ),
+        )
+        val defaultMetrics = T9Metrics.computePortrait(
+            KeyboardEnvironment.synthetic(1272, 3.5f, 1272, 2800),
+            suggestionBarVisible = true,
+        )
+        val customMetrics = T9Metrics.computePortrait(customEnv, suggestionBarVisible = true)
+        assertEquals(40f * customMetrics.scaleY, customMetrics.bottomAreaHeightPx, 0.01f)
+        assertEquals(defaultMetrics.letterFontSizePx * 1.15f, customMetrics.letterFontSizePx, 0.01f)
+        assertEquals(defaultMetrics.pinyinBarFontSizePx * 0.90f, customMetrics.pinyinBarFontSizePx, 0.01f)
+    }
+
+    @Test
+    fun barOffCollapsesPinyinAndCandidateBarsToTopPadding() {
+        val env = KeyboardEnvironment.synthetic(1272, 3.5f, 1272, 2800)
+        val m = T9Metrics.computePortrait(env, suggestionBarVisible = false)
+        assertEquals(0f, m.pinyinBarHeightPx, 0.001f)
+        assertEquals(0f, m.candidateBarHeightPx, 0.001f)
+        assertEquals(T9Metrics.TOP_PADDING_PT * m.scaleY, m.keyAreaTopPx, 0.01f)
+        assertNull(m.landscapePanel)
+    }
+
+    @Test
+    fun landscapeGeometryReusesBarOffVerticalFrameAndSplits715PtContentBlock() {
+        // Target phone PLQ110 in landscape: 2800 x 1272 @ 560 dpi (density 3.5).
+        val env = KeyboardEnvironment.synthetic(
+            windowWidthPx = 2800,
+            density = 3.5f,
+            displayWidthPx = 2800,
+            displayHeightPx = 1272,
+            landscape = true,
+        )
+        val landscapeMetrics = KeyboardMetrics.compute(env, suggestionBarVisible = false)
+        val t9 = T9Metrics.computeLandscape(env, landscapeMetrics)
+
+        assertTrue(t9.isLandscape)
+        assertEquals(0f, t9.pinyinBarHeightPx, 0.001f)
+        assertEquals(0f, t9.candidateBarHeightPx, 0.001f)
+        assertEquals(landscapeMetrics.totalHeightPx, t9.totalHeightPx)
+        assertEquals(landscapeMetrics.contentLeftPx, t9.contentLeftPx, 0.01f)
+        assertEquals(landscapeMetrics.contentWidthPx, t9.contentWidthPx, 0.01f)
+        assertEquals(landscapeMetrics.keyAreaTopPx, t9.keyAreaTopPx, 0.01f)
+        assertEquals(landscapeMetrics.keyAreaHeightPx, t9.keyAreaHeightPx, 0.01f)
+        assertEquals(landscapeMetrics.keyHeightPx, t9.keyHeightPx, 0.01f)
+        assertEquals(landscapeMetrics.rowPitchPx, t9.rowPitchPx, 0.01f)
+
+        val panel = t9.landscapePanel
+        assertNotNull(panel)
+        panel!!
+        assertEquals(t9.keyAreaTopPx, panel.topPx, 0.01f)
+        assertEquals(t9.keyAreaHeightPx, panel.heightPx, 0.01f)
+        assertEquals(panel.heightPx / 4f, panel.rowHeightPx, 0.01f)
+        assertEquals(T9Metrics.LANDSCAPE_PANEL_WIDTH_PT * t9.scaleX, panel.widthPx, 0.05f)
+        assertEquals(T9Metrics.LANDSCAPE_PANEL_CAND_WIDTH_PT * t9.scaleX, panel.candidateWidthPx, 0.05f)
+        assertTrue(panel.pinyinWidthPx > 0f)
+        assertEquals(panel.rightPx, panel.pinyinLeftPx + panel.pinyinWidthPx, 0.05f)
+        assertEquals(landscapeMetrics.chineseCandidateFontSizePx, panel.candidateFontSizePx, 0.01f)
+
+        // Custom landscape bottom spacing and font scales propagate cleanly.
+        val customEnv = env.copy(
+            settings = KeyboardSettings(
+                landscapeBottomAreaPt = 28f,
+                keyFontScale = 1.15f,
+                chineseCandidateFontScale = 0.90f,
+            ),
+        )
+        val customBase = KeyboardMetrics.compute(customEnv, suggestionBarVisible = false)
+        val customT9 = T9Metrics.computeLandscape(customEnv, customBase)
+        assertEquals(28f * customBase.appearance.visualPtPx, customT9.bottomAreaHeightPx, 0.05f)
+        assertEquals(t9.letterFontSizePx * 1.15f, customT9.letterFontSizePx, 0.05f)
+        assertEquals(panel.pinyinFontSizePx * 0.90f, customT9.landscapePanel!!.pinyinFontSizePx, 0.05f)
+    }
+
+    @Test
+    fun landscapeShortScreenRespectsFiftyPercentHeightCap() {
+        val env = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1920,
+            density = 3.0f,
+            displayWidthPx = 1920,
+            displayHeightPx = 1080,
+            landscape = true,
+        )
+        val base = KeyboardMetrics.compute(env, suggestionBarVisible = false)
+        val t9 = T9Metrics.computeLandscape(env, base)
+        assertTrue(t9.totalHeightPx <= (1080f * AdaptivePolicy.MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO).toInt())
+        assertNotNull(t9.landscapePanel)
+    }
+}

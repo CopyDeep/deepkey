@@ -2,6 +2,7 @@ package com.copydeep.deepkey.keyboard
 
 import com.copydeep.deepkey.keyboard.style.KeyboardStyles
 import com.copydeep.deepkey.keyboard.style.LayoutSpec
+import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 
 enum class Plane { LETTERS, NUMBERS, SYMBOLS }
 
@@ -18,6 +19,16 @@ enum class KeyType {
     LANGUAGE,
     /** Chinese symbols-page kaomoji key; opens the candidate strip. */
     KAOMOJI,
+    /** T9 letter key (`ABC`..`WXYZ`): sends digit `2`–`9` to Rime T9 composing. */
+    T9_LETTER,
+    /** T9 punctuation cycling key (`,。?!` on letters, `.,:` on numbers). */
+    T9_PUNCT_CYCLE,
+    /** T9「选拼音」key: cycles locked first-syllable pinyin options. */
+    T9_PINYIN_SELECT,
+    /** T9「分隔」key (replaces `^^` while composing): sends `'` delimiter. */
+    T9_DELIMITER,
+    /** T9「更多」key on numbers page: toggles digits vs extra math/currency symbols. */
+    T9_MORE,
 }
 
 /**
@@ -37,6 +48,10 @@ data class KeySpec(
     val xRef: Float,
     val widthRef: Float,
     val row: Int,
+    /** Number of rows spanned vertically (`2` for T9 double-height Globe / Return). */
+    val rowSpan: Int = 1,
+    /** Optional cap-style override (e.g. T9 `^^` sits in the modifier column). */
+    val modifierCap: Boolean? = null,
     /** Fixed candidate rows keyed by the exact base character (case-sensitive). */
     val accentRows: Map<String, AccentRow> = emptyMap(),
 )
@@ -77,7 +92,7 @@ object KeyboardLayout {
 
     private fun accentRow(mode: InputMode, base: String): AccentRow? = when (mode) {
         InputMode.ENGLISH -> AccentRows.forBase(base)
-        InputMode.CHINESE_PINYIN -> ChineseAccentRows.forBase(base)
+        InputMode.CHINESE_PINYIN, InputMode.CHINESE_T9 -> ChineseAccentRows.forBase(base)
     }
 
     private fun letterKey(
@@ -157,7 +172,7 @@ object KeyboardLayout {
         row3 += KeySpec(
             id = "switch_symbols",
             type = KeyType.SWITCH_SYMBOLS,
-            label = "#+=",
+            label = KeyboardStrings.SYMBOLS_QWERTY,
             xRef = spec.outerMargin,
             widthRef = spec.wideModifier,
             row = 2,
@@ -191,7 +206,7 @@ object KeyboardLayout {
         row3 += KeySpec(
             id = "switch_symbols",
             type = KeyType.SWITCH_SYMBOLS,
-            label = "#+=",
+            label = KeyboardStrings.SYMBOLS_QWERTY,
             xRef = spec.outerMargin,
             widthRef = spec.wideModifier,
             row = 2,
@@ -225,7 +240,7 @@ object KeyboardLayout {
         row3 += KeySpec(
             id = "switch_numbers",
             type = KeyType.SWITCH_NUMBERS,
-            label = "123",
+            label = KeyboardStrings.NUMBERS,
             xRef = spec.outerMargin,
             widthRef = spec.wideModifier,
             row = 2,
@@ -260,15 +275,15 @@ object KeyboardLayout {
         row3 += KeySpec(
             id = "switch_numbers",
             type = KeyType.SWITCH_NUMBERS,
-            label = "123",
+            label = KeyboardStrings.NUMBERS,
             xRef = spec.outerMargin,
             widthRef = spec.wideModifier,
             row = 2,
         )
-        val middle = listOf("…", "，", "^_^", "？", "！", "'")
+        val middle = listOf("…", "，", KeyboardStrings.KAOMOJI, "？", "！", "'")
         middle.forEachIndexed { i, c ->
             val x = spec.middleSixX + i * spec.middleSixPitch
-            row3 += if (c == "^_^") {
+            row3 += if (c == KeyboardStrings.KAOMOJI) {
                 KeySpec(
                     id = "kaomoji",
                     type = KeyType.KAOMOJI,
@@ -300,7 +315,7 @@ object KeyboardLayout {
             Plane.LETTERS -> KeySpec(
                 id = "switch_numbers",
                 type = KeyType.SWITCH_NUMBERS,
-                label = "123",
+                label = KeyboardStrings.NUMBERS,
                 xRef = spec.outerMargin,
                 widthRef = spec.bottomLeftWidth,
                 row = 3,
@@ -308,7 +323,7 @@ object KeyboardLayout {
             Plane.NUMBERS, Plane.SYMBOLS -> KeySpec(
                 id = "switch_alpha",
                 type = KeyType.SWITCH_ALPHA,
-                label = if (chinese) "拼音" else "ABC",
+                label = if (chinese) KeyboardStrings.PINYIN_ZH else KeyboardStrings.ABC,
                 xRef = spec.outerMargin,
                 widthRef = spec.bottomLeftWidth,
                 row = 3,
@@ -326,7 +341,7 @@ object KeyboardLayout {
             KeySpec(
                 id = "space",
                 type = KeyType.SPACE,
-                label = if (chinese) "空格" else "space",
+                label = KeyboardStrings.spaceLabel(chinese),
                 xRef = spec.bottomSpaceX,
                 widthRef = spec.bottomSpaceWidth,
                 row = 3,
@@ -334,7 +349,7 @@ object KeyboardLayout {
             KeySpec(
                 id = "return",
                 type = KeyType.RETURN,
-                label = if (chinese) "换行" else "return",
+                label = KeyboardStrings.returnLabel(chinese),
                 xRef = spec.bottomReturnX,
                 widthRef = spec.bottomReturnWidth,
                 row = 3,

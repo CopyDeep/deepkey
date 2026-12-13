@@ -7,12 +7,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
-import com.copydeep.deepkey.keyboard.EmojiPageController
+import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeyboardPage
 import com.copydeep.deepkey.keyboard.KeyboardUiState
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.Plane
+import com.copydeep.deepkey.keyboard.emoji.EmojiPageController
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
+import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
+import com.copydeep.deepkey.keyboard.t9.T9Page
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -149,6 +152,141 @@ class KeyboardUiStateTest {
         }
         assertEquals(ShiftState.CAPS, onMain { view.shiftState })
         assertTrue(onMain { view.isKaomojiActive })
+    }
+
+    @Test
+    fun closingFullPageRestoresSourcePlaneEvenAcrossRotation() {
+        // QWERTY: SYMBOLS -> Clipboard -> simulate rotation -> close -> returns to SYMBOLS.
+        val clipState = onMain {
+            view.restoreUiState(KeyboardUiState(Plane.SYMBOLS))
+            view.setClipboardEntries(listOf("abc"), emptyList())
+            view.showClipboardPage()
+            view.snapshotUiState()
+        }
+        assertEquals(KeyboardPage.CLIPBOARD, clipState.page)
+        assertEquals(Plane.SYMBOLS, clipState.plane)
+
+        onMain {
+            view.onEditorInfo(editorInfo())
+            view.setClipboardEntries(listOf("abc"), emptyList())
+            view.restoreUiState(clipState)
+            view.closeClipboardPage(notify = false)
+        }
+        assertFalse(onMain { view.isClipboardPageActive })
+        assertEquals(Plane.SYMBOLS, onMain { view.plane })
+
+        // QWERTY: NUMBERS -> Emoji -> simulate rotation -> close -> returns to NUMBERS.
+        val emojiState = onMain {
+            view.restoreUiState(KeyboardUiState(Plane.NUMBERS))
+            view.setEmojiData(listOf("😀", "😃"))
+            view.showEmojiPage()
+            view.snapshotUiState()
+        }
+        assertEquals(KeyboardPage.EMOJI, emojiState.page)
+        assertEquals(Plane.NUMBERS, emojiState.plane)
+
+        onMain {
+            view.onEditorInfo(editorInfo())
+            view.setEmojiData(listOf("😀", "😃"))
+            view.restoreUiState(emojiState)
+            view.closeEmojiPage(notify = false)
+        }
+        assertFalse(onMain { view.isEmojiPageActive })
+        assertEquals(Plane.NUMBERS, onMain { view.plane })
+    }
+
+    @Test
+    fun closingFullPageInT9RestoresSourceT9PageAcrossRotation() {
+        onMain {
+            view.setInputMode(InputMode.CHINESE_T9)
+            view.onEditorInfo(editorInfo())
+            view.setSuggestionBarVisible(true)
+            measure()
+        }
+
+        // T9 NUMBERS_MORE -> Emoji -> simulate rotation -> close -> returns to NUMBERS_MORE.
+        val emojiState = onMain {
+            view.switchT9Page(T9Page.NUMBERS_MORE)
+            view.setEmojiData(listOf("😀", "😃"))
+            view.showEmojiPage()
+            view.snapshotUiState()
+        }
+        assertEquals(KeyboardPage.EMOJI, emojiState.page)
+        assertEquals(T9Page.NUMBERS_MORE, emojiState.t9Page)
+
+        onMain {
+            view.onEditorInfo(editorInfo())
+            view.setEmojiData(listOf("😀", "😃"))
+            view.restoreUiState(emojiState)
+            view.closeEmojiPage(notify = false)
+        }
+        assertFalse(onMain { view.isEmojiPageActive })
+        assertEquals(T9Page.NUMBERS_MORE, onMain { view.t9Page })
+
+        // T9 SYMBOLS_SECONDARY -> Clipboard -> close -> returns to SYMBOLS_SECONDARY.
+        onMain {
+            view.switchT9Page(T9Page.SYMBOLS_SECONDARY)
+            view.setClipboardEntries(listOf("one"), emptyList())
+            view.showClipboardPage()
+            view.closeClipboardPage(notify = false)
+        }
+        assertFalse(onMain { view.isClipboardPageActive })
+        assertEquals(T9Page.SYMBOLS_SECONDARY, onMain { view.t9Page })
+    }
+
+    @Test
+    fun t9PagesAndKaomojiSurvivePortraitToLandscapeRotationAndBack() {
+        val portraitEnv = KeyboardEnvironment.synthetic(1272, 3.5f, 1272, 2800, landscape = false)
+        val landscapeEnv = KeyboardEnvironment.synthetic(2800, 3.5f, 2800, 1272, landscape = true)
+
+        onMain {
+            view.setInputMode(InputMode.CHINESE_T9)
+            view.onEditorInfo(editorInfo())
+            view.setSuggestionBarVisible(true)
+            view.setEnvironmentOverrideForTest(portraitEnv)
+            measureFor(portraitEnv.windowWidthPx)
+        }
+
+        // Portrait NUMBERS_MORE -> snapshot -> rotate to landscape -> restore -> stays NUMBERS_MORE in landscape grid.
+        val moreSnapshot = onMain {
+            view.switchT9Page(T9Page.NUMBERS_MORE)
+            view.snapshotUiState()
+        }
+        onMain {
+            view.setEnvironmentOverrideForTest(landscapeEnv)
+            view.onEditorInfo(editorInfo())
+            view.restoreUiState(moreSnapshot)
+            measureFor(landscapeEnv.windowWidthPx)
+        }
+        assertTrue(onMain { view.isLandscapeT9Grid })
+        assertEquals(T9Page.NUMBERS_MORE, onMain { view.t9Page })
+
+        // Landscape LETTERS + kaomoji -> snapshot -> rotate back to portrait -> restore -> kaomoji & LETTERS preserved.
+        val kaoList = listOf("^_^", "T_T")
+        val kaoSnapshot = onMain {
+            view.switchT9Page(T9Page.LETTERS)
+            view.setKaomojiCandidates(kaoList)
+            view.snapshotUiState()
+        }
+        assertTrue(kaoSnapshot.kaomojiActive)
+        onMain {
+            view.setEnvironmentOverrideForTest(portraitEnv)
+            view.onEditorInfo(editorInfo())
+            view.restoreUiState(kaoSnapshot)
+            view.setKaomojiCandidates(kaoList)
+            measureFor(portraitEnv.windowWidthPx)
+        }
+        assertTrue(onMain { view.isPortraitT9Grid })
+        assertEquals(T9Page.LETTERS, onMain { view.t9Page })
+        assertTrue(onMain { view.isKaomojiActive })
+    }
+
+    private fun measureFor(widthPx: Int) {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        view.layout(0, 0, widthPx, view.measuredHeight)
     }
 
     private fun editorInfo() = EditorInfo().apply {

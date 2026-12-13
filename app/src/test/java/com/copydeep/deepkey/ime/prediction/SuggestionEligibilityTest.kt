@@ -130,4 +130,30 @@ class SuggestionEligibilityTest {
         assertTrue(SuggestionEligibility.allowsPersonalizedLearning(noSuggestions, 0))
         assertFalse(SuggestionEligibility.allowsEnglishLearning(noSuggestions, 0))
     }
+
+    @Test
+    fun textPasswordFieldsRequireEnglishFallbackForT9() {
+        assertTrue(
+            SuggestionEligibility.requiresEnglishForT9(
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            ),
+        )
+        assertTrue(
+            SuggestionEligibility.requiresEnglishForT9(
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            ),
+        )
+        assertTrue(
+            SuggestionEligibility.requiresEnglishForT9(
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            ),
+        )
+        assertFalse(
+            SuggestionEligibility.requiresEnglishForT9(
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+            ),
+        )
+        assertFalse(SuggestionEligibility.requiresEnglishForT9(InputType.TYPE_CLASS_TEXT))
+        assertFalse(SuggestionEligibility.requiresEnglishForT9(InputType.TYPE_CLASS_NUMBER))
+    }
 }

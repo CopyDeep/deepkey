@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Handler
 import com.copydeep.deepkey.ime.StoragePaths
 import com.copydeep.deepkey.keyboard.KeyboardView
+import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 import java.util.concurrent.Executor
 
 /**
@@ -23,7 +24,10 @@ internal class ClipboardCoordinator(
     private val clipboardManager: ClipboardManager? =
         context.getSystemService(ClipboardManager::class.java)
 
+    private data class SystemClip(val text: String, val timestamp: Long)
+
     private var lastClipText: String? = null
+    private var lastClipTimestamp: Long = 0L
     @Volatile
     private var closed = false
 
@@ -79,10 +83,22 @@ internal class ClipboardCoordinator(
      * input-view start to catch copies made while the IME process was not alive.
      */
     fun syncFromSystem() {
-        val text = readClipboard() ?: return
-        if (text == lastClipText) return
-        lastClipText = text
-        store.record(text)
+        val clip = readClipboard()
+        if (clip == null) {
+            // Sensitive, non-text, oversized, or cleared clip replaced the system
+            // clipboard; reset dedup state so re-copying an earlier text is captured.
+            lastClipText = null
+            lastClipTimestamp = 0L
+            return
+        }
+        if (clip.text == lastClipText &&
+            (clip.timestamp == 0L || clip.timestamp == lastClipTimestamp)
+        ) {
+            return
+        }
+        lastClipText = clip.text
+        lastClipTimestamp = clip.timestamp
+        store.record(clip.text)
         val view = viewProvider()
         if (isKeyboardShown() && view != null && view.isClipboardPageActive) {
             syncEntriesToView()
@@ -112,7 +128,9 @@ internal class ClipboardCoordinator(
     /** Syncs in-memory clipboard state and view on the main thread after [clearAllSync]. */
     fun onClearedAllOnMain() {
         if (closed) return
-        lastClipText = readClipboard() ?: lastClipText
+        val current = readClipboard()
+        lastClipText = current?.text
+        lastClipTimestamp = current?.timestamp ?: 0L
         syncEntriesToView()
     }
 
@@ -123,7 +141,7 @@ internal class ClipboardCoordinator(
         }
         if (removed > 0) {
             syncEntriesToView()
-            showToast("已清空", "Cleared")
+            showToast { KeyboardStrings.clipboardToastCleared(it) }
         }
     }
 
@@ -134,7 +152,7 @@ internal class ClipboardCoordinator(
         }
         if (removed) {
             syncEntriesToView()
-            showToast("已删除", "Deleted")
+            showToast { KeyboardStrings.clipboardToastDeleted(it) }
         }
     }
 
@@ -142,19 +160,18 @@ internal class ClipboardCoordinator(
         val result = store.addFavorite(text)
         if (result == FavoriteAddResult.ADDED) syncEntriesToView()
         when (result) {
-            FavoriteAddResult.ADDED -> showToast("已加入收藏", "Added to favorites")
-            FavoriteAddResult.ALREADY_EXISTS -> showToast("已在收藏中", "Already in favorites")
-            FavoriteAddResult.LIMIT_REACHED -> showToast(
-                "最多收藏 ${ClipboardHistoryStore.MAX_FAVORITES} 条",
-                "Up to ${ClipboardHistoryStore.MAX_FAVORITES} items can be favorited",
-            )
+            FavoriteAddResult.ADDED -> showToast { KeyboardStrings.clipboardToastFavorited(it) }
+            FavoriteAddResult.ALREADY_EXISTS -> showToast { KeyboardStrings.clipboardToastAlreadyFavorited(it) }
+            FavoriteAddResult.LIMIT_REACHED -> showToast {
+                KeyboardStrings.clipboardToastFavoritesFull(it, ClipboardHistoryStore.MAX_FAVORITES)
+            }
             FavoriteAddResult.IGNORED -> Unit
         }
     }
 
-    private fun showToast(zh: String, en: String) {
+    private fun showToast(message: (chinese: Boolean) -> String) {
         val view = viewProvider() ?: return
-        view.showToast(if (view.inputMode.isChinese) zh else en)
+        view.showToast(message(view.inputMode.isChinese))
     }
 
     fun moveFavorite(text: String, delta: Int) {
@@ -163,7 +180,7 @@ internal class ClipboardCoordinator(
         }
     }
 
-    private fun readClipboard(): String? = runCatching {
+    private fun readClipboard(): SystemClip? = runCatching {
         val manager = clipboardManager ?: return@runCatching null
         val description = manager.primaryClipDescription ?: return@runCatching null
         if (description.extras?.getBoolean(EXTRA_IS_SENSITIVE, false) == true) {
@@ -184,7 +201,7 @@ internal class ClipboardCoordinator(
         if (text.isNullOrBlank() || text.length > ClipboardHistoryStore.MAX_TEXT_LENGTH) {
             return@runCatching null
         }
-        text
+        SystemClip(text = text, timestamp = description.timestamp)
     }.getOrNull()
 
     private companion object {

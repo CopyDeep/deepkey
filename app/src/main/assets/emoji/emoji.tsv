@@ -1,4 +1,4 @@
-# Unicode 16.0 emoji-test.txt
+# Unicode 17.0 emoji-test.txt
 Smileys & Emotion	😀
 Smileys & Emotion	😃
 Smileys & Emotion	😄
@@ -84,6 +84,7 @@ Smileys & Emotion	😮
 Smileys & Emotion	😯
 Smileys & Emotion	😲
 Smileys & Emotion	😳
+Smileys & Emotion	🫪
 Smileys & Emotion	🥺
 Smileys & Emotion	🥹
 Smileys & Emotion	😦
@@ -157,6 +158,7 @@ Smileys & Emotion	🤍
 Smileys & Emotion	💋
 Smileys & Emotion	💯
 Smileys & Emotion	💢
+Smileys & Emotion	🫯
 Smileys & Emotion	💥
 Smileys & Emotion	💫
 Smileys & Emotion	💦
@@ -401,6 +403,7 @@ People & Body	🧟
 People & Body	🧟‍♂️
 People & Body	🧟‍♀️
 People & Body	🧌
+People & Body	🫈
 People & Body	💆
 People & Body	💆‍♂️
 People & Body	💆‍♀️
@@ -446,6 +449,7 @@ People & Body	🏃‍♀️
 People & Body	🏃‍➡️
 People & Body	🏃‍♀️‍➡️
 People & Body	🏃‍♂️‍➡️
+People & Body	🧑‍🩰
 People & Body	💃
 People & Body	🕺
 People & Body	🕴️
@@ -654,6 +658,7 @@ Animals & Nature	🦖
 Animals & Nature	🐳
 Animals & Nature	🐋
 Animals & Nature	🐬
+Animals & Nature	🫍
 Animals & Nature	🦭
 Animals & Nature	🐟
 Animals & Nature	🐠
@@ -853,6 +858,7 @@ Travel & Places	🗾
 Travel & Places	🧭
 Travel & Places	🏔️
 Travel & Places	⛰️
+Travel & Places	🛘
 Travel & Places	🌋
 Travel & Places	🗻
 Travel & Places	🏕️
@@ -1213,10 +1219,11 @@ Objects	🎤
 Objects	🎧
 Objects	📻
 Objects	🎷
+Objects	🎺
+Objects	🪊
 Objects	🪗
 Objects	🎸
 Objects	🎹
-Objects	🎺
 Objects	🎻
 Objects	🪕
 Objects	🥁
@@ -1277,8 +1284,9 @@ Objects	🗞️
 Objects	📑
 Objects	🔖
 Objects	🏷️
-Objects	💰
 Objects	🪙
+Objects	💰
+Objects	🪎
 Objects	💴
 Objects	💵
 Objects	💶

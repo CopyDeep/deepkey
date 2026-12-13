@@ -19,7 +19,7 @@
         android:textSize="17sp"
         android:textStyle="bold" />
 
-    <com.copydeep.deepkey.MaxHeightScrollView
+    <com.copydeep.deepkey.ui.chrome.MaxHeightScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
@@ -34,7 +34,7 @@
             android:lineSpacingExtra="4dp"
             android:textColor="@color/ios_text_secondary"
             android:textSize="14sp" />
-    </com.copydeep.deepkey.MaxHeightScrollView>
+    </com.copydeep.deepkey.ui.chrome.MaxHeightScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"

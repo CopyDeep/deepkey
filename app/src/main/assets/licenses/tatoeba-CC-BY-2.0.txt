@@ -1,0 +1,14 @@
+Tatoeba English Sentence Corpus
+================================
+
+Source: Tatoeba Project (https://tatoeba.org/)
+Export: https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2
+
+Licensed under the Creative Commons Attribution 2.0 France License (CC BY 2.0 FR):
+https://creativecommons.org/licenses/by/2.0/fr/
+
+Attribution: Tatoeba contributors (https://tatoeba.org/).
+
+DeepKey derives filtered, aggregated word and bigram frequency statistics from
+this corpus for offline English QuickType prediction. No original sentences are
+redistributed in the application.

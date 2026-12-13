@@ -1,7 +1,6 @@
 package com.copydeep.deepkey.keyboard.clipboard
 
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
-import com.copydeep.deepkey.keyboard.ClipboardMenuPlacement
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

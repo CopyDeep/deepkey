@@ -1,0 +1,6 @@
+# DeepKey schema patch applied before deploying rime-ice.
+# Keeps tools/rime/source/rime-ice.zip untouched for clean upstream updates.
+patch:
+  speller/algebra/0+:
+    - fuzz/^([zcs])h/$1/
+    - fuzz/^([zcs])([^h])/$1h$2/

@@ -1,6 +1,6 @@
 package com.copydeep.deepkey.keyboard
 
-import com.copydeep.deepkey.keyboard.appearance.KeyAppearanceMetrics
+import com.copydeep.deepkey.keyboard.core.EmojiPageMetrics
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardStyle
 import com.copydeep.deepkey.keyboard.style.KeyboardStyles
@@ -10,6 +10,7 @@ import com.copydeep.deepkey.keyboard.style.PanelMetrics
 import com.copydeep.deepkey.keyboard.style.StripMetrics
 import com.copydeep.deepkey.keyboard.style.TypographyMetrics
 import com.copydeep.deepkey.keyboard.style.resolve
+import com.copydeep.deepkey.keyboard.theme.KeyAppearanceMetrics
 
 /**
  * Resolution of [KeyboardEnvironment] plus a [KeyboardStyle] into every pixel
@@ -133,6 +134,7 @@ data class KeyboardMetrics(
                 PanelMetrics(
                     rowHeightPx = rowHeight.resolve(scale),
                     columns = columns,
+                    kaomojiColumns = kaomojiColumns,
                     leftInsetPx = leftInset.resolve(scale),
                     contentInsetPx = contentInset.resolve(scale),
                     itemGapPx = itemGap.resolve(scale),

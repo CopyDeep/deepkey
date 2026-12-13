@@ -44,4 +44,35 @@ class AssetLexiconTest {
         assertEquals(listOf("you", "goodness"), lexicon.nextWords("thank", 5).map { it.word })
         assertTrue(lexicon.nextWords("missing", 3).isEmpty())
     }
+
+    @Test
+    fun apostropheFreeLookupSuggestsContractionsWithoutPollutingPlurals() {
+        val lexicon = AssetLexicon.fromEntries(
+            words = listOf(
+                WordEntry("i'm", 2000L, "I'm"),
+                WordEntry("don't", 3000L, "don't"),
+                WordEntry("it's", 1800L, "it's"),
+                WordEntry("let's", 1200L, "let's"),
+                WordEntry("important", 500L, "important"),
+                WordEntry("days", 900L, "days"),
+                WordEntry("day's", 400L, "day's"),
+            ),
+        )
+
+        val im = lexicon.completions("im", limit = 3)
+        assertEquals(listOf("I'm", "important"), im.map { it.display })
+
+        val dont = lexicon.completions("dont", limit = 3)
+        assertEquals(listOf("don't"), dont.map { it.display })
+
+        val its = lexicon.completions("its", limit = 3)
+        assertEquals(listOf("it's"), its.map { it.display })
+
+        val lets = lexicon.completions("lets", limit = 3)
+        assertEquals(listOf("let's"), lets.map { it.display })
+
+        // Possessives such as day's must not pollute plural lookups like days.
+        val days = lexicon.completions("days", limit = 3)
+        assertEquals(listOf("days"), days.map { it.display })
+    }
 }

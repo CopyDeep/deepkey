@@ -1,0 +1,34 @@
+# DeepKey schema patch applied before deploying t9 (Chinese 9-key).
+# Keeps tools/rime/source/rime-ice.zip untouched for clean upstream updates.
+patch:
+  # Drop Hamster's custom t9_processor (not built into vanilla librime).
+  engine/processors:
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  # Drop unavailable Lua translators and the unshipped custom_phrase_t9 table.
+  engine/translators:
+    - punct_translator
+    - script_translator
+  # Prepend flat/retroflex fuzzy pinyin before T9 digit projection so exact
+  # spellings stay preferred and fuzzy spellings project to T9 digits too.
+  speller/algebra/0+:
+    - fuzz/^([zcs])h/$1/
+    - fuzz/^([zcs])([^h])/$1h$2/
+  # Also derive tail-only digit forms (keeping index 0 exact) so flicking an
+  # initial letter followed by tapping digits on the same key (e.g. c2 -> ca,
+  # d3 -> de, f36 -> fen, b264 -> bang) matches the single syllable.
+  speller/algebra/+:
+    - derive/(?<=.)[abc]/2/
+    - derive/(?<=.)[def]/3/
+    - derive/(?<=.)[hgi]/4/
+    - derive/(?<=.)[jkl]/5/
+    - derive/(?<=.)[omn]/6/
+    - derive/(?<=.)[pqrs]/7/
+    - derive/(?<=.)[tuv]/8/
+    - derive/(?<=.)[wxyz]/9/

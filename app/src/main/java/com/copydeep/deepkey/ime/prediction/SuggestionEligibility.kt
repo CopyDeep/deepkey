@@ -67,6 +67,16 @@ object SuggestionEligibility {
     }
 
     /**
+     * True when a text password field requires temporarily falling back from
+     * Chinese 9-key (T9) to English QWERTY, because T9 letter keys cannot
+     * compose in secret fields whereas numeric password fields use the T9
+     * numeric keypad directly.
+     */
+    fun requiresEnglishForT9(inputType: Int): Boolean =
+        isPasswordField(inputType) &&
+            (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
+
+    /**
      * Chinese composing and candidates. Only secret and strictly numeric
      * fields are excluded; URI/email/search fields are often used for text
      * search and must keep the Chinese strip even if they opt out of

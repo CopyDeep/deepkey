@@ -20,58 +20,141 @@ data class KeyboardTuning(
     }
 }
 
-/** Direction along which dragging off a 1D long-press popup menu cancels it. */
-enum class DragCancelDirection {
-    DOWN,
-    RIGHT,
+/** Spatial reference unit for popup drag-away cancel thresholds. */
+enum class CancelAnchorUnit {
+    KEY_WIDTH,
+    KEY_HEIGHT,
+    VISUAL_PT,
+}
+
+/** One directional overflow threshold expressed in [unit]. */
+data class CancelThreshold(
+    val value: Float,
+    val unit: CancelAnchorUnit,
+) {
+    fun resolvePx(
+        keyWidthPx: Float,
+        keyHeightPx: Float,
+        visualPtPx: Float,
+    ): Float {
+        val safeValue = if (value.isFinite() && value > 0f) value else 0f
+        val unitPx = when (unit) {
+            CancelAnchorUnit.KEY_WIDTH -> keyWidthPx
+            CancelAnchorUnit.KEY_HEIGHT -> keyHeightPx
+            CancelAnchorUnit.VISUAL_PT -> visualPtPx
+        }
+        val safeUnit = if (unitPx.isFinite() && unitPx > 0f) unitPx else 0f
+        return safeValue * safeUnit
+    }
+}
+
+/** Resolved pixel overflow limits past the active interaction boundary in each direction. */
+data class ResolvedCancelThresholds(
+    val leftPx: Float? = null,
+    val rightPx: Float? = null,
+    val upPx: Float? = null,
+    val downPx: Float? = null,
+) {
+    val hasAny: Boolean
+        get() = (leftPx != null && leftPx > 0f) ||
+            (rightPx != null && rightPx > 0f) ||
+            (upPx != null && upPx > 0f) ||
+            (downPx != null && downPx > 0f)
+
+    /**
+     * Normalized squared elliptical overflow outside the active boundary
+     * (`>= 1f` crosses the cancel envelope). Uses a smooth ellipse when both
+     * horizontal and vertical axes are configured so diagonal drag-away feels natural.
+     */
+    fun normalizedOverflowSquared(
+        overflowLeft: Float = 0f,
+        overflowRight: Float = 0f,
+        overflowUp: Float = 0f,
+        overflowDown: Float = 0f,
+    ): Float {
+        val nx = maxOf(
+            normalizedRatio(overflowLeft, leftPx),
+            normalizedRatio(overflowRight, rightPx),
+        )
+        val ny = maxOf(
+            normalizedRatio(overflowUp, upPx),
+            normalizedRatio(overflowDown, downPx),
+        )
+        return nx * nx + ny * ny
+    }
+
+    fun isExceeded(
+        overflowLeft: Float = 0f,
+        overflowRight: Float = 0f,
+        overflowUp: Float = 0f,
+        overflowDown: Float = 0f,
+    ): Boolean = normalizedOverflowSquared(overflowLeft, overflowRight, overflowUp, overflowDown) >= 1f
+
+    private fun normalizedRatio(overflow: Float, limit: Float?): Float {
+        if (limit == null || !limit.isFinite() || limit <= 0f) return 0f
+        if (!overflow.isFinite() || overflow <= 0f) return 0f
+        return overflow / limit
+    }
 }
 
 /**
- * Unified off-axis drag-to-cancel rule for 1D long-press popups:
- *  - Horizontal accent bar -> drag [DragCancelDirection.DOWN].
- *  - Vertical globe menu -> drag [DragCancelDirection.RIGHT].
+ * Per-orientation directional overflow thresholds past a popup's active
+ * interaction boundary; null directions never trigger cancel.
  *
- * Thresholds live in iOS 18 reference points and resolve against
- * `metrics.appearance.visualPtPx` so physical cancel distance stays immune to
- * system Display Size (DPI) changes. An optional [maxContentWidthRatio] caps
- * horizontal travel in narrow split-screen windows where vertical key height
- * hits its floor.
+ * An optional [maxContentWidthRatio] caps horizontal thresholds in ultra-narrow
+ * split-screen windows.
  */
-data class PopupDragCancelSpec(
-    val direction: DragCancelDirection,
-    val portraitPt: Float,
-    val landscapePt: Float,
+data class DirectionalCancelThresholds(
+    val left: CancelThreshold? = null,
+    val right: CancelThreshold? = null,
+    val up: CancelThreshold? = null,
+    val down: CancelThreshold? = null,
     val maxContentWidthRatio: Float? = null,
 ) {
-    fun resolvePx(
+    fun resolve(
+        keyWidthPx: Float,
+        keyHeightPx: Float,
         visualPtPx: Float,
         contentWidthPx: Float,
-        landscape: Boolean,
-    ): Float {
-        val safePtPx = if (visualPtPx.isFinite() && visualPtPx > 0f) visualPtPx else 0f
-        val distancePt = if (landscape) landscapePt else portraitPt
-        val safeDistancePt = if (distancePt.isFinite() && distancePt > 0f) distancePt else 0f
-        val rawPx = safePtPx * safeDistancePt
-        val ratio = maxContentWidthRatio ?: return rawPx
-        val safeContentW = if (contentWidthPx.isFinite() && contentWidthPx > 0f) contentWidthPx else 0f
-        val safeRatio = if (ratio.isFinite() && ratio > 0f) ratio else 0f
-        return min(rawPx, safeContentW * safeRatio)
-    }
-
-    fun isTriggered(
-        originX: Float,
-        originY: Float,
-        x: Float,
-        y: Float,
-        thresholdPx: Float,
-    ): Boolean {
-        if (!thresholdPx.isFinite() || thresholdPx <= 0f) return false
-        val delta = when (direction) {
-            DragCancelDirection.DOWN -> y - originY
-            DragCancelDirection.RIGHT -> x - originX
+    ): ResolvedCancelThresholds {
+        val horizontalCap = maxContentWidthRatio?.takeIf { it.isFinite() && it > 0f }?.let { ratio ->
+            val safeW = if (contentWidthPx.isFinite() && contentWidthPx > 0f) contentWidthPx else 0f
+            safeW * ratio
         }
-        return delta >= thresholdPx
+        fun resolveAxis(threshold: CancelThreshold?, cap: Float? = null): Float? {
+            if (threshold == null) return null
+            val raw = threshold.resolvePx(keyWidthPx, keyHeightPx, visualPtPx)
+            return if (cap != null) min(raw, cap) else raw
+        }
+        return ResolvedCancelThresholds(
+            leftPx = resolveAxis(left, horizontalCap),
+            rightPx = resolveAxis(right, horizontalCap),
+            upPx = resolveAxis(up),
+            downPx = resolveAxis(down),
+        )
     }
+}
+
+/** Unified portrait / landscape drag-away cancel spec shared by all long-press popups. */
+data class OrientationCancelSpec(
+    val portrait: DirectionalCancelThresholds,
+    val landscape: DirectionalCancelThresholds,
+) {
+    fun forOrientation(landscape: Boolean): DirectionalCancelThresholds =
+        if (landscape) this.landscape else this.portrait
+
+    fun resolve(
+        landscape: Boolean,
+        keyWidthPx: Float,
+        keyHeightPx: Float,
+        visualPtPx: Float,
+        contentWidthPx: Float,
+    ): ResolvedCancelThresholds = forOrientation(landscape).resolve(
+        keyWidthPx = keyWidthPx,
+        keyHeightPx = keyHeightPx,
+        visualPtPx = visualPtPx,
+        contentWidthPx = contentWidthPx,
+    )
 }
 
 /** Long-press, slide and trackpad policy values. */
@@ -79,31 +162,64 @@ data class GestureTuning(
     /** Common movement slop in iOS reference pt (DPI-immune via visualPtPx). */
     val moveSlopPt: Float = 9.5f,
     /**
-     * Off-axis downward cancel rule for an open long-press accent bar.
-     * Portrait 68pt (~1.21 rows / ~56.2dp on the 1272px reference phone),
-     * landscape 44pt (~1.10 rows / ~37.7dp).
+     * Downward overflow past the anchor key's bottom edge (`key.bottom`) to
+     * cancel an open long-press accent bar.
+     * Portrait `1.12 × keyHeight` (`50.4pt`, ~`72.9pt` from center, leaving
+     * `5.6pt` margin inside the `56pt` row pitch below Row 2 even at `0pt`
+     * bottom spacing); landscape `0.95 × keyHeight` (`31.0pt` / `26.6dp`,
+     * ~`47.4pt` from center, leaving `9.0pt` margin inside the `40pt` row
+     * pitch below Row 2 even at `0pt` bottom spacing).
      */
-    val accentCancel: PopupDragCancelSpec = PopupDragCancelSpec(
-        direction = DragCancelDirection.DOWN,
-        portraitPt = 68f,
-        landscapePt = 44f,
+    val accentCancel: OrientationCancelSpec = OrientationCancelSpec(
+        portrait = DirectionalCancelThresholds(
+            down = CancelThreshold(1.12f, CancelAnchorUnit.KEY_HEIGHT),
+        ),
+        landscape = DirectionalCancelThresholds(
+            down = CancelThreshold(0.95f, CancelAnchorUnit.KEY_HEIGHT),
+        ),
     ),
     /**
-     * Off-axis rightward cancel rule for an open globe long-press menu.
-     * Portrait 145pt (~119.8dp on the 1272px reference phone, ~60pt past the
-     * menu's right edge), landscape 150pt (~128.6dp, ~73pt past the menu's
-     * right edge); capped at 55% of content width for ultra-narrow split-screen.
+     * Rightward overflow past the globe menu card's right edge (`menu.right`)
+     * to cancel an open globe long-press menu. Keeps identical feel across
+     * QWERTY and T9 globe key widths, capped at 25% of content width in
+     * ultra-narrow split-screen windows.
      */
-    val languageMenuCancel: PopupDragCancelSpec = PopupDragCancelSpec(
-        direction = DragCancelDirection.RIGHT,
-        portraitPt = 145f,
-        landscapePt = 150f,
-        maxContentWidthRatio = 0.55f,
+    val languageMenuCancel: OrientationCancelSpec = OrientationCancelSpec(
+        portrait = DirectionalCancelThresholds(
+            right = CancelThreshold(50f, CancelAnchorUnit.VISUAL_PT),
+            maxContentWidthRatio = 0.25f,
+        ),
+        landscape = DirectionalCancelThresholds(
+            right = CancelThreshold(70f, CancelAnchorUnit.VISUAL_PT),
+            maxContentWidthRatio = 0.25f,
+        ),
+    ),
+    /**
+     * 4-way elliptical overflow past the nearest valid cell of an open T9
+     * cross / inverted-T long-press popup: horizontal anchored to key width,
+     * vertical anchored to key height (independently tunable per orientation
+     * and direction; releasing in NONE cancels input cleanly).
+     */
+    val t9CrossPopupCancel: OrientationCancelSpec = OrientationCancelSpec(
+        portrait = DirectionalCancelThresholds(
+            left = CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH),
+            right = CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH),
+            up = CancelThreshold(0.65f, CancelAnchorUnit.KEY_HEIGHT),
+            down = CancelThreshold(0.65f, CancelAnchorUnit.KEY_HEIGHT),
+        ),
+        landscape = DirectionalCancelThresholds(
+            left = CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH),
+            right = CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH),
+            up = CancelThreshold(0.80f, CancelAnchorUnit.KEY_HEIGHT),
+            down = CancelThreshold(0.80f, CancelAnchorUnit.KEY_HEIGHT),
+        ),
     ),
     /** Double-tapping Shift within this window locks Caps Lock. */
     val shiftDoubleTapMs: Long = 320L,
     /** Long-press delay for accents, globe menu, clipboard menu, and space trackpad. */
     val longPressMs: Long = 400L,
+    /** Auto-confirm timeout for T9 punctuation tap cycling (`,。?!` and `.,:`). */
+    val t9PunctCycleTimeoutMs: Long = 850L,
     /** Built-in cursor step in iOS reference pt used by the portrait space trackpad. */
     val portraitTrackpadStepPt: Float = 7.8f,
     /** Built-in cursor step in iOS reference pt used by the landscape space trackpad. */
@@ -116,6 +232,8 @@ data class GestureTuning(
     val fullPagePressFeedbackDelayMs: Long = 100L,
     /** Resistance factor when overscrolling past the outer edges of the clipboard pager. */
     val clipboardOverscrollResistance: Float = 0.35f,
+    /** Horizontal travel fraction past which releasing a clipboard page drag snaps to the next tab. */
+    val clipboardPageSnapThreshold: Float = 0.35f,
     /** Initial rubber-band slope (iOS UIScrollView standard) for continuous scroll bounce. */
     val scrollOverscrollResistance: Float = 0.55f,
     /** Asymptotic drag rubber-band limit as a fraction of the scrollable viewport span. */
@@ -130,6 +248,8 @@ data class AnimationTuning(
     val chinesePanelRevealMs: Long = 200L,
     /** Crossfade duration for non-tapped English QuickType slots after picking a suggestion. */
     val quickTypeFadeMs: Long = 180L,
+    /** Crossfade duration for English QuickType updates driven by typing, spacing, or deleting. */
+    val quickTypeTypingFadeMs: Long = 120L,
     /** Content fade when the space trackpad activates. */
     val trackpadFadeMs: Long = 140L,
     /** Frame cadence used when a standalone view has no animation callback. */

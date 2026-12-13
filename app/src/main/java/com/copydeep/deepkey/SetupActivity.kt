@@ -13,6 +13,13 @@ import android.widget.TextView
 import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.ime.UserDataManager
 import com.copydeep.deepkey.ime.chinese.RimeAssets
+import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
+import com.copydeep.deepkey.ui.chrome.AppLanguageManager
+import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
+import com.copydeep.deepkey.ui.chrome.AuthorInfoDialog
+import com.copydeep.deepkey.ui.chrome.IosScreenChrome
+import com.copydeep.deepkey.ui.chrome.KeyboardFeedbackDialog
+import com.copydeep.deepkey.ui.chrome.KeyboardLanguagesDialog
 import kotlin.math.roundToInt
 
 /**
@@ -84,6 +91,13 @@ class SetupActivity : AppLocaleActivity() {
         findViewById<View>(R.id.open_keyboards).setOnClickListener {
             showManagedDialog {
                 KeyboardLanguagesDialog.show(this, settingsStore) {
+                    if (settingsStore.load().chineseEnabled) {
+                        RimeAssets.ensure(
+                            applicationContext,
+                            onReady = {},
+                            onError = { error -> Log.w(TAG, "prebuilt rime unavailable: $error") },
+                        )
+                    }
                     if (!isDestroyed && !isFinishing) {
                         refreshSettingsAndLanguageBadges()
                     }
@@ -122,12 +136,13 @@ class SetupActivity : AppLocaleActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isRecreatingForLocale) return
         refreshManageSummaries()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::personalDataSummary.isInitialized) {
+        if (hasFocus && !isRecreatingForLocale && ::personalDataSummary.isInitialized) {
             refreshSettingsAndLanguageBadges()
         }
     }
@@ -149,10 +164,10 @@ class SetupActivity : AppLocaleActivity() {
     private fun refreshSettingsAndLanguageBadges() {
         val settings = settingsStore.load()
         keyboardsSummary.setText(
-            when {
-                settings.englishEnabled && settings.chineseEnabled -> R.string.keyboards_badge_both
-                settings.englishEnabled -> R.string.keyboards_badge_en
-                else -> R.string.keyboards_badge_zh
+            if (settings.chineseEnabled) {
+                R.string.keyboards_badge_both
+            } else {
+                R.string.keyboards_badge_en
             },
         )
 

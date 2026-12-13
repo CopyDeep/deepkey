@@ -9,6 +9,10 @@ import androidx.annotation.IdRes
 import androidx.annotation.StringRes
 import com.copydeep.deepkey.ime.UserDataManager
 import com.copydeep.deepkey.ime.UserDataSummary
+import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
+import com.copydeep.deepkey.ui.chrome.IosScreenChrome
+import com.copydeep.deepkey.ui.data.PersonalDataDetailDialog
+import com.copydeep.deepkey.ui.data.PersonalDataFormatter
 
 /**
  * Secondary screen dedicated to inspecting and resetting on-device personal data
@@ -23,6 +27,7 @@ class PersonalDataActivity : AppLocaleActivity() {
     private lateinit var dataKaomojiValue: TextView
     private lateinit var dataClipboardValue: TextView
     private lateinit var dataClearAllRow: TextView
+    private var dialogRequestSeq = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,7 +44,14 @@ class PersonalDataActivity : AppLocaleActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isRecreatingForLocale) return
         refreshPersonalDataUi()
+    }
+
+    override fun onPause() {
+        // Invalidate any in-flight async dialog open triggered before leaving foreground.
+        dialogRequestSeq++
+        super.onPause()
     }
 
     private fun bindViews() {
@@ -87,7 +99,9 @@ class PersonalDataActivity : AppLocaleActivity() {
         )
 
         dataClearAllRow.setOnClickListener {
+            val requestId = ++dialogRequestSeq
             refreshPersonalDataUi { summary ->
+                if (requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
                 if (!summary.hasAnyData) return@refreshPersonalDataUi
                 showManagedDialog {
                     IosScreenChrome.showIosConfirmDialog(
@@ -112,7 +126,9 @@ class PersonalDataActivity : AppLocaleActivity() {
         clearAction: (PersonalDataActivity, (Boolean) -> Unit) -> Unit,
     ) {
         findViewById<View>(rowId).setOnClickListener {
+            val requestId = ++dialogRequestSeq
             refreshPersonalDataUi { summary ->
+                if (requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
                 showManagedDialog {
                     showDetail(this, summary) {
                         showManagedDialog {
@@ -148,83 +164,11 @@ class PersonalDataActivity : AppLocaleActivity() {
     }
 
     private fun renderPersonalDataSummary(summary: UserDataSummary) {
-        val empty = getString(R.string.data_empty_badge)
-
-        dataEnglishValue.text = if (summary.english.isEmpty) {
-            empty
-        } else {
-            getString(
-                R.string.data_english_summary,
-                resources.getQuantityString(
-                    R.plurals.data_count_words,
-                    summary.english.words.size,
-                    summary.english.words.size,
-                ),
-                resources.getQuantityString(
-                    R.plurals.data_count_pairs,
-                    summary.english.bigrams.size,
-                    summary.english.bigrams.size,
-                ),
-            )
-        }
-
-        dataChineseValue.text = formatChineseSummary(summary) ?: empty
-
-        dataEmojiValue.text = if (summary.emoji.isEmpty()) {
-            empty
-        } else {
-            getString(R.string.data_emoji_summary, summary.emoji.size)
-        }
-
-        dataKaomojiValue.text = if (summary.kaomoji.isEmpty()) {
-            empty
-        } else {
-            getString(R.string.data_kaomoji_summary, summary.kaomoji.size)
-        }
-
-        dataClipboardValue.text = if (summary.clipboard.isEmpty()) {
-            empty
-        } else {
-            val favoriteCount = summary.clipboard.count { it.favorite }
-            if (favoriteCount > 0) {
-                resources.getQuantityString(
-                    R.plurals.data_clipboard_summary_fixed,
-                    summary.clipboard.size,
-                    summary.clipboard.size,
-                    favoriteCount,
-                )
-            } else {
-                resources.getQuantityString(
-                    R.plurals.data_clipboard_summary,
-                    summary.clipboard.size,
-                    summary.clipboard.size,
-                )
-            }
-        }
-
+        dataEnglishValue.text = PersonalDataFormatter.englishSummary(this, summary.english)
+        dataChineseValue.text = PersonalDataFormatter.chineseSummary(this, summary)
+        dataEmojiValue.text = PersonalDataFormatter.emojiSummary(this, summary.emoji.size)
+        dataKaomojiValue.text = PersonalDataFormatter.kaomojiSummary(this, summary.kaomoji.size)
+        dataClipboardValue.text = PersonalDataFormatter.clipboardSummary(this, summary.clipboard)
         dataClearAllRow.isEnabled = summary.hasAnyData
-    }
-
-    private fun formatChineseSummary(summary: UserDataSummary): String? {
-        val hasDb = summary.chineseUserDbBytes > 0L
-        val predCount = summary.chineseHistory.totalEntries
-        if (!hasDb && predCount <= 0) return null
-        val predText = if (predCount > 0) {
-            resources.getQuantityString(R.plurals.data_count_predictions, predCount, predCount)
-        } else {
-            null
-        }
-        return when {
-            hasDb && predText != null -> getString(
-                R.string.data_chinese_summary_both,
-                PersonalDataDetailDialog.formatBytes(summary.chineseUserDbBytes),
-                predText,
-            )
-            hasDb -> getString(
-                R.string.data_chinese_summary,
-                PersonalDataDetailDialog.formatBytes(summary.chineseUserDbBytes),
-            )
-            else -> predText
-        }
     }
 }

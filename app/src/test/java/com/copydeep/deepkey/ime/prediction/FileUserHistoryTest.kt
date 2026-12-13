@@ -1,10 +1,10 @@
 package com.copydeep.deepkey.ime.prediction
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class FileUserHistoryTest {
 
@@ -75,6 +75,39 @@ class FileUserHistoryTest {
             assertEquals(0, live.wordCount("morning"))
             assertEquals(0, live.bigramCount("good", "morning"))
             live.close()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun closeBeforeAsyncHydrationMergesDiskAndNewRecordWithoutWiping() {
+        val file = File.createTempFile("user-history", ".tsv").apply { delete() }
+        try {
+            val seed = FileUserHistory.load(file)
+            seed.record("good", "morning")
+            seed.close()
+
+            var deferredLoad: Runnable? = null
+            val live = FileUserHistory.loadAsync(
+                file = file,
+                executor = { runnable -> deferredLoad = runnable },
+            )
+            live.record("see", "you")
+            live.close()
+
+            // Pre-hydration close must not overwrite existing disk history.
+            val beforeHydrate = FileUserHistory.readSnapshot(file)
+            assertTrue(beforeHydrate.words.any { it.first == "morning" })
+
+            // Completing the async load merges disk + new records and persists both.
+            deferredLoad?.run()
+            val reloaded = FileUserHistory.load(file)
+            assertEquals(1, reloaded.wordCount("morning"))
+            assertEquals(1, reloaded.wordCount("you"))
+            assertEquals(1, reloaded.bigramCount("good", "morning"))
+            assertEquals(1, reloaded.bigramCount("see", "you"))
+            reloaded.close()
         } finally {
             file.delete()
         }

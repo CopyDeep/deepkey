@@ -3,6 +3,7 @@ package com.copydeep.deepkey.ime
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.ime.chinese.CandidateSelection
 import com.copydeep.deepkey.ime.chinese.ChineseEngine
+import com.copydeep.deepkey.ime.chinese.ChineseSchema
 import com.copydeep.deepkey.ime.chinese.ComposingState
 import com.copydeep.deepkey.ime.prediction.Capitalization
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
@@ -16,13 +17,20 @@ import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
  * strings; composing text is forwarded to the editor by the service.
  */
 class InputSession(
-    private val predictor: EnglishPredictor,
+    private var predictor: EnglishPredictor? = null,
     private var chinese: ChineseEngine,
 ) {
 
     private var eligible = false
     private var englishLearningAllowed = false
-    private var chineseLearningAllowed = true
+    private var chineseLearningAllowed = false
+
+    val hasEnglishPredictor: Boolean
+        get() = predictor != null
+
+    fun setPredictor(englishPredictor: EnglishPredictor) {
+        predictor = englishPredictor
+    }
 
     var suggestions: List<Suggestion> = emptyList()
         private set
@@ -48,8 +56,9 @@ class InputSession(
         before: CharSequence?,
         capitalization: Capitalization,
     ) {
-        suggestions = if (eligible) {
-            predictor.suggest(before, capitalization = capitalization)
+        val activePredictor = predictor
+        suggestions = if (eligible && activePredictor != null) {
+            activePredictor.suggest(before, capitalization = capitalization)
         } else {
             emptyList()
         }
@@ -59,18 +68,27 @@ class InputSession(
 
     fun recordCommitted(text: String, previousWord: String?) {
         if (!englishLearningAllowed) return
-        predictor.recordCommitted(text, previousWord)
+        predictor?.recordCommitted(text, previousWord)
     }
 
     fun recordWordBefore(before: CharSequence?) {
         if (!englishLearningAllowed) return
-        predictor.recordWordBefore(before)
+        predictor?.recordWordBefore(before)
     }
 
-    fun clearEnglishHistory(): Boolean = predictor.clearHistory()
+    fun clearEnglishHistory(): Boolean = predictor?.clearHistory() ?: false
 
     fun englishHistorySnapshot(): EnglishHistorySnapshot? =
-        predictor.historySnapshot()
+        predictor?.historySnapshot()
+
+    val chineseSchema: ChineseSchema
+        get() = chinese.schema
+
+    fun setChineseSchema(schema: ChineseSchema): Boolean {
+        val ok = chinese.setSchema(schema)
+        chineseComposing = chinese.composing
+        return ok
+    }
 
     fun inputChinese(letter: Char): ComposingState? {
         chineseComposing = chinese.input(letter)
@@ -79,6 +97,16 @@ class InputSession(
 
     fun deleteChinese(): ComposingState? {
         chineseComposing = chinese.backspace()
+        return chineseComposing
+    }
+
+    fun selectChinesePinyin(index: Int): ComposingState? {
+        chineseComposing = chinese.selectPinyin(index)
+        return chineseComposing
+    }
+
+    fun cycleChinesePinyin(): ComposingState? {
+        chineseComposing = chinese.cyclePinyin()
         return chineseComposing
     }
 
@@ -95,8 +123,8 @@ class InputSession(
     }
 
     /** Rebuilds a composition after the input view was recreated. */
-    fun restoreChinese(buffer: String): ComposingState? {
-        chineseComposing = chinese.restore(buffer)
+    fun restoreChinese(buffer: String, lockedPinyin: String? = null): ComposingState? {
+        chineseComposing = chinese.restore(buffer, lockedPinyin)
         return chineseComposing
     }
 
@@ -117,6 +145,7 @@ class InputSession(
     }
 
     fun close() {
-        predictor.close()
+        predictor?.close()
+        predictor = null
     }
 }

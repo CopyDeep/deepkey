@@ -395,16 +395,23 @@ class KeyboardEnvironmentTest {
     }
 
     @Test
-    fun keyboardSettingsEnforcesAtLeastOneEnabledLanguage() {
-        val corrupted = KeyboardSettings(englishEnabled = false, chineseEnabled = false).sanitized()
-        assertEquals(true, corrupted.englishEnabled)
-        assertEquals(true, corrupted.chineseEnabled)
+    fun keyboardSettingsEnforcesEnglishAndMutuallyExclusiveChineseLayout() {
+        val defaultSettings = KeyboardSettings.Default
+        assertEquals(true, defaultSettings.englishEnabled)
+        assertEquals(true, defaultSettings.chineseEnabled)
+        assertEquals(ChineseLayout.QWERTY, defaultSettings.chineseLayout)
         assertEquals(
             com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN,
-            corrupted.toggledInputMode(com.copydeep.deepkey.keyboard.InputMode.ENGLISH),
+            defaultSettings.toggledInputMode(com.copydeep.deepkey.keyboard.InputMode.ENGLISH),
+        )
+        assertEquals(
+            com.copydeep.deepkey.keyboard.InputMode.ENGLISH,
+            defaultSettings.toggledInputMode(com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN),
         )
 
-        val englishOnly = KeyboardSettings(englishEnabled = true, chineseEnabled = false)
+        val englishOnly = KeyboardSettings(chineseLayout = null)
+        assertEquals(true, englishOnly.englishEnabled)
+        assertEquals(false, englishOnly.chineseEnabled)
         assertEquals(false, englishOnly.canSwitchLanguage)
         assertEquals(
             null,
@@ -414,16 +421,41 @@ class KeyboardEnvironmentTest {
             com.copydeep.deepkey.keyboard.InputMode.ENGLISH,
             englishOnly.resolveInputMode(com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN),
         )
-
-        val chineseOnly = KeyboardSettings(englishEnabled = false, chineseEnabled = true)
-        assertEquals(false, chineseOnly.canSwitchLanguage)
         assertEquals(
-            null,
-            chineseOnly.toggledInputMode(com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN),
+            com.copydeep.deepkey.keyboard.InputMode.ENGLISH,
+            englishOnly.resolveInputMode(com.copydeep.deepkey.keyboard.InputMode.CHINESE_T9),
+        )
+
+        val t9Settings = KeyboardSettings(chineseLayout = ChineseLayout.T9)
+        assertEquals(true, t9Settings.canSwitchLanguage)
+        assertEquals(
+            com.copydeep.deepkey.keyboard.InputMode.CHINESE_T9,
+            t9Settings.toggledInputMode(com.copydeep.deepkey.keyboard.InputMode.ENGLISH),
         )
         assertEquals(
-            com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN,
-            chineseOnly.resolveInputMode(com.copydeep.deepkey.keyboard.InputMode.ENGLISH),
+            com.copydeep.deepkey.keyboard.InputMode.ENGLISH,
+            t9Settings.toggledInputMode(com.copydeep.deepkey.keyboard.InputMode.CHINESE_T9),
+        )
+        // Switching Chinese layout in settings maps any active Chinese mode to the selected one.
+        assertEquals(
+            com.copydeep.deepkey.keyboard.InputMode.CHINESE_T9,
+            t9Settings.resolveInputMode(com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN),
+        )
+        assertEquals(
+            com.copydeep.deepkey.keyboard.InputMode.ENGLISH,
+            t9Settings.resolveInputMode(com.copydeep.deepkey.keyboard.InputMode.ENGLISH),
+        )
+        assertEquals(
+            ChineseLayout.T9,
+            com.copydeep.deepkey.ime.KeyboardSettingsStore.parseChineseLayout("T9"),
+        )
+        assertEquals(
+            ChineseLayout.QWERTY,
+            com.copydeep.deepkey.ime.KeyboardSettingsStore.parseChineseLayout("QWERTY"),
+        )
+        assertEquals(
+            null,
+            com.copydeep.deepkey.ime.KeyboardSettingsStore.parseChineseLayout("NONE"),
         )
     }
 
@@ -505,6 +537,10 @@ class KeyboardEnvironmentTest {
         assertEquals(false, defaults.hasSameAppearance(fontChanged))
 
         assertEquals(false, com.copydeep.deepkey.keyboard.InputMode.ENGLISH.isChinese)
+        assertEquals(false, com.copydeep.deepkey.keyboard.InputMode.ENGLISH.isT9)
         assertEquals(true, com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN.isChinese)
+        assertEquals(false, com.copydeep.deepkey.keyboard.InputMode.CHINESE_PINYIN.isT9)
+        assertEquals(true, com.copydeep.deepkey.keyboard.InputMode.CHINESE_T9.isChinese)
+        assertEquals(true, com.copydeep.deepkey.keyboard.InputMode.CHINESE_T9.isT9)
     }
 }

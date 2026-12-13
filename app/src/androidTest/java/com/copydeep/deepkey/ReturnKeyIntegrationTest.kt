@@ -21,9 +21,9 @@ import com.copydeep.deepkey.ime.SuggestionCoordinator
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.KeyboardLayout
-import com.copydeep.deepkey.keyboard.KeyboardTheme
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.Plane
+import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

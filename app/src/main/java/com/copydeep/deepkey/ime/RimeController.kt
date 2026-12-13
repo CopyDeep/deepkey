@@ -3,6 +3,7 @@ package com.copydeep.deepkey.ime
 import android.content.Context
 import android.os.Handler
 import android.util.Log
+import com.copydeep.deepkey.ime.chinese.ChineseSchema
 import com.copydeep.deepkey.ime.chinese.RimeAssets
 import com.copydeep.deepkey.ime.chinese.RimeChineseEngine
 import com.copydeep.deepkey.ime.chinese.RimeNative
@@ -54,7 +55,7 @@ internal class RimeController(
     }
 
     /** Starts librime if it is not running and no start is in flight. */
-    fun prepare() {
+    fun prepare(initialSchema: ChineseSchema = ChineseSchema.QWERTY) {
         if (!isActive() || engine != null || preparing) return
         preparing = true
         val token = generation.get()
@@ -62,6 +63,7 @@ internal class RimeController(
             context = appContext,
             version = appVersionName(),
             executor = executor,
+            initialSchema = initialSchema,
             shouldContinue = { token == generation.get() && isActive() },
             onReady = { ready ->
                 handler.post {
@@ -97,6 +99,15 @@ internal class RimeController(
     }
 
     /**
+     * Invalidates any in-flight [prepare] so a stale engine cannot be delivered
+     * after the caller begins resetting or replacing Chinese state.
+     */
+    fun cancelPending() {
+        generation.incrementAndGet()
+        preparing = false
+    }
+
+    /**
      * Safely stops librime on the dedicated Rime executor before deleting
      * [userDbDir], preventing LevelDB lock races with any in-flight [prepare].
      * Restarts librime afterward when [restartAfter] is true.
@@ -104,29 +115,33 @@ internal class RimeController(
     fun resetUserDb(
         userDbDir: File,
         restartAfter: Boolean,
+        restartSchema: ChineseSchema = ChineseSchema.QWERTY,
         onComplete: (Boolean) -> Unit,
     ) {
-        generation.incrementAndGet()
+        val token = generation.incrementAndGet()
         preparing = false
         val previous = engine
         engine = null
+        if (!isActive() || executor.isShutdown) {
+            handler.post { onComplete(false) }
+            return
+        }
         try {
             executor.execute {
                 previous?.close()
                 if (RimeNative.available) RimeNative.nativeStop()
                 val deleted = !userDbDir.exists() || userDbDir.deleteRecursively()
                 handler.post {
-                    if (restartAfter && isActive()) {
-                        prepare()
+                    if (token == generation.get() && restartAfter && isActive()) {
+                        prepare(restartSchema)
                     }
                     onComplete(deleted)
                 }
             }
         } catch (_: RejectedExecutionException) {
-            previous?.close()
-            if (RimeNative.available) RimeNative.nativeStop()
-            val deleted = !userDbDir.exists() || userDbDir.deleteRecursively()
-            handler.post { onComplete(deleted) }
+            // Executor was shut down concurrently by close(), which already
+            // queued nativeStop() on the Rime thread. Never race on main thread.
+            handler.post { onComplete(false) }
         }
     }
 

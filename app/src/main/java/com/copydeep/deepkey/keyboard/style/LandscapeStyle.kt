@@ -1,6 +1,6 @@
 package com.copydeep.deepkey.keyboard.style
 
-import com.copydeep.deepkey.keyboard.appearance.KeyAppearanceSpec
+import com.copydeep.deepkey.keyboard.theme.KeyAppearanceSpec
 import kotlin.math.max
 import kotlin.math.min
 
@@ -68,6 +68,7 @@ object LandscapeStyle : KeyboardStyle {
         // Every expanded row uses the collapsed candidate row height.
         rowHeight = Length.BarHeight(1f),
         columns = 10,
+        kaomojiColumns = 4,
         // IMG_2612: the grid starts at the content block's left edge and ends
         // before the chevron area; the former portrait 1pt inset is not there.
         leftInset = Length.IosPt(0f),

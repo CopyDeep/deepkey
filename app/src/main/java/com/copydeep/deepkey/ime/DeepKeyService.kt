@@ -1,6 +1,5 @@
 package com.copydeep.deepkey.ime
 
-import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -11,8 +10,9 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.ime.chinese.PendingChineseEngine
 import com.copydeep.deepkey.ime.chinese.RimeAssets
+import com.copydeep.deepkey.ime.chinese.T9PunctSet
+import com.copydeep.deepkey.ime.chinese.T9PunctuationCycler
 import com.copydeep.deepkey.ime.clipboard.ClipboardCoordinator
-import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.ime.emoji.EmojiData
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
@@ -21,21 +21,19 @@ import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiRepository
 import com.copydeep.deepkey.ime.prediction.AssetLexicon
 import com.copydeep.deepkey.ime.prediction.ChineseAssetLexicon
-import com.copydeep.deepkey.ime.prediction.ChineseHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.ChineseLearningTracker
 import com.copydeep.deepkey.ime.prediction.ChinesePredictor
-import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.InputMode
-import com.copydeep.deepkey.keyboard.KeyboardTheme
 import com.copydeep.deepkey.keyboard.KeyboardUiState
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
+import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
+import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 import com.copydeep.deepkey.keyboard.tuning.KeyboardTuning
-import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -49,19 +47,12 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var background: ExecutorService? = null
     private var inputSession: InputSession? = null
-    private var inputMode = InputMode.ENGLISH
+    private lateinit var modeManager: InputModeManager
     private lateinit var chineseInput: ChineseInputController
+    private lateinit var t9PunctCycler: T9PunctuationCycler
+    private var t9PunctTimeout: Runnable? = null
     private lateinit var suggestions: SuggestionCoordinator
     private lateinit var navigation: NavigationStateController
-    private lateinit var inputModeStore: InputModeStore
-    private lateinit var settingsStore: KeyboardSettingsStore
-    private var currentSettings: KeyboardSettings = KeyboardSettings.Default
-    private val settingsListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (KeyboardSettingsStore.isSettingsKey(key)) {
-                applySettings(settingsStore.load())
-            }
-        }
     private lateinit var prediction: AsyncResourceLoader<EnglishPredictor>
     private lateinit var chinesePrediction: AsyncResourceLoader<ChinesePredictor>
     private var chinesePredictor: ChinesePredictor? = null
@@ -73,130 +64,24 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     private lateinit var kaomojiHistory: KaomojiHistoryStore
     private lateinit var clipboard: ClipboardCoordinator
     private lateinit var rime: RimeController
+    private lateinit var userDataBridge: UserDataServiceBridge
     private var kaomoji: List<String>? = null
+    @Volatile
     private var destroyed = false
     private var keyboardShown = false
-    private val userDataHook = object : UserDataManager.LiveServiceHook {
-        override fun englishSnapshot(): EnglishHistorySnapshot =
-            englishHistory.snapshot()
+    private var composingObservedInEditor = false
 
-        override fun chineseHistorySnapshot(): ChineseHistorySnapshot =
-            chineseHistory.snapshot()
-
-        override fun emojiSnapshot(): List<Pair<String, Int>> =
-            emojiHistory.snapshot()
-
-        override fun kaomojiSnapshot(): List<Pair<String, Int>> =
-            kaomojiHistory.snapshot()
-
-        override fun clipboardSnapshot(): List<ClipboardEntry> =
-            clipboard.entriesSnapshot()
-
-        override fun clearEnglish(onComplete: (Boolean) -> Unit) {
-            UserDataManager.runIo(
-                task = { englishHistory.clearAndConfirm() },
-                onComplete = { ok ->
-                    if (!destroyed) {
-                        suggestions.refresh(refreshAutoCaps = false)
-                    }
-                    onComplete(ok)
-                },
-            )
-        }
-
-        override fun clearChinese(userDbDir: File, onComplete: (Boolean) -> Unit) {
-            chineseLearning.reset()
-            chineseInput.commitTypedLetters()
-            chineseInput.reset()
-            inputSession?.replaceChineseEngine(PendingChineseEngine())
-            suggestions.refresh(refreshAutoCaps = false)
-            UserDataManager.runIo(
-                task = { chineseHistory.clearAndConfirm() },
-                onComplete = { historyOk ->
-                    if (!destroyed && inputMode.isChinese && keyboardShown) {
-                        suggestions.refresh(refreshAutoCaps = false)
-                    }
-                    rime.resetUserDb(
-                        userDbDir = userDbDir,
-                        restartAfter = inputMode.isChinese,
-                        onComplete = { rimeOk -> onComplete(historyOk && rimeOk) },
-                    )
-                },
-            )
-        }
-
-        override fun clearEmoji(onComplete: (Boolean) -> Unit) {
-            UserDataManager.runIo(
-                task = { emojiHistory.clear() },
-                onComplete = { ok ->
-                    if (!destroyed && ::keyboardView.isInitialized) {
-                        keyboardView.setEmojiHistory(emptyList())
-                    }
-                    onComplete(ok)
-                },
-            )
-        }
-
-        override fun clearKaomoji(onComplete: (Boolean) -> Unit) {
-            UserDataManager.runIo(
-                task = { kaomojiHistory.clear() },
-                onComplete = { ok ->
-                    if (!destroyed && ::keyboardView.isInitialized && keyboardView.isKaomojiActive) {
-                        val list = kaomojiList()
-                        if (list.isNotEmpty()) keyboardView.setKaomojiCandidates(list)
-                    }
-                    onComplete(ok)
-                },
-            )
-        }
-
-        override fun clearClipboard(onComplete: (Boolean) -> Unit) {
-            clipboard.clearAllAsync(onComplete)
-        }
-
-        override fun clearAll(userDbDir: File, onComplete: (Boolean) -> Unit) {
-            chineseLearning.reset()
-            chineseInput.commitTypedLetters()
-            chineseInput.reset()
-            inputSession?.replaceChineseEngine(PendingChineseEngine())
-            suggestions.refresh(refreshAutoCaps = false)
-            UserDataManager.runIo(
-                task = {
-                    val englishOk = englishHistory.clearAndConfirm()
-                    val chineseHistoryOk = chineseHistory.clearAndConfirm()
-                    val emojiOk = emojiHistory.clear()
-                    val kaomojiOk = kaomojiHistory.clear()
-                    val clipboardOk = clipboard.clearAllSync()
-                    englishOk && chineseHistoryOk && emojiOk && kaomojiOk && clipboardOk
-                },
-                onComplete = { localOk ->
-                    if (!destroyed) {
-                        clipboard.onClearedAllOnMain()
-                        if (::keyboardView.isInitialized) {
-                            keyboardView.setEmojiHistory(emptyList())
-                            if (keyboardView.isKaomojiActive) {
-                                val list = kaomojiList()
-                                if (list.isNotEmpty()) keyboardView.setKaomojiCandidates(list)
-                            }
-                        }
-                        suggestions.refresh(refreshAutoCaps = false)
-                    }
-                    rime.resetUserDb(
-                        userDbDir = userDbDir,
-                        restartAfter = inputMode.isChinese,
-                        onComplete = { chineseOk -> onComplete(localOk && chineseOk) },
-                    )
-                },
-            )
-        }
-    }
+    private val inputMode: InputMode get() = modeManager.inputMode
+    private val currentSettings: KeyboardSettings get() = modeManager.currentSettings
 
     override fun onCreate() {
         super.onCreate()
-        inputModeStore = InputModeStore(this)
-        settingsStore = KeyboardSettingsStore(this).apply {
-            registerListener(settingsListener)
-        }
+        modeManager = InputModeManager(
+            settingsStore = KeyboardSettingsStore(this),
+            inputModeStore = InputModeStore(this),
+            host = createModeManagerHost(),
+        ).apply { register() }
+
         chineseInput = ChineseInputController(
             editor = inputController,
             viewProvider = { if (::keyboardView.isInitialized) keyboardView else null },
@@ -216,6 +101,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                     learningAllowed = allowsPersonalizedLearning(),
                 )
             },
+            onComposingSpanEnded = { composingObservedInEditor = false },
+        )
+        t9PunctCycler = T9PunctuationCycler(
+            host = createT9PunctCyclerHost(),
+            timeoutMs = tuning.gestures.t9PunctCycleTimeoutMs,
         )
         suggestions = SuggestionCoordinator(
             viewProvider = { if (::keyboardView.isInitialized) keyboardView else null },
@@ -248,6 +138,37 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             },
             settleMs = tuning.input.configurationSettleMs,
         )
+        initAsyncStoresAndLoaders()
+        // Warm up prebuilt extraction and librime right on service creation
+        // when Chinese is enabled so the first Chinese switch is immediate.
+        modeManager.syncFromStore(persistResolved = true, refreshView = false)
+        // Create InputSession immediately with PendingChineseEngine so Chinese
+        // typing buffers cleanly from the very first keystroke without waiting
+        // for the 32k English lexicon to finish parsing.
+        inputSession = InputSession(
+            predictor = null,
+            chinese = PendingChineseEngine(inputMode.chineseSchema),
+        )
+        if (currentSettings.chineseEnabled) {
+            rime.ensureAssets()
+            if (inputMode.isChinese) {
+                rime.prepare(inputMode.chineseSchema)
+                ensureChinesePredictor()
+            }
+        }
+        userDataBridge = UserDataServiceBridge(
+            englishHistory = englishHistory,
+            chineseHistory = chineseHistory,
+            emojiHistory = emojiHistory,
+            kaomojiHistory = kaomojiHistory,
+            clipboard = clipboard,
+            rime = rime,
+            host = createUserDataBridgeHost(),
+        )
+        UserDataManager.attach(userDataBridge)
+    }
+
+    private fun initAsyncStoresAndLoaders() {
         englishHistory = FileUserHistory.loadAsync(
             file = StoragePaths.predictionHistoryFile(this),
             executor = HistorySaveScheduler::execute,
@@ -319,10 +240,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             executor = HistorySaveScheduler::execute,
             onLoaded = {
                 handler.post {
-                    if (!destroyed && ::keyboardView.isInitialized && keyboardView.isKaomojiActive) {
-                        val list = kaomojiList()
-                        if (list.isNotEmpty()) keyboardView.setKaomojiCandidates(list)
-                    }
+                    if (!destroyed) refreshKaomojiIfActive()
                 }
             },
         )
@@ -339,9 +257,14 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             appVersionName = ::appVersionName,
             isActive = { !destroyed },
             onReady = { engine ->
-                val buffered = inputSession?.chineseComposing?.text
+                val buffered = inputSession?.chineseComposing
+                val schemaOk = engine.setSchema(inputMode.chineseSchema)
                 inputSession?.replaceChineseEngine(engine)
-                chineseInput.onEngineReady(buffered)
+                if (schemaOk) {
+                    chineseInput.onEngineReady(buffered?.rawBuffer, buffered?.lockedPinyin)
+                } else {
+                    chineseInput.reset()
+                }
                 suggestions.refresh(refreshAutoCaps = false)
             },
             onError = { error ->
@@ -353,22 +276,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                 }
             },
         )
-        // Warm up prebuilt extraction and librime right on service creation
-        // when Chinese is enabled so the first Chinese switch is immediate.
-        syncSettingsAndMode(settingsStore.load(), persistResolved = true, refreshView = false)
-        if (currentSettings.chineseEnabled) {
-            rime.ensureAssets()
-            if (inputMode.isChinese) {
-                rime.prepare()
-                ensureChinesePredictor()
-            }
-        }
-        UserDataManager.attach(userDataHook)
     }
 
     override fun onCreateInputView(): View {
         extendWindowIntoCutout()
-        syncSettingsAndMode(settingsStore.load(), persistResolved = true, refreshView = false)
+        modeManager.syncFromStore(persistResolved = true, refreshView = false)
         keyboardView = KeyboardView(this, tuning = tuning).apply {
             listener = this@DeepKeyService
             // Qualify: inside apply, an unqualified read would resolve to the
@@ -381,7 +293,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         emoji.ensureLoaded { data -> keyboardView.setEmojiData(data) }
         keyboardView.setEmojiHistory(emojiHistory.sorted())
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
-            rime.prepare()
+            rime.prepare(inputMode.chineseSchema)
             ensureChinesePredictor()
         }
         return keyboardView
@@ -399,7 +311,9 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         editorInfo = info
         inputController.onSelectionChanged(info.initialSelStart, info.initialSelEnd)
         chineseLearning.reset()
+        composingObservedInEditor = false
         keyboardShown = true
+        t9PunctCycler.confirm()
         chineseInput.onStartInputView(fieldKey)
 
         suggestions.onEditorInfoChanged(info)
@@ -407,11 +321,12 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         keyboardView.exitKaomoji(notify = false)
         keyboardView.onEditorInfo(info)
         keyboardView.theme = KeyboardTheme.from(this)
-        syncSettingsAndMode(settingsStore.load(), persistResolved = true, refreshView = true)
+        modeManager.syncFromStore(persistResolved = true, refreshView = true)
+        modeManager.applyT9PasswordFallback(info)
         ensurePredictor()
         // Retry an earlier failed install/start on the next field focus.
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
-            rime.prepare()
+            rime.prepare(inputMode.chineseSchema)
             ensureChinesePredictor()
         }
         // The rotation snapshot is applied after onEditorInfo() has reset the
@@ -456,14 +371,33 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         inputController.onSelectionChanged(newSelStart, newSelEnd)
-        // Do not reset composing on candidatesStart < 0: replacing a prefix
-        // commits with commitText and immediately starts a new composing span,
-        // and the transient callback would wipe the remaining candidates.
+        val hasLocalComposing = (::chineseInput.isInitialized && chineseInput.isComposing) ||
+            (::t9PunctCycler.isInitialized && t9PunctCycler.isActive)
+        if (hasLocalComposing) {
+            if (candidatesStart >= 0 && candidatesEnd > candidatesStart) {
+                composingObservedInEditor = true
+            } else if (candidatesStart < 0 && candidatesEnd < 0 && composingObservedInEditor) {
+                // Editor previously acknowledged our composing span and now
+                // explicitly cleared it (e.g. user tapped elsewhere in the field).
+                composingObservedInEditor = false
+                if (::t9PunctCycler.isInitialized && t9PunctCycler.isActive) {
+                    t9PunctCycler.reset()
+                }
+                if (::chineseInput.isInitialized && chineseInput.isComposing) {
+                    chineseInput.reset()
+                    chineseLearning.reset()
+                }
+            }
+        } else {
+            composingObservedInEditor = false
+        }
         suggestions.refresh()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         keyboardShown = false
+        composingObservedInEditor = false
+        t9PunctCycler.confirm()
         chineseInput.onFinishInputView()
         if (::keyboardView.isInitialized) {
             keyboardView.dismissToast()
@@ -478,6 +412,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         // Capture rotation-sensitive state before the framework resets or
         // rebuilds the input view inside super.onConfigurationChanged().
+        if (::t9PunctCycler.isInitialized) t9PunctCycler.confirm()
         if (::navigation.isInitialized) navigation.onConfigurationChanged()
         if (::chineseInput.isInitialized) chineseInput.onConfigurationChanged()
         super.onConfigurationChanged(newConfig)
@@ -489,6 +424,8 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onFinishInput() {
         inputController.resetSelection()
+        composingObservedInEditor = false
+        if (::t9PunctCycler.isInitialized) t9PunctCycler.reset()
         if (::chineseLearning.isInitialized) chineseLearning.reset()
         if (::chineseInput.isInitialized) chineseInput.onFinishInput()
         super.onFinishInput()
@@ -496,10 +433,9 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onDestroy() {
         destroyed = true
-        UserDataManager.detach(userDataHook)
-        if (::settingsStore.isInitialized) {
-            settingsStore.unregisterListener(settingsListener)
-        }
+        if (::userDataBridge.isInitialized) UserDataManager.detach(userDataBridge)
+        if (::modeManager.isInitialized) modeManager.unregister()
+        if (::t9PunctCycler.isInitialized) t9PunctCycler.reset()
         if (::chineseInput.isInitialized) chineseInput.onDestroy()
         if (::navigation.isInitialized) navigation.reset()
         handler.removeCallbacksAndMessages(null)
@@ -536,8 +472,38 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    private enum class ChineseCommit { NONE, TYPED_LETTERS, PENDING_CANDIDATE }
+
+    private fun finishTransientInput(
+        exitKaomoji: Boolean = true,
+        confirmT9Punct: Boolean = true,
+        chineseCommit: ChineseCommit = ChineseCommit.NONE,
+        resetLearning: Boolean = false,
+    ): Boolean {
+        if (exitKaomoji && ::keyboardView.isInitialized) {
+            keyboardView.exitKaomoji(notify = false)
+        }
+        if (confirmT9Punct && ::t9PunctCycler.isInitialized) {
+            t9PunctCycler.confirm()
+        }
+        val committed = when (chineseCommit) {
+            ChineseCommit.NONE -> false
+            ChineseCommit.TYPED_LETTERS -> chineseInput.commitTypedLetters()
+            ChineseCommit.PENDING_CANDIDATE -> chineseInput.commitPending()
+        }
+        if (resetLearning && ::chineseLearning.isInitialized) {
+            chineseLearning.reset()
+        }
+        return committed
+    }
+
+    private fun finishComposingForOverlay() {
+        finishTransientInput(chineseCommit = ChineseCommit.TYPED_LETTERS)
+        suggestions.refresh()
+    }
+
     override fun onChar(text: String) {
-        keyboardView.exitKaomoji(notify = false)
+        finishTransientInput()
         if (chineseInput.inputChar(text)) {
             suggestions.refresh()
             return
@@ -547,25 +513,78 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         suggestions.refresh()
     }
 
-    override fun onAccentChar(text: String) {
-        keyboardView.exitKaomoji(notify = false)
-        if (inputMode.isChinese) {
-            // A tone-marked letter keeps the typed pinyin as literal text;
-            // punctuation variants keep the existing "commit candidate first"
-            // rule used by the punctuation and symbol keys.
-            if (text.any { it.isLetter() }) {
-                chineseInput.commitTypedLetters()
-            } else {
-                chineseInput.commitPending()
-            }
+    override fun onT9Token(token: Char) {
+        finishTransientInput()
+        if (chineseInput.inputT9Token(token)) {
+            suggestions.refresh()
         }
+    }
+
+    override fun onT9PunctuationTap(keyId: String) {
+        val set = T9PunctSet.forKeyId(keyId) ?: return
+        finishTransientInput(
+            confirmT9Punct = false,
+            chineseCommit = ChineseCommit.PENDING_CANDIDATE,
+            resetLearning = true,
+        )
+        val eligible = chineseEligible()
+        t9PunctCycler.tap(set, allowComposing = eligible)
+        if (!eligible) {
+            suggestions.refresh()
+        }
+    }
+
+    override fun onT9PunctuationCandidateSelected(text: String) {
         chineseLearning.reset()
+        if (!t9PunctCycler.selectCandidate(text)) {
+            inputController.commit(text)
+        }
+        suggestions.refresh()
+    }
+
+    override fun onT9PunctuationConfirm() {
+        if (t9PunctCycler.confirm()) {
+            suggestions.refresh(refreshAutoCaps = false)
+        }
+    }
+
+    override fun onT9PunctuationPanelExpandedChanged(expanded: Boolean) {
+        t9PunctCycler.setPanelExpanded(expanded)
+    }
+
+    override fun onChinesePinyinSelected(index: Int) {
+        if (!inputMode.isT9) return
+        if (chineseInput.selectPinyin(index)) {
+            suggestions.refresh(refreshAutoCaps = false)
+        }
+    }
+
+    override fun onChinesePinyinCycle() {
+        if (!inputMode.isT9) return
+        if (chineseInput.cyclePinyin()) {
+            suggestions.refresh(refreshAutoCaps = false)
+        }
+    }
+
+    override fun onAccentChar(text: String) {
+        // Tone-marked letters keep typed pinyin as literal text; punctuation
+        // variants follow the standard "commit candidate first" rule.
+        val commitMode = when {
+            !inputMode.isChinese -> ChineseCommit.NONE
+            text.any { it.isLetter() } -> ChineseCommit.TYPED_LETTERS
+            else -> ChineseCommit.PENDING_CANDIDATE
+        }
+        finishTransientInput(chineseCommit = commitMode, resetLearning = true)
         inputController.commit(text)
         suggestions.refresh()
     }
 
     override fun onDelete(): Boolean {
         keyboardView.exitKaomoji(notify = false)
+        if (t9PunctCycler.backspace()) {
+            suggestions.refresh()
+            return true
+        }
         if (chineseInput.delete()) {
             suggestions.refresh()
             return true
@@ -577,7 +596,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onSpace() {
-        keyboardView.exitKaomoji(notify = false)
+        finishTransientInput()
         if (chineseInput.space()) {
             suggestions.refresh()
             return
@@ -597,109 +616,42 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onReturn() {
-        keyboardView.exitKaomoji(notify = false)
-        chineseLearning.reset()
+        // Capture letters-page input state before commitTypedLetters() clears composing.
+        val inChineseInputState = keyboardView.isChineseInputState()
+        val committedPinyin = finishTransientInput(
+            chineseCommit = ChineseCommit.TYPED_LETTERS,
+            resetLearning = true,
+        )
         // The Chinese letters-page input state is iOS's 确认 key: commit only
-        // the typed letters. No candidate, no editor action, no newline. On
-        // other planes a normal Return still keeps the typed letters first.
-        if (keyboardView.isChineseInputState()) {
-            if (chineseInput.commitTypedLetters()) {
-                suggestions.refresh()
-                return
-            }
-        } else {
-            chineseInput.commitTypedLetters()
+        // the typed letters with no candidate, no editor action, and no newline.
+        if (inChineseInputState && committedPinyin) {
+            suggestions.refresh()
+            return
         }
         inputController.performReturn(editorInfo)
         suggestions.refresh()
     }
 
     override fun onLanguageSwitch() {
-        val next = currentSettings.toggledInputMode(inputMode) ?: return
-        switchInputMode(next)
-    }
-
-    private fun applySettings(newSettings: KeyboardSettings) {
-        val chineseTurnedOn = !currentSettings.chineseEnabled && newSettings.chineseEnabled
-        syncSettingsAndMode(newSettings, persistResolved = true, refreshView = true)
-        if (chineseTurnedOn) {
-            rime.ensureAssets()
-        }
-    }
-
-    private fun syncSettingsAndMode(
-        newSettings: KeyboardSettings,
-        persistResolved: Boolean,
-        refreshView: Boolean,
-    ) {
-        currentSettings = newSettings
-        if (refreshView && ::keyboardView.isInitialized) {
-            keyboardView.setSettings(newSettings)
-        }
-        val baseMode = if (refreshView) inputMode else inputModeStore.load()
-        val resolved = newSettings.resolveInputMode(baseMode)
-        if (refreshView) {
-            if (resolved != inputMode) {
-                switchInputMode(resolved)
-            }
-        } else {
-            inputMode = resolved
-            if (persistResolved && resolved != baseMode) {
-                inputModeStore.save(resolved)
-            }
-        }
-    }
-
-    private fun switchInputMode(next: InputMode) {
-        if (::keyboardView.isInitialized) {
-            keyboardView.exitKaomoji(notify = false)
-        }
-        // Same rule as Return: the letters the user typed go to the editor,
-        // the unselected candidate is discarded.
-        if (::chineseLearning.isInitialized) chineseLearning.reset()
-        if (::chineseInput.isInitialized) {
-            chineseInput.commitTypedLetters()
-            chineseInput.reset()
-        }
-        inputMode = next
-        inputModeStore.save(next)
-        if (::keyboardView.isInitialized) {
-            keyboardView.setInputMode(next)
-        }
-        if (next.isChinese) {
-            rime.clearError()
-            rime.prepare()
-            ensureChinesePredictor()
-        }
-        if (::suggestions.isInitialized && ::keyboardView.isInitialized) {
-            suggestions.refresh()
-        }
+        modeManager.onLanguageSwitch()
     }
 
     override fun onEmojiMenuSelected() {
-        keyboardView.exitKaomoji(notify = false)
-        // The emoji page has no composing/candidate UI. Commit the typed
-        // letters exactly like the Chinese 确认 key: no candidate, no newline.
-        chineseInput.commitTypedLetters()
-        suggestions.refresh()
+        // The emoji page has no composing/candidate UI; follow the 确认 rule.
+        finishComposingForOverlay()
         keyboardView.showEmojiPage()
         emoji.ensureLoaded { data -> keyboardView.setEmojiData(data) }
     }
 
     override fun onClipboardMenuSelected() {
-        keyboardView.exitKaomoji(notify = false)
-        // The clipboard page has no composing UI; keep the same 确认 rule as
-        // the emoji page so the typed pinyin is not lost.
-        chineseInput.commitTypedLetters()
-        suggestions.refresh()
+        // The clipboard page has no composing UI; follow the 确认 rule.
+        finishComposingForOverlay()
         clipboard.syncEntriesToView()
         keyboardView.showClipboardPage()
     }
 
     override fun onHideKeyboardMenuSelected() {
-        keyboardView.exitKaomoji(notify = false)
-        chineseInput.commitTypedLetters()
-        suggestions.refresh()
+        finishComposingForOverlay()
         requestHideSelf(0)
     }
 
@@ -746,7 +698,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         if (!inputMode.isChinese || !chineseEligible()) return
         // Entering the picker follows the punctuation jump rule: commit the
         // first candidate if composing, with no editor action or newline.
-        chineseInput.commitPending()
+        finishTransientInput(exitKaomoji = false, chineseCommit = ChineseCommit.PENDING_CANDIDATE)
         val list = kaomojiList()
         if (list.isEmpty()) return
         keyboardView.setKaomojiCandidates(list)
@@ -768,9 +720,10 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onMoveCursor(direction: Int) {
-        keyboardView.exitKaomoji(notify = false)
-        chineseLearning.reset()
-        val committedPinyin = chineseInput.commitTypedLetters()
+        val committedPinyin = finishTransientInput(
+            chineseCommit = ChineseCommit.TYPED_LETTERS,
+            resetLearning = true,
+        )
         val moved = inputController.moveCursor(direction, editorInfo)
         if (committedPinyin || moved) {
             suggestions.refresh()
@@ -791,13 +744,17 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onCandidate(index: Int) {
+        // Clear editor-observed composing flag before prefix commit so any
+        // transient candidatesStart = -1 callback on non-batching editors
+        // cannot wipe the remaining composition.
+        composingObservedInEditor = false
         if (!chineseInput.selectCandidate(index)) return
         suggestions.refresh()
     }
 
     override fun onChinesePredictionSelected(text: String) {
         if (!inputMode.isChinese) return
-        keyboardView.exitKaomoji(notify = false)
+        finishTransientInput()
         val before = currentInputConnection?.getTextBeforeCursor(
             ChinesePredictor.CONTEXT_CHARS,
             0,
@@ -822,6 +779,144 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         suggestions.refresh(refreshAutoCaps = false)
     }
 
+    private fun createModeManagerHost(): InputModeManager.Host =
+        object : InputModeManager.Host {
+            override fun currentEditorInfo(): EditorInfo? = editorInfo
+
+            override fun applySettingsToView(settings: KeyboardSettings) {
+                if (::keyboardView.isInitialized) {
+                    keyboardView.setSettings(settings)
+                }
+            }
+
+            override fun onChineseEnabledTurnedOn() {
+                if (::rime.isInitialized) rime.ensureAssets()
+            }
+
+            override fun onModeResolvedSilently(mode: InputMode) {
+                if (mode.isChinese) {
+                    inputSession?.setChineseSchema(mode.chineseSchema)
+                }
+            }
+
+            override fun onBeforeModeSwitch() {
+                // Same rule as Return: typed letters go to the editor,
+                // unselected candidate is discarded.
+                finishTransientInput(
+                    chineseCommit = if (::chineseInput.isInitialized) {
+                        ChineseCommit.TYPED_LETTERS
+                    } else {
+                        ChineseCommit.NONE
+                    },
+                    resetLearning = true,
+                )
+                if (::chineseInput.isInitialized) {
+                    chineseInput.reset()
+                }
+            }
+
+            override fun onAfterModeSwitch(mode: InputMode) {
+                if (::keyboardView.isInitialized) {
+                    keyboardView.setInputMode(mode)
+                }
+                if (mode.isChinese) {
+                    inputSession?.setChineseSchema(mode.chineseSchema)
+                    if (::rime.isInitialized) {
+                        rime.clearError()
+                        rime.prepare(mode.chineseSchema)
+                    }
+                    ensureChinesePredictor()
+                }
+                if (::suggestions.isInitialized && ::keyboardView.isInitialized) {
+                    suggestions.refresh()
+                }
+            }
+        }
+
+    private fun createUserDataBridgeHost(): UserDataServiceBridge.Host =
+        object : UserDataServiceBridge.Host {
+            override val isDestroyed: Boolean get() = destroyed
+            override val isKeyboardShown: Boolean get() = keyboardShown
+            override val inputMode: InputMode get() = this@DeepKeyService.inputMode
+
+            override fun prepareChineseEngineReset() {
+                chineseLearning.reset()
+                chineseInput.commitTypedLetters()
+                chineseInput.reset()
+                composingObservedInEditor = false
+                rime.cancelPending()
+                inputSession?.replaceChineseEngine(PendingChineseEngine(inputMode.chineseSchema))
+                suggestions.refresh(refreshAutoCaps = false)
+            }
+
+            override fun refreshSuggestions() {
+                suggestions.refresh(refreshAutoCaps = false)
+            }
+
+            override fun clearEmojiHistoryInView() {
+                if (::keyboardView.isInitialized) {
+                    keyboardView.setEmojiHistory(emptyList())
+                }
+            }
+
+            override fun refreshKaomojiIfActive() {
+                this@DeepKeyService.refreshKaomojiIfActive()
+            }
+        }
+
+    private fun createT9PunctCyclerHost(): T9PunctuationCycler.Host =
+        object : T9PunctuationCycler.Host {
+            override fun scheduleTimeout(delayMs: Long, action: () -> Unit) {
+                cancelTimeout()
+                val runnable = Runnable {
+                    t9PunctTimeout = null
+                    action()
+                    if (!destroyed && keyboardShown && ::suggestions.isInitialized) {
+                        suggestions.refresh(refreshAutoCaps = false)
+                    }
+                }
+                t9PunctTimeout = runnable
+                handler.postDelayed(runnable, delayMs)
+            }
+
+            override fun cancelTimeout() {
+                t9PunctTimeout?.let(handler::removeCallbacks)
+                t9PunctTimeout = null
+            }
+
+            override fun setComposingPunctuation(text: String) {
+                inputController.setComposingText(text)
+            }
+
+            override fun commitReplacement(text: String) {
+                composingObservedInEditor = false
+                inputController.commit(text)
+            }
+
+            override fun finishComposingPunctuation() {
+                composingObservedInEditor = false
+                inputController.finishComposing()
+            }
+
+            override fun clearComposingPunctuation() {
+                composingObservedInEditor = false
+                inputController.clearComposing()
+            }
+
+            override fun onStateChanged(activeKeyId: String?, stripCandidates: List<String>?) {
+                if (::keyboardView.isInitialized) {
+                    keyboardView.setT9PunctuationState(activeKeyId, stripCandidates)
+                }
+            }
+        }
+
+    private fun refreshKaomojiIfActive() {
+        if (::keyboardView.isInitialized && keyboardView.isKaomojiActive) {
+            val list = kaomojiList()
+            if (list.isNotEmpty()) keyboardView.setKaomojiCandidates(list)
+        }
+    }
+
     private fun ensureChinesePredictor() {
         if (destroyed || chinesePredictor != null) return
         chinesePrediction.ensureLoaded { predictor ->
@@ -834,27 +929,29 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun ensurePredictor() {
-        if (destroyed || inputSession != null) return
+        val session = inputSession ?: return
+        if (destroyed || session.hasEnglishPredictor) return
         prediction.ensureLoaded { predictor ->
-            if (destroyed) {
+            if (destroyed || !predictor.isReady) {
                 predictor.close()
                 return@ensureLoaded
             }
-            val session = InputSession(
-                predictor,
-                rime.engine ?: PendingChineseEngine(),
-            )
-            editorInfo?.let(session::updateEditorPolicy)
-            inputSession = session
+            val currentSession = inputSession
+            if (currentSession == null) {
+                predictor.close()
+                return@ensureLoaded
+            }
+            currentSession.setPredictor(predictor)
+            editorInfo?.let(currentSession::updateEditorPolicy)
             suggestions.refresh(refreshAutoCaps = false)
         }
     }
 
     private fun rimeErrorText(error: RimeAssets.Error): String = when (error) {
-        RimeAssets.Error.NO_SPACE -> "存储空间不足，无法准备中文引擎（需要约 80MB）"
-        RimeAssets.Error.UNSUPPORTED -> "当前设备不支持中文引擎"
-        RimeAssets.Error.VERSION_MISMATCH -> "中文引擎资源版本不匹配，请更新应用"
-        RimeAssets.Error.EXTRACT_FAILED -> "中文引擎初始化失败，请稍后重试"
+        RimeAssets.Error.NO_SPACE -> KeyboardStrings.rimeNoSpace(RimeAssets.requiredSpaceMb(this))
+        RimeAssets.Error.UNSUPPORTED -> KeyboardStrings.RIME_UNSUPPORTED
+        RimeAssets.Error.VERSION_MISMATCH -> KeyboardStrings.RIME_VERSION_MISMATCH
+        RimeAssets.Error.EXTRACT_FAILED -> KeyboardStrings.RIME_EXTRACT_FAILED
     }
 
     private fun backgroundExecutor(): ExecutorService {

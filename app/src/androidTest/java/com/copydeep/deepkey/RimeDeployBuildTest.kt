@@ -4,25 +4,30 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.chinese.RimeNative
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
 
 /**
  * Regenerates a prebuilt tree from the rime-ice source zip. The app no longer
  * deploys at runtime, so this test is the supported way to produce a new
  * `build/` directory when the source or librime version changes.
  *
- * Push the source zip to the app's external files dir, run this test, then run
- * `python tools/rime/prebuild-rime-ice.py --pull`:
+ * Push the source zip and schema patches to the app's external files dir, run
+ * this test, then run `python tools/rime/prebuild-rime-ice.py --pull`:
  *
  *   adb push tools/rime/source/rime-ice.zip \
  *     /sdcard/Android/data/com.copydeep.deepkey/files/rime-ice.zip
+ *   adb push tools/rime/rime_ice.custom.yaml \
+ *     /sdcard/Android/data/com.copydeep.deepkey/files/rime_ice.custom.yaml
+ *   adb push tools/rime/t9.custom.yaml \
+ *     /sdcard/Android/data/com.copydeep.deepkey/files/t9.custom.yaml
  *   gradle :app:connectedDebugAndroidTest \
  *     -Pandroid.testInstrumentationRunnerArguments.class=com.copydeep.deepkey.RimeDeployBuildTest
  *
@@ -63,6 +68,20 @@ class RimeDeployBuildTest {
         val user = File(root, "user").apply { mkdirs() }
         extract(source, shared)
 
+        val patch = File(external, "rime_ice.custom.yaml")
+        assertTrue(
+            "rime_ice.custom.yaml must be pushed alongside rime-ice.zip (${patch.path})",
+            patch.isFile,
+        )
+        patch.copyTo(File(user, "rime_ice.custom.yaml"), overwrite = true)
+
+        val t9Patch = File(external, "t9.custom.yaml")
+        assertTrue(
+            "t9.custom.yaml must be pushed alongside rime-ice.zip (${t9Patch.path})",
+            t9Patch.isFile,
+        )
+        t9Patch.copyTo(File(user, "t9.custom.yaml"), overwrite = true)
+
         RimeNative.nativeBeginDeploy(shared.path, user.path, "prebuild")
         assertTrue(
             "default.yaml deploy failed",
@@ -72,6 +91,7 @@ class RimeDeployBuildTest {
             "melt_eng.schema.yaml",
             "radical_pinyin.schema.yaml",
             "rime_ice.schema.yaml",
+            "t9.schema.yaml",
         )) {
             val schema = File(shared, name)
             assertTrue("missing $name in source zip", schema.isFile)
@@ -81,10 +101,37 @@ class RimeDeployBuildTest {
             )
         }
         assertTrue(
-            "deploy did not produce a table",
+            "deploy did not produce rime_ice.table.bin",
             File(user, "build/rime_ice.table.bin").isFile,
         )
+        assertTrue(
+            "deploy did not produce t9.prism.bin",
+            File(user, "build/t9.prism.bin").isFile,
+        )
+        assertPatchApplied(patch, File(user, "build/rime_ice.schema.yaml"))
+        val compiledT9 = assertPatchApplied(t9Patch, File(user, "build/t9.schema.yaml"))
+        assertFalse(
+            "deployed t9.schema.yaml still references unavailable t9_processor",
+            compiledT9.contains("t9_processor"),
+        )
         // cache/rime-deploy/user/build is pulled by prebuild-rime-ice.py.
+    }
+
+    private fun assertPatchApplied(patch: File, compiledSchemaFile: File): String {
+        val patchRules = patch.readLines()
+            .map { it.trim() }
+            .filter { it.startsWith("- ") }
+            .map { it.removePrefix("- ").substringBefore('#').trim() }
+            .filter { it.isNotEmpty() }
+        assertTrue("expected patch rules in ${patch.path}", patchRules.isNotEmpty())
+        val compiledSchema = compiledSchemaFile.readText()
+        for (rule in patchRules) {
+            assertTrue(
+                "deployed ${compiledSchemaFile.name} is missing patched rule: $rule",
+                compiledSchema.contains(rule),
+            )
+        }
+        return compiledSchema
     }
 
     private fun extract(source: File, target: File) {

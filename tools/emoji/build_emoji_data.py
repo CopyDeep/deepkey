@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Build the emoji picker asset from the Unicode emoji-test.txt file.
 
-The picker ships every base emoji sequence supported by Unicode 16.0, without
+The picker ships every base emoji sequence supported by Unicode 17.0, without
 skin-tone variants (those are a later long-press feature). Each output line is
 ``group<TAB>emoji`` and keeps the Unicode order within its group.
 
 Usage:
     python tools/emoji/build_emoji_data.py --source emoji-test.txt
-    python tools/emoji/build_emoji_data.py            # downloads 16.0
+    python tools/emoji/build_emoji_data.py            # downloads 17.0
 
-Source: https://unicode.org/Public/emoji/16.0/emoji-test.txt
+Source: https://unicode.org/Public/17.0.0/emoji/emoji-test.txt
 """
 
 from __future__ import annotations
@@ -19,8 +19,9 @@ import pathlib
 import sys
 import urllib.request
 
-UNICODE_VERSION = "16.0"
-SOURCE_URL = f"https://unicode.org/Public/emoji/{UNICODE_VERSION}/emoji-test.txt"
+UNICODE_VERSION = "17.0"
+# Unicode 17+ publishes emoji-test.txt under Public/<x.y.0>/emoji/.
+SOURCE_URL = f"https://unicode.org/Public/{UNICODE_VERSION}.0/emoji/emoji-test.txt"
 SKIN_TONE_START = 0x1F3FB
 SKIN_TONE_END = 0x1F3FF
 SKIPPED_GROUPS = {"Component"}
@@ -62,7 +63,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--source",
-        help="local emoji-test.txt; omit to download Unicode 16.0",
+        help="local emoji-test.txt; omit to download Unicode 17.0",
     )
     parser.add_argument(
         "--output",

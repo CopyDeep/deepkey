@@ -119,7 +119,7 @@ data class KeyboardEnvironment(
             )
         }
 
-        private fun readDisplaySize(
+        internal fun readDisplaySize(
             context: Context,
             fallback: android.util.DisplayMetrics,
         ): Pair<Int, Int> {

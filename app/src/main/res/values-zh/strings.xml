@@ -17,13 +17,16 @@
     <string name="settings_section_manage">设置</string>
     <string name="settings_section_about">关于</string>
     <string name="keyboards_setting_title">键盘选项</string>
-    <string name="keyboards_badge_both">中 · 英</string>
-    <string name="keyboards_badge_en">英文</string>
-    <string name="keyboards_badge_zh">中文</string>
+    <string name="keyboards_badge_both">英 / 中</string>
+    <string name="keyboards_badge_en">英文（EN）</string>
     <string name="keyboards_dialog_title">键盘选项</string>
-    <string name="keyboards_dialog_subtitle">选择要启用的键盘，至少保留一项。</string>
-    <string name="english_keyboard_title">英文</string>
-    <string name="chinese_keyboard_title">中文</string>
+    <string name="keyboards_dialog_subtitle">英文全键盘默认启用；简体中文可选择一种布局或关闭。</string>
+    <string name="keyboards_section_english">英文</string>
+    <string name="keyboards_section_chinese">简体中文</string>
+    <string name="english_keyboard_title">英文全键盘</string>
+    <string name="english_keyboard_always_enabled">默认启用</string>
+    <string name="chinese_qwerty_keyboard_title">中文全键盘</string>
+    <string name="chinese_t9_keyboard_title">中文九宫格</string>
 
     <string name="keyboard_feedback_setting_title">键盘反馈</string>
     <string name="keyboard_feedback_badge_both">声音 · 触感</string>
@@ -67,7 +70,7 @@
     <string name="license_item_androidx_kotlin_desc">Android 基础组件与 Kotlin 运行库</string>
     <string name="license_item_rime_ice_title">rime-ice（雾凇拼音）</string>
     <string name="license_item_rime_ice_desc">简体拼音方案与词库（含 THUOCL、腾讯词向量、rime-essay）</string>
-    <string name="license_item_librime_title">librime 1.17.0</string>
+    <string name="license_item_librime_title">librime 1.18.0</string>
     <string name="license_item_librime_desc">中州韵输入法核心引擎</string>
     <string name="license_item_leveldb_title">LevelDB</string>
     <string name="license_item_leveldb_desc">本地用户词库存储</string>
@@ -81,9 +84,13 @@
     <string name="license_item_boost_desc">librime 编译期头文件依赖</string>
     <string name="license_item_zh_predict_title">rime-predict-zh</string>
     <string name="license_item_zh_predict_desc">简体中文上下文联想预测词表</string>
+    <string name="license_item_tatoeba_title">Tatoeba</string>
+    <string name="license_item_tatoeba_desc">英文日常口语词频与二元词组统计</string>
+    <string name="license_item_aosp_latinime_title">AOSP LatinIME</string>
+    <string name="license_item_aosp_latinime_desc">英文移动词表、规范大小写与粗俗词过滤</string>
     <string name="license_item_ngram_title">Google Books Ngram</string>
-    <string name="license_item_ngram_desc">英文词频与二元词组预测表</string>
-    <string name="license_item_unicode_title">Unicode 16.0 Emoji</string>
+    <string name="license_item_ngram_desc">英文通用长尾词频与二元词组兜底数据</string>
+    <string name="license_item_unicode_title">Unicode 17.0 Emoji</string>
     <string name="license_item_unicode_desc">标准 Emoji 目录数据</string>
 
     <string name="keyboard_settings_intro">设定键盘底部空白与字号，调节后实时生效。</string>
@@ -133,9 +140,10 @@
     <plurals name="data_clipboard_summary">
         <item quantity="other">%d 条</item>
     </plurals>
-    <plurals name="data_clipboard_summary_fixed">
-        <item quantity="other">%1$d 条（%2$d 收藏）</item>
+    <plurals name="data_count_favorites">
+        <item quantity="other">%d 收藏</item>
     </plurals>
+    <string name="data_clipboard_with_favorites">%1$s（%2$s）</string>
 
     <string name="data_dialog_close">关闭</string>
     <string name="data_dialog_cancel">取消</string>
@@ -179,9 +187,6 @@
 
     <plurals name="data_detail_clipboard_subtitle">
         <item quantity="other">%d 条记录</item>
-    </plurals>
-    <plurals name="data_detail_clipboard_subtitle_fixed">
-        <item quantity="other">%1$d 条记录（%2$d 收藏）</item>
     </plurals>
     <string name="data_clipboard_fixed_pill">收藏</string>
     <plurals name="data_clipboard_char_count">

@@ -19,6 +19,15 @@ import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.ime.UserDataSummary
 import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
+import com.copydeep.deepkey.ui.chrome.AppLanguage
+import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
+import com.copydeep.deepkey.ui.chrome.AppLanguageManager
+import com.copydeep.deepkey.ui.chrome.AuthorInfoDialog
+import com.copydeep.deepkey.ui.chrome.IosScreenChrome
+import com.copydeep.deepkey.ui.chrome.KeyboardFeedbackDialog
+import com.copydeep.deepkey.ui.chrome.KeyboardLanguagesDialog
+import com.copydeep.deepkey.ui.data.PersonalDataDetailDialog
+import com.copydeep.deepkey.ui.data.PersonalDataFormatter
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,7 +105,8 @@ class SetupUiScreensTest {
                     val keyboardsDialog = KeyboardLanguagesDialog.show(activity, store) {}
                     try {
                         val options = keyboardsDialog.findViewById<ViewGroup>(R.id.option_sheet_options_container)
-                        assertEquals(2, options.childCount)
+                        // 2 section headers + 3 option rows (English QWERTY, Chinese QWERTY, Chinese T9).
+                        assertEquals(5, options.childCount)
                     } finally {
                         keyboardsDialog.dismiss()
                     }
@@ -214,6 +224,8 @@ class SetupUiScreensTest {
             "marisa-trie-BSD-2-Clause.txt",
             "opencc-Apache-2.0.txt",
             "rime-ice-GPL-3.0.txt",
+            "rime-predict-zh-GPL-3.0.txt",
+            "tatoeba-CC-BY-2.0.txt",
             "unicode-data-license.txt",
             "wmkeyboard-MIT.txt",
             "yaml-cpp-MIT.txt",
@@ -236,7 +248,7 @@ class SetupUiScreensTest {
 
                 val dialog = IosScreenChrome.showIosTextViewerDialog(
                     context = activity,
-                    title = "librime 1.17.0",
+                    title = activity.getString(R.string.license_item_librime_title),
                     subtitle = "BSD-3-Clause · assets/licenses/librime-BSD-3-Clause.txt",
                     body = activity.assets.open("licenses/librime-BSD-3-Clause.txt")
                         .bufferedReader(Charsets.UTF_8)
@@ -431,6 +443,27 @@ class SetupUiScreensTest {
         assertEquals("2 clips", enContext.resources.getQuantityString(R.plurals.data_clipboard_summary, 2, 2))
         assertEquals("1 char", enContext.resources.getQuantityString(R.plurals.data_clipboard_char_count, 1, 1))
         assertEquals("5 chars", enContext.resources.getQuantityString(R.plurals.data_clipboard_char_count, 5, 5))
+
+        // Verify independent clip/favorite pluralization (e.g. "5 clips (1 favorite)", not "1 favorites")
+        val fiveClipsOneFav = listOf(
+            ClipboardEntry("fav", 1L, favorite = true),
+            ClipboardEntry("r1", 2L, favorite = false),
+            ClipboardEntry("r2", 3L, favorite = false),
+            ClipboardEntry("r3", 4L, favorite = false),
+            ClipboardEntry("r4", 5L, favorite = false),
+        )
+        assertEquals("5 clips (1 favorite)", PersonalDataFormatter.clipboardSummary(enContext, fiveClipsOneFav))
+        assertEquals("5 clips (1 favorite)", PersonalDataFormatter.clipboardDetailSubtitle(enContext, fiveClipsOneFav))
+        assertEquals("5 条（1 收藏）", PersonalDataFormatter.clipboardSummary(zhContext, fiveClipsOneFav))
+        assertEquals("5 条记录（1 收藏）", PersonalDataFormatter.clipboardDetailSubtitle(zhContext, fiveClipsOneFav))
+
+        val twoClipsTwoFavs = listOf(
+            ClipboardEntry("f1", 1L, favorite = true),
+            ClipboardEntry("f2", 2L, favorite = true),
+        )
+        assertEquals("2 clips (2 favorites)", PersonalDataFormatter.clipboardSummary(enContext, twoClipsTwoFavs))
+        val oneClipOneFav = listOf(ClipboardEntry("f1", 1L, favorite = true))
+        assertEquals("1 clip (1 favorite)", PersonalDataFormatter.clipboardSummary(enContext, oneClipOneFav))
     }
 
     @Test
@@ -489,11 +522,7 @@ class SetupUiScreensTest {
         snapshot: com.copydeep.deepkey.keyboard.style.KeyboardSettings,
     ) {
         store.resetLanguageSettings()
-        if (!snapshot.englishEnabled) {
-            store.saveEnglishEnabled(false)
-        } else if (!snapshot.chineseEnabled) {
-            store.saveChineseEnabled(false)
-        }
+        store.saveChineseLayout(snapshot.chineseLayout)
         snapshot.portraitBottomAreaPt?.let(store::savePortraitBottomAreaPt)
             ?: store.resetPortraitBottomAreaPt()
         snapshot.landscapeBottomAreaPt?.let(store::saveLandscapeBottomAreaPt)

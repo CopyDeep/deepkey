@@ -25,12 +25,18 @@ data class EnglishHistorySnapshot(
  */
 class FileUserHistory private constructor(
     private val file: File,
+    initiallyHydrated: Boolean = true,
 ) : UserHistory {
 
     private val words = HashMap<String, Int>()
     private val bigrams = HashMap<String, MutableMap<String, Int>>()
     private var clearedBeforeHydrate = false
-    private val saveController = DebouncedSaveController(this, SAVE_DELAY_SECONDS, ::saveLocked)
+    private val saveController = DebouncedSaveController(
+        lock = this,
+        delaySeconds = SAVE_DELAY_SECONDS,
+        saveLocked = ::saveLocked,
+        initiallyHydrated = initiallyHydrated,
+    )
 
     @Synchronized
     override fun wordCount(word: String): Int = words[word.lowercase(Locale.ROOT)] ?: 0
@@ -135,18 +141,19 @@ class FileUserHistory private constructor(
         loadedWords: Map<String, Int>,
         loadedBigrams: Map<String, Map<String, Int>>,
     ) {
-        if (saveController.isClosed || clearedBeforeHydrate) return
-        if (loadedWords.isEmpty() && loadedBigrams.isEmpty()) return
-        for ((word, count) in loadedWords) {
-            if (count > 0) words[word] = (words[word] ?: 0) + count
-        }
-        for ((previous, nexts) in loadedBigrams) {
-            val target = bigrams.getOrPut(previous) { HashMap() }
-            for ((word, count) in nexts) {
-                if (count > 0) target[word] = (target[word] ?: 0) + count
+        if (!clearedBeforeHydrate && (loadedWords.isNotEmpty() || loadedBigrams.isNotEmpty())) {
+            for ((word, count) in loadedWords) {
+                if (count > 0) words[word] = (words[word] ?: 0) + count
             }
+            for ((previous, nexts) in loadedBigrams) {
+                val target = bigrams.getOrPut(previous) { HashMap() }
+                for ((word, count) in nexts) {
+                    if (count > 0) target[word] = (target[word] ?: 0) + count
+                }
+            }
+            prune()
         }
-        prune()
+        saveController.markHydratedLocked()
     }
 
     companion object {
@@ -170,7 +177,7 @@ class FileUserHistory private constructor(
             executor: Executor,
             onLoaded: () -> Unit = {},
         ): FileUserHistory {
-            val history = FileUserHistory(file)
+            val history = FileUserHistory(file, initiallyHydrated = false)
             executor.execute {
                 val loadedWords = HashMap<String, Int>()
                 val loadedBigrams = HashMap<String, MutableMap<String, Int>>()

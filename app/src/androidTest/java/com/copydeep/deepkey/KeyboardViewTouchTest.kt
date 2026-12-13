@@ -24,12 +24,12 @@ import com.copydeep.deepkey.keyboard.KeySpec
 import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.KeyboardLayout
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
-import com.copydeep.deepkey.keyboard.KeyboardTheme
 import com.copydeep.deepkey.keyboard.KeyboardView
-import com.copydeep.deepkey.keyboard.LanguageMenuGeometry
 import com.copydeep.deepkey.keyboard.Plane
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
+import com.copydeep.deepkey.keyboard.popup.LanguageMenuGeometry
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
+import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import com.copydeep.deepkey.keyboard.tuning.KeyboardTuning
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1154,6 +1154,30 @@ class KeyboardViewTouchTest {
         send(0, symbols, MotionEvent.ACTION_MOVE)
         send(0, symbols, MotionEvent.ACTION_UP)
 
+        assertEquals(Plane.LETTERS, onMain { view.plane })
+    }
+
+    @Test
+    fun holdingNumberSwitchIgnoresSecondFingerSymbolsTapAndKeepsPrimaryHoldIntact() {
+        val switch = keyCenter("switch_numbers")
+        val symbols = pointOf(keyOfType(KeyType.SWITCH_SYMBOLS, Plane.NUMBERS))
+        val digit1 = pointOf(keyOf("1", Plane.NUMBERS))
+
+        // Finger 0 holds 123 -> opens NUMBERS.
+        send(0, switch, MotionEvent.ACTION_DOWN)
+        assertEquals(Plane.NUMBERS, onMain { view.plane })
+
+        // Finger 1 taps #+= while Finger 0 holds 123 -> ignored; plane stays NUMBERS.
+        send(0, switch, MotionEvent.ACTION_POINTER_DOWN, pointer1 = symbols)
+        send(0, switch, MotionEvent.ACTION_POINTER_UP, pointer1 = symbols)
+        assertEquals("second-finger #+= must be ignored while holding 123", Plane.NUMBERS, onMain { view.plane })
+
+        // Finger 1 taps '1' as a chord, then Finger 0 lifts -> commits "1" and returns to LETTERS.
+        send(0, switch, MotionEvent.ACTION_POINTER_DOWN, pointer1 = digit1)
+        send(0, switch, MotionEvent.ACTION_POINTER_UP, pointer1 = digit1)
+        send(0, switch, MotionEvent.ACTION_UP)
+
+        assertEquals(listOf("1"), committed)
         assertEquals(Plane.LETTERS, onMain { view.plane })
     }
 
@@ -2334,7 +2358,7 @@ class KeyboardViewTouchTest {
             .first { it.id == "kaomoji" }
         val point = pointOf(kaomoji)
         send(0, point, MotionEvent.ACTION_DOWN)
-        assertEquals("kaomoji", onMain { view.popupController.calloutKey?.key?.id })
+        assertEquals(null, onMain { view.popupController.calloutKey })
         send(0, point, MotionEvent.ACTION_UP)
         assertEquals(null, onMain { view.popupController.calloutKey })
 
@@ -2432,6 +2456,40 @@ class KeyboardViewTouchTest {
         assertEquals(beforePlaneChanges + 1, planeChanges)
     }
 
+    @Test
+    fun thirdSimultaneousPointerIsIgnoredWithoutBreakingFirstTwo() {
+        val a = pointOf(keyOf("a", Plane.LETTERS))
+        val s = pointOf(keyOf("s", Plane.LETTERS))
+        val d = pointOf(keyOf("d", Plane.LETTERS))
+
+        // Pointer 0 presses 'a', pointer 1 presses 's'.
+        sendMulti(listOf(0 to a), MotionEvent.ACTION_DOWN, actionIndex = 0)
+        sendMulti(listOf(0 to a, 1 to s), MotionEvent.ACTION_POINTER_DOWN, actionIndex = 1)
+        // Pointer 2 presses 'd' -> ignored by the 2-active-pointer cap.
+        sendMulti(listOf(0 to a, 1 to s, 2 to d), MotionEvent.ACTION_POINTER_DOWN, actionIndex = 2)
+
+        // Pointer 0 lifts while raw pointerCount is still 3 -> 'a' still commits.
+        sendMulti(listOf(0 to a, 1 to s, 2 to d), MotionEvent.ACTION_POINTER_UP, actionIndex = 0)
+        // Pointer 2 lifts -> ignored, 'd' must NOT commit.
+        sendMulti(listOf(1 to s, 2 to d), MotionEvent.ACTION_POINTER_UP, actionIndex = 1)
+        // Pointer 1 lifts -> 's' commits cleanly.
+        sendMulti(listOf(1 to s), MotionEvent.ACTION_UP, actionIndex = 0)
+
+        assertEquals(listOf("a", "s"), committed)
+    }
+
+    @Test
+    fun secondFingerOnGlobeIsIgnoredWhileFirstHoldsGlobe() {
+        val globe = pointOf(keyOfType(KeyType.LANGUAGE, Plane.LETTERS))
+        send(0, globe, MotionEvent.ACTION_DOWN)
+        send(0, globe, MotionEvent.ACTION_POINTER_DOWN, pointer1 = globe, pointer1Id = 1)
+        send(0, globe, MotionEvent.ACTION_POINTER_UP, pointer1 = globe, pointer1Id = 1, pointerActionIndex = 1)
+        assertEquals(0, languageSwitches)
+
+        send(0, globe, MotionEvent.ACTION_UP)
+        assertEquals(1, languageSwitches)
+    }
+
     private fun waitForLongPress() {
         SystemClock.sleep(500)
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -2517,6 +2575,48 @@ class KeyboardViewTouchTest {
                 MotionEvent.PointerCoords().apply {
                     x = it.x
                     y = it.y
+                    pressure = 1f
+                    size = 1f
+                }
+            }.toTypedArray(),
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0,
+        )
+        events += event
+        onMain { view.onTouchEvent(event) }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            events.forEach { it.recycle() }
+            events.clear()
+        }
+    }
+
+    private fun sendMulti(
+        pointers: List<Pair<Int, Point>>,
+        action: Int,
+        actionIndex: Int,
+        eventTime: Long = SystemClock.uptimeMillis(),
+    ) {
+        val event = MotionEvent.obtain(
+            events.firstOrNull()?.downTime ?: eventTime,
+            eventTime,
+            action or (actionIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            pointers.size,
+            pointers.map { (id, _) ->
+                MotionEvent.PointerProperties().apply {
+                    this.id = id
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                }
+            }.toTypedArray(),
+            pointers.map { (_, p) ->
+                MotionEvent.PointerCoords().apply {
+                    x = p.x
+                    y = p.y
                     pressure = 1f
                     size = 1f
                 }

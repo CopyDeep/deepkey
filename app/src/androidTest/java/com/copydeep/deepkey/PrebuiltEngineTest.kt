@@ -3,16 +3,20 @@ package com.copydeep.deepkey
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.copydeep.deepkey.ime.chinese.ChineseSchema
 import com.copydeep.deepkey.ime.chinese.RimeAssets
+import com.copydeep.deepkey.ime.chinese.RimeChineseEngine
 import com.copydeep.deepkey.ime.chinese.RimeNative
+import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /**
  * Loads the shipped prebuilt tree in a temporary directory and queries it
@@ -70,22 +74,156 @@ class PrebuiltEngineTest {
         assertCandidates("nihao", "你好")
         assertCandidates("xiexie", "谢谢")
         assertNullCommentsMenu("nihao", "你好")
+
+        // Bidirectional zh/z, ch/c, sh/s fuzzy pinyin (via fuzz algebra rules).
+        assertCandidates("zongguo", "中国")
+        assertCandidates("cifan", "吃饭")
+        assertCandidates("sijie", "世界")
+        assertCandidates("zhiji", "自己")
+        assertCandidates("chongming", "聪明")
+        assertCandidates("shiji", "司机")
+        assertCandidates("zi", "字", "只", limit = 20)
+        assertCandidates("zhi", "知", "字", limit = 20)
+        assertCandidates("ci", "次", "吃", limit = 20)
+        assertCandidates("chi", "吃", "次", limit = 20)
+        assertCandidates("si", "四", "是", limit = 20)
+        assertCandidates("shi", "是", "四", limit = 20)
+        // Non-retroflex pairs (e.g. l/n) must remain disabled.
+        assertCandidatesAbsent("lai", "奶", limit = 20)
+
         // Unpaired UTF-16 surrogates must not crash or corrupt the JNI boundary.
         RimeNative.nativeSetInput(session, "ni\uD800hao\uDC00")
         RimeNative.nativeClear(session)
     }
 
-    private fun assertCandidates(input: String, expected: String) {
+    @Test
+    fun t9SchemaProducesCandidatesSupportsPinyinLockingAndFuzzyPinyin() {
+        assertTrue("librime native library did not load", RimeNative.available)
+        val manifest = RimeAssets.loadManifest(context)
+        val shared = RimeAssets.installTo(context, root, manifest)
+        val user = File(root, "user").apply { mkdirs() }
+
+        assertTrue("shared/build must contain t9.prism.bin", File(shared, "build/t9.prism.bin").isFile)
+        assertTrue("shared/build must contain t9.schema.yaml", File(shared, "build/t9.schema.yaml").isFile)
+
+        assertTrue(RimeNative.nativeStart(shared.path, user.path, "test"))
+        session = RimeNative.nativeCreateSession()
+        assertTrue("librime did not create a session", session != 0L)
+        assertTrue(
+            "t9 did not load from the prebuilt tree",
+            RimeNative.nativeSelectSchema(session, ChineseSchema.T9.schemaId),
+        )
+        RimeNative.nativeSetOption(session, "ascii_mode", false)
+
+        // Direct native T9 queries: digits, locked pinyin, flicked letters, mixed same-key, fuzzy.
+        assertCandidates("64426", "你好")
+        assertCandidates("mi'426", "米糕", "蜜柑")
+        assertCandidates("cabz", "擦杯子", "擦鼻子")
+        // Same-key flick initial + tapped digits (via tail-digit derive rules).
+        assertCandidates("c2", "擦", limit = 20)
+        assertCandidates("d3", "的", limit = 20)
+        assertCandidates("f36", "分", limit = 20)
+        assertCandidates("b264", "帮", limit = 20)
+        // Bidirectional zh/z, ch/c, sh/s fuzzy pinyin on T9.
+        assertCandidates("9664486", "中国", limit = 20)   // zongguo -> 中国
+        assertCandidates("24326", "吃饭", limit = 20)     // cifan -> 吃饭
+        assertCandidates("74543", "世界", limit = 20)     // sijie -> 世界
+        assertCandidates("94454", "自己", limit = 20)     // zhiji -> 自己
+        assertCandidates("c4", "吃", "次", limit = 20)    // ci <-> chi
+        assertCandidates("s4", "是", "四", limit = 20)    // si <-> shi
+        assertCandidates("z4", "知", "字", limit = 20)    // zi <-> zhi
+
+        // End-to-end RimeChineseEngine in T9 mode + schema switching on the same session.
+        val engine = RimeChineseEngine(session, ChineseSchema.T9)
+        session = 0L // owned by engine now; tearDown closes via nativeStop
+        try {
+            var state = typeAll(engine, "64426")
+            assertNotNull(state)
+            assertTrue("64426 candidates should include 你好: ${state!!.candidates}", "你好" in state.candidates)
+            assertEquals("ni hao", state.text)
+            assertEquals(listOf("mi", "ni", "m", "n", "o"), state.pinyinOptions)
+            assertEquals(-1, state.selectedPinyinIndex)
+
+            // Cycle pinyin -> index 0 ("mi") -> mi'426 -> 米糕/蜜柑, display text "mi' ..."
+            state = engine.cyclePinyin()
+            assertNotNull(state)
+            assertEquals("~mi", state!!.lockedPinyin)
+            assertEquals(0, state.selectedPinyinIndex)
+            assertTrue("mi'426 candidates should include 米糕: ${state.candidates}", "米糕" in state.candidates)
+            assertTrue("display text should start with mi': ${state.text}", state.text.startsWith("mi' "))
+
+            // Rotation restore preserves both the cycled highlight and Rime candidates losslessly.
+            val restored = engine.restore(state.rawBuffer, state.lockedPinyin)
+            assertNotNull(restored)
+            assertEquals("~mi", restored!!.lockedPinyin)
+            assertEquals(0, restored.selectedPinyinIndex)
+            assertTrue("restored mi'426 should include 米糕: ${restored.candidates}", "米糕" in restored.candidates)
+            state = restored
+
+            // Prefix selection from locked "mi'426": pick "米", remaining "426" should produce "高"/"好".
+            val miIndex = state.candidates.indexOf("米")
+            assertTrue("mi'426 candidates should include single-char prefix 米: ${state.candidates}", miIndex >= 0)
+            val prefixSel = engine.select(miIndex)
+            assertNotNull(prefixSel)
+            assertEquals("米", prefixSel!!.committed)
+            assertNotNull("remaining 426 should keep composing", prefixSel.state)
+            assertEquals("426", prefixSel.state!!.rawBuffer)
+            assertNull(prefixSel.state!!.lockedPinyin)
+            assertTrue(
+                "remaining 426 should offer 高 or 好: ${prefixSel.state!!.candidates}",
+                "高" in prefixSel.state!!.candidates || "好" in prefixSel.state!!.candidates,
+            )
+
+            // Flicked exact letters cabz -> 擦杯子 / 擦鼻子
+            engine.reset()
+            state = typeAll(engine, "cabz")
+            assertNotNull(state)
+            assertTrue("cabz should include 擦杯子: ${state!!.candidates}", "擦杯子" in state.candidates)
+
+            // Switch schema back to QWERTY on the same session and verify full pinyin works.
+            assertTrue(engine.setSchema(ChineseSchema.QWERTY))
+            assertEquals(ChineseSchema.QWERTY, engine.schema)
+            state = typeAll(engine, "nihao")
+            assertNotNull(state)
+            assertTrue("QWERTY nihao should include 你好: ${state!!.candidates}", "你好" in state.candidates)
+            assertEquals("nihao", state.text)
+            assertTrue(state.pinyinOptions.isEmpty())
+        } finally {
+            engine.close()
+        }
+    }
+
+    private fun typeAll(engine: RimeChineseEngine, sequence: String) =
+        sequence.fold(engine.composing) { _, ch -> engine.input(ch) }
+
+    private fun assertCandidates(input: String, vararg expected: String, limit: Int = 12) {
         assertTrue(RimeNative.nativeSetInput(session, input))
-        val limit = 12
         val spans = IntArray(limit + 1)
         val comments = arrayOfNulls<String>(limit)
         val menu = RimeNative.nativeMenu(session, limit, spans, comments)
         assertNotNull("no menu for $input", menu)
-        assertTrue(
-            "candidates for $input did not contain $expected: ${menu?.toList()}",
-            menu!!.contains(expected),
-        )
+        val list = menu!!.toList()
+        for (candidate in expected) {
+            assertTrue(
+                "candidates for $input did not contain $candidate: $list",
+                candidate in list,
+            )
+        }
+        RimeNative.nativeClear(session)
+    }
+
+    private fun assertCandidatesAbsent(input: String, vararg unexpected: String, limit: Int = 12) {
+        assertTrue(RimeNative.nativeSetInput(session, input))
+        val spans = IntArray(limit + 1)
+        val menu = RimeNative.nativeMenu(session, limit, spans, null)
+        assertNotNull("no menu for $input", menu)
+        val list = menu!!.toList()
+        for (candidate in unexpected) {
+            assertFalse(
+                "candidates for $input unexpectedly contained $candidate: $list",
+                candidate in list,
+            )
+        }
         RimeNative.nativeClear(session)
     }
 

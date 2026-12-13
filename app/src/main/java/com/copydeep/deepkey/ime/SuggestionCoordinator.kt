@@ -57,7 +57,7 @@ class SuggestionCoordinator(
         val englishEligible = !chinese && info != null &&
             SuggestionEligibility.showsSuggestions(info.inputType)
         val needAutoCaps = refreshAutoCaps && !chinese && info != null
-        val needEnglishContext = englishEligible && session != null
+        val needEnglishContext = englishEligible && session?.hasEnglishPredictor == true
         val sharedBefore: CharSequence? = if (needAutoCaps || needEnglishContext) {
             val chars = when {
                 needAutoCaps && needEnglishContext ->
@@ -85,6 +85,7 @@ class SuggestionCoordinator(
         updateReturnKey(info, view)
         if (info == null) {
             if (chinese) {
+                view.setT9PinyinOptions(emptyList(), -1)
                 view.setChineseCandidates(emptyList())
             } else {
                 view.setSuggestions(emptyList())
@@ -96,13 +97,19 @@ class SuggestionCoordinator(
             val eligible = SuggestionEligibility.allowsChinese(info.inputType)
             view.setSuggestionBarVisible(eligible)
             if (!eligible) {
+                view.setT9PinyinOptions(emptyList(), -1)
                 view.setChineseCandidates(emptyList())
                 return
             }
-            val composingCandidates = session?.chineseComposing?.candidates
+            val composingState = session?.chineseComposing
+            view.setT9PinyinOptions(
+                options = composingState?.pinyinOptions.orEmpty(),
+                selectedIndex = composingState?.selectedPinyinIndex ?: -1,
+            )
+            val composingCandidates = composingState?.candidates
             if (composingCandidates != null) {
                 view.setChineseCandidates(composingCandidates)
-            } else if (view.plane == Plane.LETTERS) {
+            } else if (view.showsChinesePredictions()) {
                 val predictor = chinesePredictorProvider()
                 val predictions = if (predictor != null && predictor.isReady) {
                     val before = connectionProvider()?.getTextBeforeCursor(
@@ -115,7 +122,7 @@ class SuggestionCoordinator(
                 }
                 view.setChinesePredictions(predictions)
             } else {
-                // Keep the strip blank on numbers/symbols planes while not composing.
+                // Keep the strip blank on planes where idle predictions are hidden.
                 view.setChinesePredictions(emptyList())
             }
             return

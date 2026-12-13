@@ -17,13 +17,16 @@
     <string name="settings_section_manage">Settings</string>
     <string name="settings_section_about">About</string>
     <string name="keyboards_setting_title">Keyboard Options</string>
-    <string name="keyboards_badge_both">EN · ZH</string>
-    <string name="keyboards_badge_en">English</string>
-    <string name="keyboards_badge_zh">Chinese</string>
+    <string name="keyboards_badge_both">EN / ZH</string>
+    <string name="keyboards_badge_en">English (EN)</string>
     <string name="keyboards_dialog_title">Keyboard Options</string>
-    <string name="keyboards_dialog_subtitle">Choose enabled keyboards. Keep at least one active.</string>
-    <string name="english_keyboard_title">English</string>
-    <string name="chinese_keyboard_title">Chinese</string>
+    <string name="keyboards_dialog_subtitle">English QWERTY stays enabled. Pick at most one Simplified Chinese layout.</string>
+    <string name="keyboards_section_english">English</string>
+    <string name="keyboards_section_chinese">Simplified Chinese</string>
+    <string name="english_keyboard_title">English (QWERTY)</string>
+    <string name="english_keyboard_always_enabled">Always enabled</string>
+    <string name="chinese_qwerty_keyboard_title">Chinese Pinyin (QWERTY)</string>
+    <string name="chinese_t9_keyboard_title">Chinese Pinyin (9-Key)</string>
 
     <string name="keyboard_feedback_setting_title">Keyboard Feedback</string>
     <string name="keyboard_feedback_badge_both">Sound · Haptic</string>
@@ -67,7 +70,7 @@
     <string name="license_item_androidx_kotlin_desc">Core AndroidX and Kotlin runtime libraries</string>
     <string name="license_item_rime_ice_title">rime-ice</string>
     <string name="license_item_rime_ice_desc">Simplified Pinyin schema &amp; dictionaries (THUOCL, Tencent vectors, rime-essay)</string>
-    <string name="license_item_librime_title">librime 1.17.0</string>
+    <string name="license_item_librime_title">librime 1.18.0</string>
     <string name="license_item_librime_desc">Rime input method engine</string>
     <string name="license_item_leveldb_title">LevelDB</string>
     <string name="license_item_leveldb_desc">Local user dictionary storage</string>
@@ -81,9 +84,13 @@
     <string name="license_item_boost_desc">C++ headers for librime</string>
     <string name="license_item_zh_predict_title">rime-predict-zh</string>
     <string name="license_item_zh_predict_desc">Simplified Chinese next-word prediction table</string>
+    <string name="license_item_tatoeba_title">Tatoeba</string>
+    <string name="license_item_tatoeba_desc">Conversational English word &amp; bigram frequencies</string>
+    <string name="license_item_aosp_latinime_title">AOSP LatinIME</string>
+    <string name="license_item_aosp_latinime_desc">English vocabulary, casing, and offensive-word filter</string>
     <string name="license_item_ngram_title">Google Books Ngram</string>
-    <string name="license_item_ngram_desc">English word &amp; bigram frequency tables</string>
-    <string name="license_item_unicode_title">Unicode 16.0 Emoji</string>
+    <string name="license_item_ngram_desc">English long-tail word &amp; bigram frequency fallback</string>
+    <string name="license_item_unicode_title">Unicode 17.0 Emoji</string>
     <string name="license_item_unicode_desc">Standard emoji catalog</string>
 
     <string name="keyboard_settings_intro">Set keyboard bottom spacing and font sizes. Changes apply immediately.</string>
@@ -137,10 +144,11 @@
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>
     </plurals>
-    <plurals name="data_clipboard_summary_fixed">
-        <item quantity="one">%1$d clip (%2$d favorite)</item>
-        <item quantity="other">%1$d clips (%2$d favorites)</item>
+    <plurals name="data_count_favorites">
+        <item quantity="one">%d favorite</item>
+        <item quantity="other">%d favorites</item>
     </plurals>
+    <string name="data_clipboard_with_favorites">%1$s (%2$s)</string>
 
     <string name="data_dialog_close">Close</string>
     <string name="data_dialog_cancel">Cancel</string>
@@ -187,10 +195,6 @@
     <plurals name="data_detail_clipboard_subtitle">
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>
-    </plurals>
-    <plurals name="data_detail_clipboard_subtitle_fixed">
-        <item quantity="one">%1$d clip (%2$d favorite)</item>
-        <item quantity="other">%1$d clips (%2$d favorites)</item>
     </plurals>
     <string name="data_clipboard_fixed_pill">Favorite</string>
     <plurals name="data_clipboard_char_count">

@@ -4,8 +4,10 @@ import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.tuning.AnimationTuning
-import com.copydeep.deepkey.keyboard.tuning.DragCancelDirection
+import com.copydeep.deepkey.keyboard.tuning.CancelAnchorUnit
+import com.copydeep.deepkey.keyboard.tuning.CancelThreshold
 import com.copydeep.deepkey.keyboard.tuning.GestureTuning
+import com.copydeep.deepkey.keyboard.tuning.ResolvedCancelThresholds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,28 +46,69 @@ class GesturePolicyTest {
     }
 
     @Test
-    fun planeSwitchExcludesModifiersReturnGlobeAndTheOtherSymbolPage() {
+    fun planeSwitchSlideExcludesModifiersReturnGlobeAndTheOtherSymbolPage() {
         val excluded = setOf(
+            KeyType.SHIFT,
             KeyType.DELETE,
             KeyType.RETURN,
             KeyType.LANGUAGE,
             KeyType.SWITCH_SYMBOLS,
+            KeyType.T9_MORE,
+            KeyType.T9_PINYIN_SELECT,
+            KeyType.T9_DELIMITER,
         )
         for (type in KeyType.entries) {
             assertEquals(
-                "plane switch handling for $type",
+                "plane switch slide handling for $type",
                 type in excluded,
-                GesturePolicy.isPlaneSwitchExcluded(type),
+                GesturePolicy.isPlaneSwitchSlideExcluded(type),
             )
         }
     }
 
     @Test
-    fun planeSwitchStillAllowsCharactersSpaceAndTheOtherPageKeys() {
-        assertFalse(GesturePolicy.isPlaneSwitchExcluded(KeyType.CHAR))
-        assertFalse(GesturePolicy.isPlaneSwitchExcluded(KeyType.SPACE))
-        assertFalse(GesturePolicy.isPlaneSwitchExcluded(KeyType.SWITCH_NUMBERS))
-        assertFalse(GesturePolicy.isPlaneSwitchExcluded(KeyType.SWITCH_ALPHA))
+    fun planeSwitchSlideStillAllowsCharactersSpaceAndTheOtherPageKeys() {
+        assertFalse(GesturePolicy.isPlaneSwitchSlideExcluded(KeyType.CHAR))
+        assertFalse(GesturePolicy.isPlaneSwitchSlideExcluded(KeyType.T9_LETTER))
+        assertFalse(GesturePolicy.isPlaneSwitchSlideExcluded(KeyType.T9_PUNCT_CYCLE))
+        assertFalse(GesturePolicy.isPlaneSwitchSlideExcluded(KeyType.SPACE))
+        assertFalse(GesturePolicy.isPlaneSwitchSlideExcluded(KeyType.SWITCH_NUMBERS))
+        assertFalse(GesturePolicy.isPlaneSwitchSlideExcluded(KeyType.SWITCH_ALPHA))
+    }
+
+    @Test
+    fun planeSwitchChordBlocksNestedSwitchesAndGatesStripExpandAndPinyinBarByMode() {
+        val chordBlocked = setOf(
+            KeyType.SWITCH_NUMBERS,
+            KeyType.SWITCH_SYMBOLS,
+            KeyType.SWITCH_ALPHA,
+            KeyType.T9_MORE,
+            KeyType.LANGUAGE,
+        )
+        for (type in KeyType.entries) {
+            assertEquals(
+                "plane switch chord blocking for $type",
+                type in chordBlocked,
+                GesturePolicy.isPlaneSwitchChordBlocked(type),
+            )
+        }
+
+        // Candidate strip & pinyin bar: enabled normally and in PENDING/CHORD, blocked in SLIDE.
+        assertTrue(GesturePolicy.allowsCandidateStrip(null))
+        assertTrue(GesturePolicy.allowsCandidateStrip(PlaneSwitchController.Mode.PENDING))
+        assertTrue(GesturePolicy.allowsCandidateStrip(PlaneSwitchController.Mode.CHORD))
+        assertFalse(GesturePolicy.allowsCandidateStrip(PlaneSwitchController.Mode.SLIDE))
+
+        assertTrue(GesturePolicy.allowsPinyinBar(null))
+        assertTrue(GesturePolicy.allowsPinyinBar(PlaneSwitchController.Mode.PENDING))
+        assertTrue(GesturePolicy.allowsPinyinBar(PlaneSwitchController.Mode.CHORD))
+        assertFalse(GesturePolicy.allowsPinyinBar(PlaneSwitchController.Mode.SLIDE))
+
+        // Candidate panel expand chevron: enabled normally, disabled in all temporary plane-switch modes.
+        assertTrue(GesturePolicy.allowsCandidatePanelExpand(null))
+        assertFalse(GesturePolicy.allowsCandidatePanelExpand(PlaneSwitchController.Mode.PENDING))
+        assertFalse(GesturePolicy.allowsCandidatePanelExpand(PlaneSwitchController.Mode.SLIDE))
+        assertFalse(GesturePolicy.allowsCandidatePanelExpand(PlaneSwitchController.Mode.CHORD))
     }
 
     @Test
@@ -88,14 +131,23 @@ class GesturePolicyTest {
     fun movementAndTimingThresholdsStayAtTheMeasuredValues() {
         val tuning = GestureTuning()
         assertEquals(9.5f, tuning.moveSlopPt, 0f)
-        assertEquals(DragCancelDirection.DOWN, tuning.accentCancel.direction)
-        assertEquals(68f, tuning.accentCancel.portraitPt, 0f)
-        assertEquals(44f, tuning.accentCancel.landscapePt, 0f)
-        assertEquals(null, tuning.accentCancel.maxContentWidthRatio)
-        assertEquals(DragCancelDirection.RIGHT, tuning.languageMenuCancel.direction)
-        assertEquals(145f, tuning.languageMenuCancel.portraitPt, 0f)
-        assertEquals(150f, tuning.languageMenuCancel.landscapePt, 0f)
-        assertEquals(0.55f, tuning.languageMenuCancel.maxContentWidthRatio ?: 0f, 0f)
+        assertEquals(CancelThreshold(1.12f, CancelAnchorUnit.KEY_HEIGHT), tuning.accentCancel.portrait.down)
+        assertEquals(CancelThreshold(0.95f, CancelAnchorUnit.KEY_HEIGHT), tuning.accentCancel.landscape.down)
+        assertEquals(null, tuning.accentCancel.portrait.right)
+        assertEquals(null, tuning.accentCancel.portrait.maxContentWidthRatio)
+
+        assertEquals(CancelThreshold(50f, CancelAnchorUnit.VISUAL_PT), tuning.languageMenuCancel.portrait.right)
+        assertEquals(CancelThreshold(70f, CancelAnchorUnit.VISUAL_PT), tuning.languageMenuCancel.landscape.right)
+        assertEquals(0.25f, tuning.languageMenuCancel.portrait.maxContentWidthRatio ?: 0f, 0f)
+        assertEquals(0.25f, tuning.languageMenuCancel.landscape.maxContentWidthRatio ?: 0f, 0f)
+
+        assertEquals(CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH), tuning.t9CrossPopupCancel.portrait.left)
+        assertEquals(CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH), tuning.t9CrossPopupCancel.portrait.right)
+        assertEquals(CancelThreshold(0.65f, CancelAnchorUnit.KEY_HEIGHT), tuning.t9CrossPopupCancel.portrait.up)
+        assertEquals(CancelThreshold(0.65f, CancelAnchorUnit.KEY_HEIGHT), tuning.t9CrossPopupCancel.portrait.down)
+        assertEquals(CancelThreshold(0.45f, CancelAnchorUnit.KEY_WIDTH), tuning.t9CrossPopupCancel.landscape.left)
+        assertEquals(CancelThreshold(0.80f, CancelAnchorUnit.KEY_HEIGHT), tuning.t9CrossPopupCancel.landscape.up)
+
         assertEquals(320L, tuning.shiftDoubleTapMs)
         assertEquals(400L, tuning.longPressMs)
         assertEquals(7.8f, tuning.portraitTrackpadStepPt, 0f)
@@ -106,13 +158,14 @@ class GesturePolicyTest {
         assertEquals(0.14f, tuning.scrollFlingOverscrollFraction, 0f)
         val animation = AnimationTuning()
         assertEquals(180L, animation.quickTypeFadeMs)
+        assertEquals(120L, animation.quickTypeTypingFadeMs)
         assertEquals(90L, animation.calloutMinDisplayMs)
         assertEquals(60L, animation.calloutHandoverMinMs)
         assertEquals(60L, animation.keyPressMinHighlightMs)
     }
 
     @Test
-    fun popupDragCancelResolvesFromVisualPtAndStaysDpiImmune() {
+    fun popupDragCancelResolvesFromAnchorUnitsAndStaysDpiImmune() {
         val tuning = GestureTuning()
         val portrait35 = KeyboardMetrics.compute(
             KeyboardEnvironment.synthetic(
@@ -151,68 +204,88 @@ class GesturePolicyTest {
             ),
         )
 
-        // Target phone portrait (~56.2dp accent, ~119.8dp globe) & landscape (~37.7dp accent, ~128.6dp globe).
-        val pAccentPx = tuning.accentCancel.resolvePx(
-            portrait35.appearance.visualPtPx,
-            portrait35.contentWidthPx,
+        // Accent bar: portrait 1.12 * keyHeight (~50.4pt past key.bottom < rowPitch 56pt),
+        // landscape 0.95 * keyHeight (~31.0pt past key.bottom < rowPitch 40pt).
+        val pAccent = tuning.accentCancel.resolve(
             landscape = false,
+            keyWidthPx = 109f,
+            keyHeightPx = portrait35.keyHeightPx,
+            visualPtPx = portrait35.appearance.visualPtPx,
+            contentWidthPx = portrait35.contentWidthPx,
         )
-        assertEquals(56.2f, pAccentPx / 3.5f, 0.15f)
+        assertEquals(portrait35.keyHeightPx * 1.12f, pAccent.downPx!!, 0.01f)
+        assertTrue("portrait accent overflow fits comfortably inside rowPitch below Row 2", pAccent.downPx!! < portrait35.rowPitchPx)
         assertEquals(
-            pAccentPx,
-            tuning.accentCancel.resolvePx(
-                portrait30.appearance.visualPtPx,
-                portrait30.contentWidthPx,
+            pAccent.downPx!!,
+            tuning.accentCancel.resolve(
                 landscape = false,
-            ),
+                keyWidthPx = 109f,
+                keyHeightPx = portrait30.keyHeightPx,
+                visualPtPx = portrait30.appearance.visualPtPx,
+                contentWidthPx = portrait30.contentWidthPx,
+            ).downPx!!,
             0.01f,
         )
 
-        val lAccentPx = tuning.accentCancel.resolvePx(
-            landscape35.appearance.visualPtPx,
-            landscape35.contentWidthPx,
+        val lAccent = tuning.accentCancel.resolve(
             landscape = true,
+            keyWidthPx = 200f,
+            keyHeightPx = landscape35.keyHeightPx,
+            visualPtPx = landscape35.appearance.visualPtPx,
+            contentWidthPx = landscape35.contentWidthPx,
         )
-        assertEquals(37.7f, lAccentPx / 3.5f, 0.15f)
+        assertEquals(landscape35.keyHeightPx * 0.95f, lAccent.downPx!!, 0.01f)
+        assertTrue("landscape accent overflow fits comfortably inside rowPitch below Row 2", lAccent.downPx!! < landscape35.rowPitchPx)
         assertEquals(
-            lAccentPx,
-            tuning.accentCancel.resolvePx(
-                landscape40.appearance.visualPtPx,
-                landscape40.contentWidthPx,
+            lAccent.downPx!!,
+            tuning.accentCancel.resolve(
                 landscape = true,
-            ),
+                keyWidthPx = 200f,
+                keyHeightPx = landscape40.keyHeightPx,
+                visualPtPx = landscape40.appearance.visualPtPx,
+                contentWidthPx = landscape40.contentWidthPx,
+            ).downPx!!,
             0.01f,
         )
 
-        val pGlobePx = tuning.languageMenuCancel.resolvePx(
-            portrait35.appearance.visualPtPx,
-            portrait35.contentWidthPx,
+        // Globe menu: DPI-immune right overflow past menu.right.
+        val pGlobe = tuning.languageMenuCancel.resolve(
             landscape = false,
+            keyWidthPx = 140f,
+            keyHeightPx = portrait35.keyHeightPx,
+            visualPtPx = portrait35.appearance.visualPtPx,
+            contentWidthPx = portrait35.contentWidthPx,
         )
-        assertEquals(119.8f, pGlobePx / 3.5f, 0.15f)
+        assertEquals(50f * portrait35.appearance.visualPtPx, pGlobe.rightPx!!, 0.01f)
         assertEquals(
-            pGlobePx,
-            tuning.languageMenuCancel.resolvePx(
-                portrait30.appearance.visualPtPx,
-                portrait30.contentWidthPx,
+            pGlobe.rightPx!!,
+            tuning.languageMenuCancel.resolve(
                 landscape = false,
-            ),
+                keyWidthPx = 140f,
+                keyHeightPx = portrait30.keyHeightPx,
+                visualPtPx = portrait30.appearance.visualPtPx,
+                contentWidthPx = portrait30.contentWidthPx,
+            ).rightPx!!,
             0.01f,
         )
 
-        val lGlobePx = tuning.languageMenuCancel.resolvePx(
-            landscape35.appearance.visualPtPx,
-            landscape35.contentWidthPx,
+        val lGlobe = tuning.languageMenuCancel.resolve(
             landscape = true,
+            keyWidthPx = 200f,
+            keyHeightPx = landscape35.keyHeightPx,
+            visualPtPx = landscape35.appearance.visualPtPx,
+            contentWidthPx = landscape35.contentWidthPx,
         )
-        assertEquals(128.6f, lGlobePx / 3.5f, 0.15f)
+        assertEquals(70f * landscape35.appearance.visualPtPx, lGlobe.rightPx!!, 0.01f)
         assertEquals(
-            lGlobePx,
-            tuning.languageMenuCancel.resolvePx(
-                landscape40.appearance.visualPtPx,
-                landscape40.contentWidthPx,
+            lGlobe.rightPx!!,
+            tuning.languageMenuCancel.resolve(
                 landscape = true,
-            ),
+                keyWidthPx = 200f,
+                keyHeightPx = landscape40.keyHeightPx,
+                visualPtPx = landscape40.appearance.visualPtPx,
+                contentWidthPx = landscape40.contentWidthPx,
+            ).rightPx!!,
             0.01f,
         )
     }
@@ -222,35 +295,42 @@ class GesturePolicyTest {
         val tuning = GestureTuning()
         val narrow = KeyboardMetrics.compute(
             KeyboardEnvironment.synthetic(
-                windowWidthPx = 360,
+                windowWidthPx = 280,
                 density = 2f,
                 displayWidthPx = 1080,
                 displayHeightPx = 2400,
                 landscape = false,
             ),
         )
-        val narrowPx = tuning.languageMenuCancel.resolvePx(
-            narrow.appearance.visualPtPx,
-            narrow.contentWidthPx,
+        val narrowRight = tuning.languageMenuCancel.resolve(
             landscape = false,
-        )
-        assertEquals(360f * 0.55f, narrowPx, 0.01f)
+            keyWidthPx = 60f,
+            keyHeightPx = narrow.keyHeightPx,
+            visualPtPx = narrow.appearance.visualPtPx,
+            contentWidthPx = narrow.contentWidthPx,
+        ).rightPx!!
+        assertEquals(280f * 0.25f, narrowRight, 0.01f)
     }
 
     @Test
-    fun popupDragCancelRespectsDirectionAndDegenerateThresholds() {
-        val tuning = GestureTuning()
-        assertFalse(tuning.accentCancel.isTriggered(100f, 100f, 100f, 149.9f, 50f))
-        assertTrue(tuning.accentCancel.isTriggered(100f, 100f, 100f, 150f, 50f))
-        assertFalse(tuning.accentCancel.isTriggered(100f, 100f, 300f, 100f, 50f))
-        assertFalse(tuning.accentCancel.isTriggered(100f, 100f, 100f, 40f, 50f))
+    fun resolvedCancelThresholdsRespectDirectionEllipseAndDegenerateLimits() {
+        val downOnly = ResolvedCancelThresholds(downPx = 50f)
+        assertFalse(downOnly.isExceeded(overflowDown = 49.9f))
+        assertTrue(downOnly.isExceeded(overflowDown = 50f))
+        assertFalse(downOnly.isExceeded(overflowRight = 300f))
+        assertFalse(downOnly.isExceeded(overflowUp = 300f))
 
-        assertFalse(tuning.languageMenuCancel.isTriggered(100f, 100f, 149.9f, 100f, 50f))
-        assertTrue(tuning.languageMenuCancel.isTriggered(100f, 100f, 150f, 100f, 50f))
-        assertFalse(tuning.languageMenuCancel.isTriggered(100f, 100f, 100f, 300f, 50f))
-        assertFalse(tuning.languageMenuCancel.isTriggered(100f, 100f, 40f, 100f, 50f))
+        val rightOnly = ResolvedCancelThresholds(rightPx = 50f)
+        assertFalse(rightOnly.isExceeded(overflowRight = 49.9f))
+        assertTrue(rightOnly.isExceeded(overflowRight = 50f))
+        assertFalse(rightOnly.isExceeded(overflowDown = 300f))
 
-        assertFalse(tuning.accentCancel.isTriggered(100f, 100f, 100f, 200f, 0f))
-        assertFalse(tuning.languageMenuCancel.isTriggered(100f, 100f, 200f, 100f, Float.NaN))
+        // 2D ellipse: horizontal limit 40px, vertical limit 30px -> diagonal (30, 20) -> (0.75^2 + 0.67^2 = 1.007 >= 1).
+        val fourWay = ResolvedCancelThresholds(leftPx = 40f, rightPx = 40f, upPx = 30f, downPx = 30f)
+        assertFalse(fourWay.isExceeded(overflowRight = 25f, overflowDown = 15f))
+        assertTrue(fourWay.isExceeded(overflowRight = 30f, overflowDown = 20f))
+
+        assertFalse(ResolvedCancelThresholds(downPx = 0f).isExceeded(overflowDown = 200f))
+        assertFalse(ResolvedCancelThresholds(rightPx = Float.NaN).isExceeded(overflowRight = 200f))
     }
 }

@@ -240,7 +240,7 @@ class ClipboardPageTouchTest {
 
         // Item 0 in Recent menu is "View" (below row-0 card).
         val (viewX, viewY) = onMain {
-            val placement = com.copydeep.deepkey.keyboard.ClipboardMenuPlacement.compute(
+            val placement = com.copydeep.deepkey.keyboard.clipboard.ClipboardMenuPlacement.compute(
                 cardBounds = bounds,
                 row = 0,
                 metrics = view.metrics,
@@ -280,7 +280,7 @@ class ClipboardPageTouchTest {
         send(0, bounds.centerX, bounds.centerY, MotionEvent.ACTION_UP)
 
         val (viewX, viewY) = onMain {
-            val placement = com.copydeep.deepkey.keyboard.ClipboardMenuPlacement.compute(
+            val placement = com.copydeep.deepkey.keyboard.clipboard.ClipboardMenuPlacement.compute(
                 cardBounds = bounds,
                 row = 0,
                 metrics = view.metrics,
@@ -314,7 +314,7 @@ class ClipboardPageTouchTest {
         send(0, bounds.centerX, bounds.centerY, MotionEvent.ACTION_UP)
 
         val (viewX, viewY) = onMain {
-            val placement = com.copydeep.deepkey.keyboard.ClipboardMenuPlacement.compute(
+            val placement = com.copydeep.deepkey.keyboard.clipboard.ClipboardMenuPlacement.compute(
                 cardBounds = bounds,
                 row = 0,
                 metrics = view.metrics,
@@ -361,7 +361,7 @@ class ClipboardPageTouchTest {
 
         // Item 2 in Recent menu is "Delete".
         val (delX, delY) = onMain {
-            val placement = com.copydeep.deepkey.keyboard.ClipboardMenuPlacement.compute(
+            val placement = com.copydeep.deepkey.keyboard.clipboard.ClipboardMenuPlacement.compute(
                 cardBounds = bounds,
                 row = 0,
                 metrics = view.metrics,

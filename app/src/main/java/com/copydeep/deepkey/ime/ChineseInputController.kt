@@ -23,6 +23,7 @@ class ChineseInputController(
     private val canCompose: () -> Boolean,
     private val textBeforeCursor: (Int) -> CharSequence?,
     private val onWordCommitted: (committed: String, contextBeforeWord: CharSequence?) -> Unit = { _, _ -> },
+    private val onComposingSpanEnded: () -> Unit = {},
 ) {
 
     private var currentFieldKey: EditorFieldKey? = null
@@ -37,6 +38,9 @@ class ChineseInputController(
     private val clearPendingComposition = Runnable {
         clearPending()
     }
+
+    val isComposing: Boolean
+        get() = sessionProvider()?.chineseComposing != null
 
     /**
      * Handles a lowercase letter while composing; returns false for uppercase
@@ -65,6 +69,36 @@ class ChineseInputController(
         }
     }
 
+    /**
+     * Handles a T9 composing token (`2`–`9` key tap, exact `a`–`z` flick/long-press,
+     * or `'` syllable delimiter). Kept separate from [inputChar] so literal digits
+     * and apostrophes on numbers/symbols pages never enter T9 composing.
+     */
+    fun inputT9Token(token: Char): Boolean {
+        if (!isChineseMode() || !canCompose()) return false
+        val session = sessionProvider() ?: return false
+        updateComposing(session.inputChinese(token))
+        return true
+    }
+
+    /** Toggles locking the T9 first-syllable pinyin option at [index]. */
+    fun selectPinyin(index: Int): Boolean {
+        if (!isChineseMode() || !canCompose()) return false
+        val session = sessionProvider() ?: return false
+        if (session.chineseComposing == null) return false
+        updateComposing(session.selectChinesePinyin(index))
+        return true
+    }
+
+    /** Cycles T9 first-syllable pinyin options via「选拼音」. */
+    fun cyclePinyin(): Boolean {
+        if (!isChineseMode() || !canCompose()) return false
+        val session = sessionProvider() ?: return false
+        if (session.chineseComposing == null) return false
+        updateComposing(session.cycleChinesePinyin())
+        return true
+    }
+
     /** Returns true when the backspace was consumed by the pinyin buffer. */
     fun delete(): Boolean {
         if (!isChineseMode()) return false
@@ -89,6 +123,7 @@ class ChineseInputController(
         if (state.text.isEmpty()) return false
         // finishComposingText keeps the marked pinyin in the editor and ends
         // the composition; resetting the engine drops its unused candidates.
+        onComposingSpanEnded()
         editor.finishComposing()
         session.resetChinese()
         clearPending()
@@ -99,18 +134,32 @@ class ChineseInputController(
         if (!isChineseMode()) return false
         val session = sessionProvider() ?: return false
         val selection = session.selectChineseCandidate(index) ?: return false
-        if (selection.committed.isNotEmpty()) {
-            editor.commit(selection.committed)
-            notifyCommitted(selection.committed)
-        }
         val state = selection.state
-        if (state != null && state.text.isNotEmpty()) {
-            editor.setComposingText(state.text)
-            remember(state)
+        val hasRemaining = state != null && state.text.isNotEmpty()
+        onComposingSpanEnded()
+        if (selection.committed.isNotEmpty() && hasRemaining) {
+            // Keep prefix commit + remaining composing span inside one batch
+            // edit so the editor emits a single selection update instead of a
+            // transient candidatesStart = -1 callback.
+            editor.batchEdit {
+                editor.commit(selection.committed)
+                editor.setComposingText(state!!.text)
+            }
+            remember(state!!)
+            notifyCommitted(selection.committed)
         } else {
-            // commit() already terminated the composing span; only clear if nothing was committed.
-            if (selection.committed.isEmpty()) editor.clearComposing()
-            clearPending()
+            if (selection.committed.isNotEmpty()) {
+                editor.commit(selection.committed)
+                notifyCommitted(selection.committed)
+            }
+            if (hasRemaining) {
+                editor.setComposingText(state!!.text)
+                remember(state)
+            } else {
+                // commit() already terminated the composing span; only clear if nothing was committed.
+                if (selection.committed.isEmpty()) editor.clearComposing()
+                clearPending()
+            }
         }
         return true
     }
@@ -121,6 +170,7 @@ class ChineseInputController(
         val session = sessionProvider() ?: return false
         if (session.chineseComposing == null) return false
         val text = session.commitChinese() ?: return false
+        onComposingSpanEnded()
         editor.commit(text)
         clearPending()
         notifyCommitted(text)
@@ -166,6 +216,7 @@ class ChineseInputController(
         // A rotation recreates the input view; keep the marked text so the
         // next start can show the same candidates instead of committing pinyin.
         if (configurationChangeInProgress) return
+        onComposingSpanEnded()
         editor.finishComposing()
         sessionProvider()?.resetChinese()
         if (isChineseMode()) showCandidates(emptyList())
@@ -181,10 +232,10 @@ class ChineseInputController(
      * placeholder engine was active so the user gets real candidates without
      * losing typed letters.
      */
-    fun onEngineReady(bufferedPinyin: String?) {
+    fun onEngineReady(bufferedPinyin: String?, lockedPinyin: String? = null) {
         val session = sessionProvider()
         if (!bufferedPinyin.isNullOrEmpty() && isChineseMode() && canCompose() && session != null) {
-            val restored = session.restoreChinese(bufferedPinyin)
+            val restored = session.restoreChinese(bufferedPinyin, lockedPinyin)
             if (restored != null && restored.text.isNotEmpty()) {
                 editor.setComposingText(restored.text)
                 remember(restored)
@@ -208,6 +259,7 @@ class ChineseInputController(
 
     private fun updateComposing(state: ComposingState?) {
         if (state == null || state.text.isEmpty()) {
+            onComposingSpanEnded()
             editor.clearComposing()
             clearPending()
         } else {
@@ -249,7 +301,9 @@ class ChineseInputController(
         pending: ComposingState?,
     ) {
         val session = sessionProvider() ?: return
-        val state = sessionState ?: pending?.let { session.restoreChinese(it.text) }
+        val state = sessionState ?: pending?.let {
+            session.restoreChinese(it.rawBuffer, it.lockedPinyin)
+        }
         if (state == null || state.text.isEmpty()) {
             clearPending()
             return

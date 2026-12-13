@@ -3,8 +3,8 @@ package com.copydeep.deepkey.keyboard.clipboard
 import com.copydeep.deepkey.ime.GraphemeText
 import com.copydeep.deepkey.ime.StoragePaths
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
-import com.copydeep.deepkey.keyboard.EmojiPageMetrics
-import com.copydeep.deepkey.keyboard.layout.CellBounds
+import com.copydeep.deepkey.keyboard.candidate.CellBounds
+import com.copydeep.deepkey.keyboard.core.EmojiPageMetrics
 import com.copydeep.deepkey.keyboard.style.ClipboardPageSpec
 import kotlin.math.abs
 import kotlin.math.max

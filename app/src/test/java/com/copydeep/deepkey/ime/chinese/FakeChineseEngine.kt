@@ -40,7 +40,7 @@ class FakeChineseEngine : ChineseEngine {
         return text
     }
 
-    override fun restore(buffer: String): ComposingState? {
+    override fun restore(buffer: String, lockedPinyin: String?): ComposingState? {
         reset()
         var current: ComposingState? = null
         for (letter in buffer) current = input(letter)

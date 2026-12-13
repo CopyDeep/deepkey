@@ -49,22 +49,46 @@ internal class DebouncedSaveController(
     private val lock: Any,
     private val delaySeconds: Long,
     private val saveLocked: () -> Boolean,
+    initiallyHydrated: Boolean = true,
 ) {
     private var pendingSave: ScheduledFuture<*>? = null
     private var dirty = false
+
+    var isHydrated: Boolean = initiallyHydrated
+        private set
 
     var isClosed: Boolean = false
         private set
 
     fun markDirtyLocked() {
         dirty = true
-        if (pendingSave != null || isClosed) return
+        if (!isHydrated || pendingSave != null || isClosed) return
         pendingSave = HistorySaveScheduler.schedule(delaySeconds) {
             flushIfDirty()
         }
     }
 
+    /**
+     * Marks async hydration complete. If mutations arrived before hydration
+     * finished, flushes immediately when already closed (on the loader thread)
+     * or schedules the normal debounced write while open.
+     */
+    fun markHydratedLocked() {
+        if (isHydrated) return
+        isHydrated = true
+        if (!dirty) return
+        if (isClosed) {
+            dirty = false
+            saveLocked()
+        } else if (pendingSave == null) {
+            pendingSave = HistorySaveScheduler.schedule(delaySeconds) {
+                flushIfDirty()
+            }
+        }
+    }
+
     fun clearAndSaveLocked(): Boolean {
+        isHydrated = true
         cancelPendingLocked()
         dirty = false
         return saveLocked()
@@ -74,7 +98,7 @@ internal class DebouncedSaveController(
         if (isClosed) return
         isClosed = true
         cancelPendingLocked()
-        if (dirty) {
+        if (dirty && isHydrated) {
             dirty = false
             saveLocked()
         }
@@ -88,7 +112,7 @@ internal class DebouncedSaveController(
     private fun flushIfDirty() {
         synchronized(lock) {
             pendingSave = null
-            if (!dirty) return
+            if (!dirty || !isHydrated) return
             dirty = false
             saveLocked()
         }

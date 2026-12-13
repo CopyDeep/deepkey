@@ -30,6 +30,7 @@ data class ChineseHistorySnapshot(
 class FileChineseUserHistory private constructor(
     private val file: File,
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
+    initiallyHydrated: Boolean = true,
 ) : ChineseUserHistory {
 
     private data class Record(
@@ -40,7 +41,12 @@ class FileChineseUserHistory private constructor(
     private val startersMap = HashMap<String, Record>()
     private val bigramsMap = HashMap<String, MutableMap<String, Record>>()
     private var clearedBeforeHydrate = false
-    private val saveController = DebouncedSaveController(this, SAVE_DELAY_SECONDS, ::saveLocked)
+    private val saveController = DebouncedSaveController(
+        lock = this,
+        delaySeconds = SAVE_DELAY_SECONDS,
+        saveLocked = ::saveLocked,
+        initiallyHydrated = initiallyHydrated,
+    )
 
     @Synchronized
     override fun starters(limit: Int): List<ChineseHistoryEntry> {
@@ -162,30 +168,31 @@ class FileChineseUserHistory private constructor(
         loadedStarters: Map<String, Record>,
         loadedBigrams: Map<String, Map<String, Record>>,
     ) {
-        if (saveController.isClosed || clearedBeforeHydrate) return
-        if (loadedStarters.isEmpty() && loadedBigrams.isEmpty()) return
-        for ((word, rec) in loadedStarters) {
-            if (rec.count <= 0) continue
-            val existing = startersMap[word]
-            startersMap[word] = if (existing == null) {
-                rec
-            } else {
-                Record(existing.count + rec.count, maxOf(existing.lastUsedSec, rec.lastUsedSec))
-            }
-        }
-        for ((previous, nexts) in loadedBigrams) {
-            val target = bigramsMap.getOrPut(previous) { HashMap() }
-            for ((next, rec) in nexts) {
+        if (!clearedBeforeHydrate && (loadedStarters.isNotEmpty() || loadedBigrams.isNotEmpty())) {
+            for ((word, rec) in loadedStarters) {
                 if (rec.count <= 0) continue
-                val existing = target[next]
-                target[next] = if (existing == null) {
+                val existing = startersMap[word]
+                startersMap[word] = if (existing == null) {
                     rec
                 } else {
                     Record(existing.count + rec.count, maxOf(existing.lastUsedSec, rec.lastUsedSec))
                 }
             }
+            for ((previous, nexts) in loadedBigrams) {
+                val target = bigramsMap.getOrPut(previous) { HashMap() }
+                for ((next, rec) in nexts) {
+                    if (rec.count <= 0) continue
+                    val existing = target[next]
+                    target[next] = if (existing == null) {
+                        rec
+                    } else {
+                        Record(existing.count + rec.count, maxOf(existing.lastUsedSec, rec.lastUsedSec))
+                    }
+                }
+            }
+            prune()
         }
-        prune()
+        saveController.markHydratedLocked()
     }
 
     private data class PairEntry(
@@ -232,7 +239,7 @@ class FileChineseUserHistory private constructor(
             onLoaded: () -> Unit = {},
             clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
         ): FileChineseUserHistory {
-            val history = FileChineseUserHistory(file, clockSeconds)
+            val history = FileChineseUserHistory(file, clockSeconds, initiallyHydrated = false)
             executor.execute {
                 val loadedStarters = HashMap<String, Record>()
                 val loadedBigrams = HashMap<String, MutableMap<String, Record>>()

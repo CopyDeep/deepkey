@@ -2,6 +2,7 @@ package com.copydeep.deepkey.ime
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.copydeep.deepkey.keyboard.style.ChineseLayout
 import com.copydeep.deepkey.keyboard.style.FeedbackSettings
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 
@@ -15,8 +16,7 @@ class KeyboardSettingsStore(context: Context) {
         StoragePaths.keyboardPreferences(context)
 
     fun load(): KeyboardSettings = KeyboardSettings(
-        englishEnabled = loadBoolean(KEY_ENGLISH_ENABLED, true),
-        chineseEnabled = loadBoolean(KEY_CHINESE_ENABLED, true),
+        chineseLayout = loadChineseLayout(),
         portraitBottomAreaPt = loadOptionalFloat(KEY_PORTRAIT_BOTTOM_PT),
         landscapeBottomAreaPt = loadOptionalFloat(KEY_LANDSCAPE_BOTTOM_PT),
         keyFontScale = loadOptionalFloat(KEY_FONT_SCALE),
@@ -29,19 +29,17 @@ class KeyboardSettingsStore(context: Context) {
         ),
     ).sanitized()
 
-    fun saveEnglishEnabled(enabled: Boolean) {
-        if (!enabled && !load().chineseEnabled) return
-        saveBoolean(KEY_ENGLISH_ENABLED, enabled)
-    }
-
-    fun saveChineseEnabled(enabled: Boolean) {
-        if (!enabled && !load().englishEnabled) return
-        saveBoolean(KEY_CHINESE_ENABLED, enabled)
+    fun saveChineseLayout(layout: ChineseLayout?) {
+        preferences.edit()
+            .putString(KEY_CHINESE_LAYOUT, layout?.name ?: VALUE_CHINESE_NONE)
+            .putBoolean(KEY_CHINESE_ENABLED, layout != null)
+            .apply()
     }
 
     fun resetLanguageSettings() {
         preferences.edit().apply {
             for (key in LANGUAGE_KEYS) remove(key)
+            remove(LEGACY_KEY_ENGLISH_ENABLED)
         }.apply()
     }
 
@@ -109,6 +107,17 @@ class KeyboardSettingsStore(context: Context) {
         preferences.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
+    private fun loadChineseLayout(): ChineseLayout? {
+        if (preferences.contains(KEY_CHINESE_LAYOUT)) {
+            return parseChineseLayout(
+                runCatching { preferences.getString(KEY_CHINESE_LAYOUT, null) }.getOrNull(),
+            )
+        }
+        // Migrate legacy v1.1.x preference: chinese_enabled=true -> QWERTY, false -> off.
+        val legacyEnabled = loadBoolean(KEY_CHINESE_ENABLED, true)
+        return if (legacyEnabled) ChineseLayout.QWERTY else null
+    }
+
     private fun loadBoolean(key: String, default: Boolean): Boolean =
         runCatching { preferences.getBoolean(key, default) }.getOrDefault(default)
 
@@ -131,8 +140,10 @@ class KeyboardSettingsStore(context: Context) {
     }
 
     companion object {
-        const val KEY_ENGLISH_ENABLED = "english_enabled"
+        private const val LEGACY_KEY_ENGLISH_ENABLED = "english_enabled"
         const val KEY_CHINESE_ENABLED = "chinese_enabled"
+        const val KEY_CHINESE_LAYOUT = "chinese_layout"
+        const val VALUE_CHINESE_NONE = "NONE"
         const val KEY_PORTRAIT_BOTTOM_PT = "portrait_bottom_area_pt"
         const val KEY_LANDSCAPE_BOTTOM_PT = "landscape_bottom_area_pt"
         private const val LEGACY_KEY_PORTRAIT_BOTTOM_DP = "portrait_bottom_area_dp"
@@ -142,6 +153,13 @@ class KeyboardSettingsStore(context: Context) {
         const val KEY_SOUND_ENABLED = "key_sound_enabled"
         const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
 
+        internal fun parseChineseLayout(stored: String?): ChineseLayout? = when (stored) {
+            VALUE_CHINESE_NONE -> null
+            ChineseLayout.T9.name -> ChineseLayout.T9
+            ChineseLayout.QWERTY.name, null -> ChineseLayout.QWERTY
+            else -> ChineseLayout.QWERTY
+        }
+
         private val LEGACY_KEYS = setOf(
             LEGACY_KEY_PORTRAIT_BOTTOM_DP,
             "portrait_trackpad_step_dp",
@@ -149,8 +167,8 @@ class KeyboardSettingsStore(context: Context) {
         )
 
         private val LANGUAGE_KEYS = setOf(
-            KEY_ENGLISH_ENABLED,
             KEY_CHINESE_ENABLED,
+            KEY_CHINESE_LAYOUT,
         )
 
         private val APPEARANCE_KEYS = setOf(

@@ -69,7 +69,7 @@ data class EmojiData(
 }
 
 /**
- * Loads the packaged Unicode 16.0 emoji list grouped into iOS 18 categories
+ * Loads the packaged Unicode 17.0 emoji list grouped into iOS 18 categories
  * and drops sequences the device's emoji font cannot render. The font is the
  * system fallback, so nothing emoji related ships in the APK.
  */

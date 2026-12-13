@@ -21,19 +21,32 @@ data class FeedbackSettings(
     }
 }
 
+/** Simplified Chinese keyboard layout selected alongside English (mutually exclusive). */
+enum class ChineseLayout {
+    QWERTY,
+    T9;
+
+    val inputMode: InputMode
+        get() = when (this) {
+            QWERTY -> InputMode.CHINESE_PINYIN
+            T9 -> InputMode.CHINESE_T9
+        }
+}
+
 /**
- * User-adjustable keyboard preferences. Null fields use the built-in default
- * (or automatic policy for bottom blank areas) so "reset to default" and
- * future default tuning stay exact.
+ * User-adjustable keyboard preferences. Null appearance fields use the built-in
+ * default (or automatic policy for bottom blank areas) so "reset to default"
+ * and future default tuning stay exact.
+ *
+ * English QWERTY is always enabled; Simplified Chinese is 0–1 mutually
+ * exclusive between [ChineseLayout.QWERTY] and [ChineseLayout.T9] (null = off).
  *
  * Pure Kotlin (no Android imports) so clamping and SeekBar step conversions
  * can be unit-tested on the JVM.
  */
 data class KeyboardSettings(
-    /** Whether the English keyboard layout is enabled for language switching. */
-    val englishEnabled: Boolean = true,
-    /** Whether the Chinese Pinyin keyboard layout is enabled for language switching. */
-    val chineseEnabled: Boolean = true,
+    /** Selected Simplified Chinese layout (QWERTY or T9), or null when Chinese is disabled. */
+    val chineseLayout: ChineseLayout? = ChineseLayout.QWERTY,
     /** Portrait bottom blank area in reference pt (0..96); null = automatic. */
     val portraitBottomAreaPt: Float? = null,
     /** Landscape bottom blank area in reference pt (0..44); null = automatic. */
@@ -49,33 +62,41 @@ data class KeyboardSettings(
     /** Whether key-press haptic feedback is enabled (default on). */
     val hapticFeedbackEnabled: Boolean = FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED,
 ) {
+    /** English QWERTY is always enabled so passwords, URLs, and Latin input stay reliable. */
+    val englishEnabled: Boolean
+        get() = true
+
+    /** True when either Chinese QWERTY or Chinese T9 is enabled. */
+    val chineseEnabled: Boolean
+        get() = chineseLayout != null
+
+    /** Active Chinese [InputMode] when Chinese is enabled, or null when disabled. */
+    val activeChineseMode: InputMode?
+        get() = chineseLayout?.inputMode
+
     val canSwitchLanguage: Boolean
-        get() = englishEnabled && chineseEnabled
+        get() = chineseLayout != null
 
     fun isModeEnabled(mode: InputMode): Boolean = when (mode) {
-        InputMode.ENGLISH -> englishEnabled
-        InputMode.CHINESE_PINYIN -> chineseEnabled
+        InputMode.ENGLISH -> true
+        InputMode.CHINESE_PINYIN -> chineseLayout == ChineseLayout.QWERTY
+        InputMode.CHINESE_T9 -> chineseLayout == ChineseLayout.T9
     }
 
-    /** Returns [current] if still enabled, or the sole remaining enabled language. */
-    fun resolveInputMode(current: InputMode): InputMode {
-        val safe = sanitized()
-        return when {
-            safe.isModeEnabled(current) -> current
-            safe.englishEnabled -> InputMode.ENGLISH
-            else -> InputMode.CHINESE_PINYIN
-        }
+    /**
+     * Resolves [current] against the active language set: keeps English as-is,
+     * and maps any Chinese mode to the currently selected Chinese layout (or
+     * falls back to English when Chinese is disabled).
+     */
+    fun resolveInputMode(current: InputMode): InputMode = when (current) {
+        InputMode.ENGLISH -> InputMode.ENGLISH
+        InputMode.CHINESE_PINYIN, InputMode.CHINESE_T9 -> activeChineseMode ?: InputMode.ENGLISH
     }
 
-    /** Returns the toggled language mode when both are enabled, or null when switching is locked. */
+    /** Returns the toggled language mode when Chinese is enabled, or null when English-only. */
     fun toggledInputMode(current: InputMode): InputMode? {
-        val safe = sanitized()
-        if (!safe.canSwitchLanguage) return null
-        return if (current == InputMode.ENGLISH) {
-            InputMode.CHINESE_PINYIN
-        } else {
-            InputMode.ENGLISH
-        }
+        val chineseMode = activeChineseMode ?: return null
+        return if (current == InputMode.ENGLISH) chineseMode else InputMode.ENGLISH
     }
 
     val effectiveKeyFontScale: Float
@@ -131,18 +152,13 @@ data class KeyboardSettings(
         return portraitCustom || landscapeCustom || keyFontCustom || enFontCustom || zhFontCustom
     }
 
-    fun sanitized(): KeyboardSettings {
-        val bothDisabled = !englishEnabled && !chineseEnabled
-        return copy(
-            englishEnabled = if (bothDisabled) true else englishEnabled,
-            chineseEnabled = if (bothDisabled) true else chineseEnabled,
-            portraitBottomAreaPt = portraitBottomAreaPt?.takeIf { it.isFinite() }?.let(::clampPortraitBottomPt),
-            landscapeBottomAreaPt = landscapeBottomAreaPt?.takeIf { it.isFinite() }?.let(::clampLandscapeBottomPt),
-            keyFontScale = keyFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
-            englishCandidateFontScale = englishCandidateFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
-            chineseCandidateFontScale = chineseCandidateFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
-        )
-    }
+    fun sanitized(): KeyboardSettings = copy(
+        portraitBottomAreaPt = portraitBottomAreaPt?.takeIf { it.isFinite() }?.let(::clampPortraitBottomPt),
+        landscapeBottomAreaPt = landscapeBottomAreaPt?.takeIf { it.isFinite() }?.let(::clampLandscapeBottomPt),
+        keyFontScale = keyFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
+        englishCandidateFontScale = englishCandidateFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
+        chineseCandidateFontScale = chineseCandidateFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
+    )
 
     companion object {
         val Default = KeyboardSettings()

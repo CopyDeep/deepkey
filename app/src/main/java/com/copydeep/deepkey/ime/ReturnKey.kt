@@ -2,6 +2,7 @@ package com.copydeep.deepkey.ime
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 
 /**
  * Single source of truth for the Return key's displayed label, highlight state
@@ -103,18 +104,11 @@ object ReturnKey {
         (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
             (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
 
-    private fun standardActionLabel(action: Int, chinese: Boolean): String? = when (action) {
-        EditorInfo.IME_ACTION_GO -> if (chinese) "前往" else "go"
-        EditorInfo.IME_ACTION_SEARCH -> if (chinese) "搜索" else "search"
-        EditorInfo.IME_ACTION_SEND -> if (chinese) "发送" else "send"
-        EditorInfo.IME_ACTION_NEXT -> if (chinese) "下一项" else "next"
-        EditorInfo.IME_ACTION_DONE -> if (chinese) "完成" else "done"
-        EditorInfo.IME_ACTION_PREVIOUS -> if (chinese) "上一项" else "previous"
-        else -> null
-    }
+    private fun standardActionLabel(action: Int, chinese: Boolean): String? =
+        KeyboardStrings.returnActionLabel(action, chinese)
 
     private fun plainReturn(chinese: Boolean, multiline: Boolean): State = State(
-        label = if (chinese) "换行" else "return",
+        label = KeyboardStrings.returnLabel(chinese),
         active = false,
         action = false,
         behavior = if (multiline) Behavior.CommitNewline else Behavior.SendEnterKey,

@@ -3,7 +3,7 @@ package com.copydeep.deepkey.ime.chinese
 import android.util.Log
 
 /**
- * librime 1.17.0 and its dependencies behind the JNI bridge in
+ * librime 1.18.0 and its dependencies behind the JNI bridge in
  * `native/rime/`. The library is built by `tools/rime/build-android.sh` and
  * packaged from `app/src/main/jniLibs/`.
  *

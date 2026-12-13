@@ -78,7 +78,7 @@ class KeyboardGeometrySnapshotTest {
             appendLine("[metrics ${scenario.name}]")
             appendMetrics(metrics)
             for (plane in Plane.entries) {
-                for (mode in InputMode.entries) {
+                for (mode in listOf(InputMode.ENGLISH, InputMode.CHINESE_PINYIN)) {
                     appendLine("[keys ${scenario.name} ${plane.name} ${mode.name}]")
                     appendKeys(metrics, plane, mode, scenario.landscape)
                 }

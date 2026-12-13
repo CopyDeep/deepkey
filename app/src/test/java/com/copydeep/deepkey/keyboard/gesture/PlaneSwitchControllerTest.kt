@@ -2,6 +2,7 @@ package com.copydeep.deepkey.keyboard.gesture
 
 import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.Plane
+import com.copydeep.deepkey.keyboard.t9.T9Page
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,10 +10,10 @@ import org.junit.Test
 
 class PlaneSwitchControllerTest {
 
-    private class FakeHost : PlaneSwitchController.Host {
+    private class FakeHost : PlaneSwitchController.Host<Plane> {
         override val moveSlopPx = 10f
         var activePlane = Plane.LETTERS
-        override val currentPlane: Plane get() = activePlane
+        override val currentPage: Plane get() = activePlane
 
         val planeHistory = mutableListOf<Plane>()
         val previews = mutableListOf<Triple<Int, Int, Pair<Float, Float>>>()
@@ -45,9 +46,9 @@ class PlaneSwitchControllerTest {
             popupDismissals++
         }
 
-        override fun setPlane(plane: Plane) {
-            activePlane = plane
-            planeHistory += plane
+        override fun setPage(page: Plane) {
+            activePlane = page
+            planeHistory += page
         }
 
         override fun previewCharKey(pointerId: Int, keyIndex: Int, x: Float, y: Float) {
@@ -229,24 +230,24 @@ class PlaneSwitchControllerTest {
 
     @Test
     fun slidingToAutoReturningCharDoesNotOverwritePlane() {
-        val host = object : PlaneSwitchController.Host {
+        val host = object : PlaneSwitchController.Host<Plane> {
             override val moveSlopPx = 10f
             var activePlane = Plane.NUMBERS
-            override val currentPlane: Plane get() = activePlane
+            override val currentPage: Plane get() = activePlane
             val planeHistory = mutableListOf<Plane>()
 
             override fun keyIndexAt(x: Float, y: Float): Int = 0
             override fun keyTypeAt(index: Int): KeyType = KeyType.CHAR
             override fun dismissPopup() = Unit
-            override fun setPlane(plane: Plane) {
-                activePlane = plane
-                planeHistory += plane
+            override fun setPage(page: Plane) {
+                activePlane = page
+                planeHistory += page
             }
             override fun previewCharKey(pointerId: Int, keyIndex: Int, x: Float, y: Float) = Unit
             override fun clearPreview(pointerId: Int) = Unit
             override fun performKey(keyIndex: Int) {
                 // Simulates an auto-returning key jumping straight to LETTERS.
-                setPlane(Plane.LETTERS)
+                setPage(Plane.LETTERS)
             }
             override fun invalidate() = Unit
         }
@@ -261,25 +262,50 @@ class PlaneSwitchControllerTest {
     }
 
     @Test
-    fun chordKeyPressLocksHoldAndReturnsToStartPlaneOnRelease() {
+    fun chordInteractionLocksHoldAndReturnsToStartPlaneOnRelease() {
         val host = FakeHost()
         val controller = controller(host)
 
+        assertEquals(null, controller.mode)
         controller.begin(1, Plane.NUMBERS, 10f, 10f)
+        assertEquals(PlaneSwitchController.Mode.PENDING, controller.mode)
         assertFalse(controller.isSliding)
+        assertFalse(controller.isChordActive)
 
-        // Second finger presses a chord key on NUMBERS.
-        controller.onChordKeyDown()
+        // Second finger interacts with the temporary page (key / candidate strip / pinyin bar).
+        controller.onChordInteraction()
+        assertEquals(PlaneSwitchController.Mode.CHORD, controller.mode)
+        assertTrue(controller.isChordActive)
         // Minor drift on the held switch finger must not start a single-finger slide.
         controller.update(1, 30f, 10f)
+        assertEquals(PlaneSwitchController.Mode.CHORD, controller.mode)
         assertFalse(controller.isSliding)
         assertTrue(host.previews.isEmpty())
 
         // Releasing the switch finger after a chord returns to LETTERS.
         controller.commit(1)
         assertFalse(controller.isActive)
+        assertEquals(null, controller.mode)
         assertEquals(Plane.LETTERS, host.activePlane)
         assertEquals(listOf(Plane.NUMBERS, Plane.LETTERS), host.planeHistory)
+    }
+
+    @Test
+    fun slideModeDoesNotDowngradeToChordAndRecoversToPendingInsideSlop() {
+        val host = FakeHost()
+        val controller = controller(host)
+
+        controller.begin(1, Plane.NUMBERS, 10f, 10f)
+        controller.update(1, 25f, 10f)
+        assertEquals(PlaneSwitchController.Mode.SLIDE, controller.mode)
+
+        // Defensive: stray chord notification during SLIDE keeps SLIDE intact.
+        controller.onChordInteraction()
+        assertEquals(PlaneSwitchController.Mode.SLIDE, controller.mode)
+
+        // Moving back within slop returns to PENDING.
+        controller.update(1, 12f, 10f)
+        assertEquals(PlaneSwitchController.Mode.PENDING, controller.mode)
     }
 
     @Test
@@ -288,16 +314,72 @@ class PlaneSwitchControllerTest {
         val controller = controller(host)
 
         controller.begin(1, Plane.NUMBERS, 10f, 10f)
-        controller.onChordKeyDown()
+        controller.onChordInteraction()
 
         // Simulates an auto-returning key jumping back to LETTERS and cancelling the hold.
         controller.cancel(revert = false)
-        host.setPlane(Plane.LETTERS)
+        host.setPage(Plane.LETTERS)
         assertFalse(controller.isActive)
 
         // Lifting the still-resting left finger later does nothing.
         controller.commit(1)
         assertEquals(Plane.LETTERS, host.activePlane)
         assertEquals(listOf(Plane.NUMBERS, Plane.LETTERS), host.planeHistory)
+    }
+
+    @Test
+    fun t9PageTokensDistinguishNumbersMoreAndSymbolsPrimaryAndExcludeT9More() {
+        val pageHistory = mutableListOf<T9Page>()
+        val performed = mutableListOf<Int>()
+        val types = listOf(KeyType.CHAR, KeyType.T9_MORE, KeyType.T9_PUNCT_CYCLE)
+        val host = object : PlaneSwitchController.Host<T9Page> {
+            override val moveSlopPx = 10f
+            var active = T9Page.LETTERS
+            override val currentPage: T9Page get() = active
+            override fun keyIndexAt(x: Float, y: Float): Int = when {
+                x < 50f -> 0
+                x < 100f -> 1
+                else -> 2
+            }
+            override fun keyTypeAt(index: Int): KeyType = types[index]
+            override fun dismissPopup() = Unit
+            override fun setPage(page: T9Page) {
+                active = page
+                pageHistory += page
+            }
+            override fun previewCharKey(pointerId: Int, keyIndex: Int, x: Float, y: Float) = Unit
+            override fun clearPreview(pointerId: Int) = Unit
+            override fun performKey(keyIndex: Int) {
+                performed += keyIndex
+            }
+            override fun invalidate() = Unit
+        }
+        val controller = PlaneSwitchController(host)
+
+        // Hold 123 (LETTERS -> NUMBERS) -> slide to excluded T9_MORE -> returns to LETTERS without firing.
+        controller.begin(1, T9Page.NUMBERS, 10f, 10f)
+        controller.update(1, 70f, 10f)
+        assertEquals(-1, controller.targetKeyIndex)
+        controller.commit(1)
+        assertTrue(performed.isEmpty())
+        assertEquals(T9Page.LETTERS, host.active)
+
+        // Hold 123 -> slide to .,: (T9_PUNCT_CYCLE) -> commits and returns to LETTERS.
+        controller.begin(2, T9Page.NUMBERS, 10f, 10f)
+        controller.update(2, 120f, 10f)
+        assertEquals(2, controller.targetKeyIndex)
+        controller.commit(2)
+        assertEquals(listOf(2), performed)
+        assertEquals(T9Page.LETTERS, host.active)
+
+        // From NUMBERS_MORE, hold #@¥ -> SYMBOLS_PRIMARY -> slide to char -> returns to NUMBERS_MORE.
+        host.active = T9Page.NUMBERS_MORE
+        pageHistory.clear()
+        performed.clear()
+        controller.begin(3, T9Page.SYMBOLS_PRIMARY, 10f, 10f)
+        controller.update(3, 30f, 10f)
+        controller.commit(3)
+        assertEquals(listOf(0), performed)
+        assertEquals(listOf(T9Page.SYMBOLS_PRIMARY, T9Page.NUMBERS_MORE), pageHistory)
     }
 }

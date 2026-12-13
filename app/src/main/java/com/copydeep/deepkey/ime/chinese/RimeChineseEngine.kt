@@ -8,32 +8,56 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * librime-backed full-pinyin engine. The native library and the rime-ice
- * schema are prepared on a dedicated background executor; until [prepare]
- * succeeds the service uses [PendingChineseEngine] so typing never blocks.
+ * librime-backed Chinese engine supporting both full-pinyin (`rime_ice`) and
+ * 9-key (`t9`) schemas over the same shared dictionary and user database.
+ * The native library and prebuilt tree are prepared on a dedicated background
+ * executor; until [prepare] succeeds the service uses [PendingChineseEngine]
+ * so typing never blocks.
  *
  * Per-instance [close] only destroys this session. Process-global
  * [RimeNative.nativeStart] / [RimeNative.nativeStop] lifecycle is serialized
  * by [com.copydeep.deepkey.ime.RimeController].
  *
- * Rime counts candidate ends in UTF-8 bytes. Pinyin is ASCII, so the spans
- * map directly to [buffer] character offsets.
+ * Rime counts candidate ends in UTF-8 bytes. Both QWERTY pinyin and T9 queries
+ * are pure ASCII, so the spans map directly to character offsets.
  */
-class RimeChineseEngine private constructor(
+class RimeChineseEngine internal constructor(
     private val session: Long,
+    initialSchema: ChineseSchema = ChineseSchema.QWERTY,
 ) : ChineseEngine {
 
-    private var buffer = ""
+    private var activeSchema: ChineseSchema = initialSchema
+    private var qwertyBuffer = ""
+    private val t9Buffer = T9InputBuffer()
     private var state: ComposingState? = null
     private var lastTexts: List<String> = emptyList()
     private val lastEnds = IntArray(MENU_LIMIT)
     private val lastOriginalIndices = IntArray(MENU_LIMIT)
     private val menuSpans = IntArray(MENU_LIMIT + 1)
+    private val menuComments = arrayOfNulls<String>(MENU_LIMIT)
 
     private val closed = AtomicBoolean(false)
     private var learningEnabled = true
+
+    override val schema: ChineseSchema
+        get() = activeSchema
+
     override val composing: ComposingState?
         get() = if (closed.get()) null else state
+
+    private val isT9: Boolean
+        get() = activeSchema == ChineseSchema.T9
+
+    override fun setSchema(schema: ChineseSchema): Boolean {
+        if (closed.get() || session == 0L) return false
+        if (activeSchema == schema) return true
+        clearState()
+        RimeNative.nativeClear(session)
+        if (!RimeNative.nativeSelectSchema(session, schema.schemaId)) return false
+        RimeNative.nativeSetOption(session, "ascii_mode", false)
+        activeSchema = schema
+        return true
+    }
 
     override fun setLearningEnabled(enabled: Boolean) {
         learningEnabled = enabled
@@ -41,32 +65,60 @@ class RimeChineseEngine private constructor(
 
     override fun input(letter: Char): ComposingState? {
         if (closed.get()) return null
+        if (isT9) {
+            if (!t9Buffer.append(letter)) return state
+            return refresh()
+        }
         val lower = letter.lowercaseChar()
-        if (lower !in 'a'..'z' || buffer.length >= ChineseEngine.MAX_BUFFER) return state
-        buffer += lower
+        if (lower !in 'a'..'z' || qwertyBuffer.length >= ChineseEngine.MAX_BUFFER) return state
+        qwertyBuffer += lower
         return refresh()
     }
 
     override fun backspace(): ComposingState? {
-        if (closed.get() || buffer.isEmpty()) return null
-        buffer = buffer.dropLast(1)
+        if (closed.get()) return null
+        if (isT9) {
+            if (!t9Buffer.backspace()) return null
+            return refresh()
+        }
+        if (qwertyBuffer.isEmpty()) return null
+        qwertyBuffer = qwertyBuffer.dropLast(1)
+        return refresh()
+    }
+
+    override fun selectPinyin(index: Int): ComposingState? {
+        if (closed.get() || !isT9) return state
+        if (!t9Buffer.selectPinyin(index)) return state
+        return refresh()
+    }
+
+    override fun cyclePinyin(): ComposingState? {
+        if (closed.get() || !isT9) return state
+        if (!t9Buffer.cyclePinyin()) return state
         return refresh()
     }
 
     override fun select(index: Int): CandidateSelection? {
-        if (closed.get() || buffer.isEmpty()) return null
+        if (closed.get()) return null
+        val query = currentQuery()
+        if (query.isEmpty()) return null
         val selected = lastTexts.getOrNull(index) ?: return null
         val originalIndex = lastOriginalIndices[index]
         val rawEnd = lastEnds[index]
-        val consumed = if (rawEnd <= 0) buffer.length else rawEnd.coerceAtMost(buffer.length)
+        val consumed = if (rawEnd <= 0) query.length else rawEnd.coerceAtMost(query.length)
         if (learningEnabled) {
             // Rime's own commit text is not used: the keyboard writes the chosen
             // candidate itself, so a later whole-phrase commit cannot duplicate
             // the prefix that was already written. Private/incognito fields skip
-            // nativeSelect -> CommitComposition so rime_ice.userdb is never touched.
+            // nativeSelect -> CommitComposition so userdb is never touched.
             RimeNative.nativeSelect(session, originalIndex) ?: return null
         }
-        val remaining = buffer.substring(consumed)
+        if (isT9) {
+            t9Buffer.consumeRimePrefix(consumed)
+        } else {
+            qwertyBuffer = qwertyBuffer.substring(consumed)
+        }
+        val remaining = currentQuery()
         if (remaining.isEmpty()) {
             clearState()
             RimeNative.nativeClear(session)
@@ -74,13 +126,16 @@ class RimeChineseEngine private constructor(
         }
         // When learning is active, keep Rime's confirmed prefix and ask for the
         // menu of the rest; resetting here would drop the in-progress composition.
-        buffer = remaining
-        val next = refresh(reuseSession = learningEnabled)
+        // In T9 mode, only reuse the session tail when it still matches the
+        // buffer's remaining query verbatim (stripping a delimiter `'` or
+        // dropping a partial pinyin lock alters the tail and requires set_input).
+        val canReuseSession = learningEnabled && (!isT9 || query.substring(consumed) == remaining)
+        val next = refresh(reuseSession = canReuseSession)
         return CandidateSelection(selected, next)
     }
 
     override fun commit(): String? {
-        if (closed.get() || buffer.isEmpty()) return null
+        if (closed.get() || currentQuery().isEmpty()) return null
         val out = StringBuilder()
         var guard = 0
         while (guard++ < MAX_COMMIT_STEPS) {
@@ -91,21 +146,28 @@ class RimeChineseEngine private constructor(
             }
         }
         // No candidate finished the input (or there were none): commit the
-        // remaining raw reading too.
+        // remaining reading too.
         out.append(state?.text.orEmpty())
         reset()
         return out.toString().ifEmpty { null }
     }
 
-    override fun restore(buffer: String): ComposingState? {
+    override fun restore(buffer: String, lockedPinyin: String?): ComposingState? {
         if (closed.get()) return null
         clearState()
+        if (isT9) {
+            if (!t9Buffer.restore(buffer, lockedPinyin)) {
+                RimeNative.nativeClear(session)
+                return null
+            }
+            return refresh()
+        }
         val sanitized = ChineseEngine.sanitizePinyinBuffer(buffer)
         if (sanitized.isEmpty()) {
             RimeNative.nativeClear(session)
             return null
         }
-        this.buffer = sanitized
+        qwertyBuffer = sanitized
         return refresh()
     }
 
@@ -131,51 +193,79 @@ class RimeChineseEngine private constructor(
         }
     }
 
+    private fun currentQuery(): String =
+        if (isT9) t9Buffer.rimeInput else qwertyBuffer
+
     private fun refresh(reuseSession: Boolean = false): ComposingState? {
         if (closed.get()) return null
-        if (buffer.isEmpty()) {
+        val query = currentQuery()
+        if (query.isEmpty()) {
             RimeNative.nativeClear(session)
             clearState()
             return null
         }
-        if (!reuseSession) RimeNative.nativeSetInput(session, buffer)
-        var texts = RimeNative.nativeMenu(session, MENU_LIMIT, menuSpans, null)
+        val commentsArg = if (isT9) menuComments else null
+        if (!reuseSession) RimeNative.nativeSetInput(session, query)
+        var texts = RimeNative.nativeMenu(session, MENU_LIMIT, menuSpans, commentsArg)
         if (reuseSession && texts.isNullOrEmpty()) {
             // Some sessions only answer after a fresh set_input; fall back
             // without losing the buffer.
-            RimeNative.nativeSetInput(session, buffer)
-            texts = RimeNative.nativeMenu(session, MENU_LIMIT, menuSpans, null)
+            RimeNative.nativeSetInput(session, query)
+            texts = RimeNative.nativeMenu(session, MENU_LIMIT, menuSpans, commentsArg)
         }
         val raw = texts ?: emptyArray()
+        if (isT9 && raw.size < menuComments.size) {
+            menuComments.fill(null, raw.size, menuComments.size)
+        }
         val start = menuSpans[0]
         // rime-ice mounts melt_eng, which floods the menu with English
         // completions. Chinese mode should stay Chinese; keep the original
         // indices so selecting a filtered candidate still selects in Rime.
         val items = ArrayList<String>(raw.size)
         var outIndex = 0
+        var firstComment: String? = null
+        var firstEnd = 0
         for (i in raw.indices) {
             if (outIndex >= MENU_LIMIT) break
             val candidate = raw[i]
             if (!isEnglishCandidate(candidate)) {
+                val endOffset = (menuSpans[i + 1] - start).coerceAtLeast(0)
+                if (outIndex == 0 && isT9) {
+                    firstComment = menuComments[i]
+                    firstEnd = endOffset
+                }
                 items.add(candidate)
                 lastOriginalIndices[outIndex] = i
-                lastEnds[outIndex] = (menuSpans[i + 1] - start).coerceAtLeast(0)
+                lastEnds[outIndex] = endOffset
                 outIndex++
             }
         }
         lastTexts = items
-        return ComposingState(buffer, items).also { state = it }
+        val next = if (isT9) {
+            ComposingState(
+                text = t9Buffer.formatDisplayText(firstComment, firstEnd),
+                candidates = items,
+                pinyinOptions = t9Buffer.pinyinOptions,
+                selectedPinyinIndex = t9Buffer.selectedPinyinIndex,
+                rawBuffer = t9Buffer.rawInput,
+                lockedPinyin = t9Buffer.lockedPinyinSpec,
+            )
+        } else {
+            ComposingState(qwertyBuffer, items)
+        }
+        return next.also { state = it }
     }
 
     private fun clearState() {
-        buffer = ""
+        qwertyBuffer = ""
+        t9Buffer.clear()
         state = null
         lastTexts = emptyList()
+        menuComments.fill(null)
     }
 
     companion object {
         private const val TAG = "RimeChineseEngine"
-        private const val SCHEMA_ID = "rime_ice"
         private const val MENU_LIMIT = 100
         private const val MAX_COMMIT_STEPS = 16
 
@@ -188,6 +278,7 @@ class RimeChineseEngine private constructor(
             context: Context,
             version: String,
             executor: Executor,
+            initialSchema: ChineseSchema = ChineseSchema.QWERTY,
             shouldContinue: () -> Boolean = { true },
             onReady: (RimeChineseEngine) -> Unit,
             onError: (RimeAssets.Error) -> Unit,
@@ -219,14 +310,14 @@ class RimeChineseEngine private constructor(
                                     onError(RimeAssets.Error.EXTRACT_FAILED)
                                     return@execute
                                 }
-                                if (!RimeNative.nativeSelectSchema(session, SCHEMA_ID)) {
+                                if (!RimeNative.nativeSelectSchema(session, initialSchema.schemaId)) {
                                     RimeNative.nativeDestroySession(session)
                                     RimeNative.nativeStop()
                                     onError(RimeAssets.Error.EXTRACT_FAILED)
                                     return@execute
                                 }
                                 RimeNative.nativeSetOption(session, "ascii_mode", false)
-                                onReady(RimeChineseEngine(session))
+                                onReady(RimeChineseEngine(session, initialSchema))
                             } catch (error: Exception) {
                                 Log.w(TAG, "prepare failed", error)
                                 RimeNative.nativeStop()
