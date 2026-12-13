@@ -4,7 +4,6 @@ import com.copydeep.deepkey.ime.emoji.EmojiCategory
 import com.copydeep.deepkey.keyboard.style.EmojiPageSpec
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.VerticalMetrics
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -59,6 +58,9 @@ data class EmojiPageMetrics(
     val returnHitRadiusPx: Float = 30f * scale,
     val deleteHitRadiusPx: Float = 30f * scale,
     val clearHitRadiusPx: Float = 34f * scale,
+    /** Outer horizontal work-area edges (full width in portrait, centered 715pt block in landscape). */
+    val anchorLeftPx: Float = gridLeftPx,
+    val anchorRightPx: Float = gridLeftPx + gridWidthPx,
 ) {
     /** Right-side bottom control center X (Delete on emoji page, Clear/Paste on clipboard page). */
     val rightControlCenterXPx: Float get() = deleteCenterXPx
@@ -67,13 +69,13 @@ data class EmojiPageMetrics(
         y >= controlBarTopPx && y <= controlBarTopPx + controlBarHeightPx
 
     fun hitReturnControl(x: Float, y: Float): Boolean =
-        isInControlBar(y) && abs(x - returnCenterXPx) <= returnHitRadiusPx
+        isInControlBar(y) && x >= anchorLeftPx && x <= returnCenterXPx + returnHitRadiusPx
 
     fun hitDeleteControl(x: Float, y: Float): Boolean =
-        isInControlBar(y) && abs(x - rightControlCenterXPx) <= deleteHitRadiusPx
+        isInControlBar(y) && x >= rightControlCenterXPx - deleteHitRadiusPx && x <= anchorRightPx
 
     fun hitClearControl(x: Float, y: Float): Boolean =
-        isInControlBar(y) && abs(x - rightControlCenterXPx) <= clearHitRadiusPx
+        isInControlBar(y) && x >= rightControlCenterXPx - clearHitRadiusPx && x <= anchorRightPx
 
     /** Center X of category slot [index] out of [count] evenly spaced icons. */
     fun categoryCenterX(index: Int, count: Int): Float {
@@ -309,6 +311,8 @@ data class EmojiPageMetrics(
                 returnHitRadiusPx = spec.returnHitRadiusPt * scale,
                 deleteHitRadiusPx = spec.deleteHitRadiusPt * scale,
                 clearHitRadiusPx = spec.clearHitRadiusPt * scale,
+                anchorLeftPx = anchorLeft,
+                anchorRightPx = anchorRight,
             )
         }
     }

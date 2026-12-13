@@ -53,7 +53,6 @@ class CursorMoveIntegrationTest {
             }
             val controller = InputController(
                 connectionProvider = { spyIc },
-                sendEnterKey = {},
             )
             controller.onSelectionChanged(info.initialSelStart, info.initialSelEnd)
 
@@ -110,7 +109,6 @@ class CursorMoveIntegrationTest {
             }
             val controller = InputController(
                 connectionProvider = { spyIc },
-                sendEnterKey = {},
             )
             controller.onSelectionChanged(0, 0)
 
@@ -174,7 +172,6 @@ class CursorMoveIntegrationTest {
             }
             val controller = InputController(
                 connectionProvider = { rawIc },
-                sendEnterKey = {},
             )
 
             assertTrue(controller.moveCursor(1, nullInfo))

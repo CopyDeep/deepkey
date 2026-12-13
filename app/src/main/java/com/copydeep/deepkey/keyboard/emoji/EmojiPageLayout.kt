@@ -158,13 +158,15 @@ class EmojiPageLayout(
     /** Emoji cell under screen coordinates ([x], [y]) at [scrollPx], or null. */
     fun hitTest(scrollPx: Float, x: Float, y: Float): EmojiHit? {
         if (metrics.cellWidthPx <= 0f || metrics.cellHeightPx <= 0f) return null
-        val relX = x - metrics.gridLeftPx
         val relY = y - metrics.gridTopPx
-        if (relX < 0f || relY < 0f ||
-            relX >= metrics.gridWidthPx || relY >= metrics.gridHeightPx
+        if (x < metrics.anchorLeftPx || x > metrics.anchorRightPx ||
+            relY < 0f || relY >= metrics.gridHeightPx
         ) {
             return null
         }
+        // Flush outer horizontal margins (portrait bezel gutters) snap to the
+        // outermost visible column while keeping work-area edges strict.
+        val relX = (x - metrics.gridLeftPx).coerceIn(0f, max(0f, metrics.gridWidthPx - 1e-3f))
         val contentX = relX + scrollPx
         for (sectionIndex in sections.indices) {
             val section = sections[sectionIndex]

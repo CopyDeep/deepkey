@@ -16,7 +16,9 @@ import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.gesture.PlaneSwitchController
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.t9.T9CrossPopupSelection
+import com.copydeep.deepkey.keyboard.t9.T9FlickSpec
 import com.copydeep.deepkey.keyboard.t9.T9Page
+import com.copydeep.deepkey.keyboard.t9.T9Rect
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -393,6 +395,71 @@ class T9LandscapeTouchTest {
         assertFalse("expanded portrait panel must collapse on rotation to landscape", onMain { view.isChinesePanelExpanded() })
         assertTrue(onMain { view.isLandscapeT9Grid })
         drawFrame()
+    }
+
+    @Test
+    fun t9GapTapWithMicroJitterCommitsTapAndEverySnappedFlickablePointLiesInHitBounds() {
+        // 1. Landscape T9: outer blank wings never resolve to keys.
+        val lt9 = onMain { view.t9Metrics!! }
+        val lMidY = lt9.rowTopPx(0) + lt9.keyHeightPx * 0.5f
+        assertTrue(lt9.contentLeftPx > 20f)
+        assertNull(onMain { view.findKeyForTest(lt9.contentLeftPx - 2f, lMidY) })
+        assertNull(onMain { view.findKeyForTest(lt9.contentLeftPx + lt9.contentWidthPx + 2f, lMidY) })
+        assertNull(onMain { view.findKeyForTest(lt9.contentLeftPx + 40f, lt9.keyAreaTopPx - 1f) })
+
+        // 2. Landscape T9: press in the 6pt gap between landscapePanel and ,。?! + micro-jitter -> tap, not flick.
+        val panel = lt9.landscapePanel!!
+        val punctRect = keyRectById("t9:punct_zh")
+        val gapX = panel.rightPx + 1.5f
+        val t0 = SystemClock.uptimeMillis()
+        dispatchTouch(t0, t0, MotionEvent.ACTION_DOWN, gapX, punctRect.centerY())
+        dispatchTouch(t0, t0 + 16L, MotionEvent.ACTION_MOVE, gapX + 1f, punctRect.centerY() + 1f)
+        assertNull("jitter in panel-adjacent gap must not trigger flick bubble", onMain { view.t9Gesture.flickBubbleState })
+        dispatchTouch(t0, t0 + 35L, MotionEvent.ACTION_UP, gapX + 1f, punctRect.centerY() + 1f)
+        assertEquals(listOf("set:，"), punctEvents)
+
+        // 3. Landscape T9: invariant sweep — every point snapped to a flickable key lies inside hitBounds.
+        assertFindKeyImpliesHitBounds(lt9)
+
+        // 4. Portrait T9: press in inter-key horizontal gap between ABC and DEF + micro-jitter -> commits '2', not flick.
+        onMain {
+            view.setEnvironmentOverrideForTest(portraitEnv)
+            measureAndLayout(portraitEnv.windowWidthPx)
+        }
+        val pt9 = onMain { view.t9Metrics!! }
+        val abc = keyRectById("t9:letter:2")
+        val pGapX = abc.right + 1.5f // inside right half-gap belonging to ABC
+        val t1 = SystemClock.uptimeMillis()
+        dispatchTouch(t1, t1, MotionEvent.ACTION_DOWN, pGapX, abc.centerY())
+        dispatchTouch(t1, t1 + 16L, MotionEvent.ACTION_MOVE, pGapX + 0.8f, abc.centerY() + 1f)
+        assertNull("jitter inside portrait T9 gap must not trigger flick", onMain { view.t9Gesture.flickBubbleState })
+        dispatchTouch(t1, t1 + 35L, MotionEvent.ACTION_UP, pGapX + 0.8f, abc.centerY() + 1f)
+        assertEquals(listOf('2'), t9Tokens)
+
+        // 5. Portrait T9: invariant sweep across entire key grid.
+        assertFindKeyImpliesHitBounds(pt9)
+    }
+
+    private fun assertFindKeyImpliesHitBounds(t9: com.copydeep.deepkey.keyboard.t9.T9Metrics) {
+        val contentRight = t9.contentLeftPx + t9.contentWidthPx
+        val step = 12f
+        var y = t9.keyAreaTopPx
+        while (y <= t9.bottomAreaTopPx) {
+            var x = t9.contentLeftPx
+            while (x <= contentRight) {
+                val hit = onMain { view.findKeyForTest(x, y) }
+                if (hit != null && T9FlickSpec.isFlickableKey(hit.key.type, hit.key.id)) {
+                    val visual = T9Rect(hit.rect.left, hit.rect.top, hit.rect.right, hit.rect.bottom)
+                    val hitBounds = t9.hitBoundsFor(visual)
+                    assertTrue(
+                        "Point ($x, $y) snapped to ${hit.key.id} outside hitBounds=$hitBounds (visual=$visual)",
+                        hitBounds.contains(x, y),
+                    )
+                }
+                x += step
+            }
+            y += step
+        }
     }
 
     private fun keyRectById(id: String) = onMain {

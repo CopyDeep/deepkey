@@ -116,7 +116,7 @@ class EmojiPagePainter(private val paints: KeyboardPaints) {
                         centerX = centerX,
                         centerY = metrics.gridTopPx + metrics.gridHeightPx / 2f,
                         textSizePx = metrics.labelFontSizePx,
-                        color = theme.returnDisabledText,
+                        color = theme.disabledText,
                     )
                     // Restore emoji text paint state for subsequent sections.
                     paints.text.typeface = paints.typefaceRegular

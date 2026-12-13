@@ -218,9 +218,10 @@ class RimeChineseEngine internal constructor(
             menuComments.fill(null, raw.size, menuComments.size)
         }
         val start = menuSpans[0]
-        // rime-ice mounts melt_eng, which floods the menu with English
-        // completions. Chinese mode should stay Chinese; keep the original
-        // indices so selecting a filtered candidate still selects in Rime.
+        // Guard against stray pure-English entries (e.g. custom_phrase.txt
+        // samples). Chinese mode keeps Chinese and mixed cn_en phrases; keep
+        // the original indices so selecting a filtered candidate still selects
+        // in Rime.
         val items = ArrayList<String>(raw.size)
         var outIndex = 0
         var firstComment: String? = null
@@ -334,12 +335,12 @@ class RimeChineseEngine internal constructor(
         }
 
         /**
-         * Chinese mode hides the pure-English completions that rime-ice's
-         * melt_eng adds after the Chinese candidates. Short raw pinyin ("pa",
-         * "p o") and mixed Chinese-English phrases containing Han ideographs
-         * (such as cn_en's "Dock栏", "macOS版", "Cinity厅") stay; anything
-         * starting with three ASCII letters and no Han characters is treated
-         * as an English word. Kept internal for the unit test.
+         * Defensive filter keeping Chinese mode free of pure-English entries
+         * (such as sample rows in upstream custom_phrase.txt). Short raw pinyin
+         * ("pa", "p o") and mixed Chinese-English phrases containing Han
+         * ideographs (such as cn_en's "Dock栏", "macOS版", "Cinity厅") stay;
+         * anything starting with three ASCII letters and no Han characters is
+         * treated as an English word. Kept internal for the unit test.
          */
         internal fun isEnglishCandidate(text: String): Boolean {
             if (text.length < 3) return false

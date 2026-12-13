@@ -2,6 +2,8 @@ package com.copydeep.deepkey.ime.prediction
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import com.copydeep.deepkey.keyboard.InputMode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -132,28 +134,137 @@ class SuggestionEligibilityTest {
     }
 
     @Test
-    fun textPasswordFieldsRequireEnglishFallbackForT9() {
-        assertTrue(
-            SuggestionEligibility.requiresEnglishForT9(
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            ),
+    fun filterAndPhoneticFieldsDisableEnglishQuickTypeWhileKeepingChinese() {
+        val filter = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER
+        val phonetic = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PHONETIC
+        assertFalse(SuggestionEligibility.showsSuggestions(filter))
+        assertFalse(SuggestionEligibility.showsSuggestions(phonetic))
+        assertFalse(SuggestionEligibility.allowsEnglishLearning(filter, 0))
+        assertFalse(SuggestionEligibility.allowsEnglishLearning(phonetic, 0))
+        assertTrue(SuggestionEligibility.allowsChinese(filter))
+        assertTrue(SuggestionEligibility.allowsChinese(phonetic))
+    }
+
+    @Test
+    fun forceAsciiAndClasslessCompatFieldsDisallowChineseAndRespectSensitivity() {
+        val forceAscii = EditorInfo.IME_FLAG_FORCE_ASCII
+        assertFalse(SuggestionEligibility.allowsChinese(InputType.TYPE_CLASS_TEXT, forceAscii))
+        assertFalse(SuggestionEligibility.allowsChinese(InputType.TYPE_NULL, forceAscii))
+
+        // Termux enforce-char-based-input omits TYPE_CLASS_* (0x00080090).
+        val termuxCharBased =
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        assertTrue(SuggestionEligibility.isPasswordField(termuxCharBased))
+        assertFalse(SuggestionEligibility.allowsPersonalizedLearning(termuxCharBased, 0))
+        assertFalse(SuggestionEligibility.allowsChinese(termuxCharBased))
+
+        // Unknown future InputType class safely disables Chinese and suggestions.
+        val unknownClass = 0x0000000f
+        assertFalse(SuggestionEligibility.showsSuggestions(unknownClass))
+        assertFalse(SuggestionEligibility.allowsChinese(unknownClass))
+    }
+
+    @Test
+    fun englishFallbackCoversAllOfficialInputTypesForBothChineseModes() {
+        val textNormal = InputType.TYPE_CLASS_TEXT
+        val textUri = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        val textEmail = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        val webEmail = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        val textPassword = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val visiblePassword = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        val webPassword = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        val numNormal = InputType.TYPE_CLASS_NUMBER
+        val numPassword = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        val phone = InputType.TYPE_CLASS_PHONE
+        val dateTime = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
+        val termuxCharBased =
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+
+        // English mode never needs fallback.
+        assertEquals(
+            SuggestionEligibility.EnglishFallback.NONE,
+            SuggestionEligibility.englishFallback(InputMode.ENGLISH, textPassword),
         )
-        assertTrue(
-            SuggestionEligibility.requiresEnglishForT9(
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            ),
+        assertEquals(
+            SuggestionEligibility.EnglishFallback.NONE,
+            SuggestionEligibility.englishFallback(InputMode.ENGLISH, textEmail),
         )
-        assertTrue(
-            SuggestionEligibility.requiresEnglishForT9(
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-            ),
-        )
-        assertFalse(
-            SuggestionEligibility.requiresEnglishForT9(
-                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
-            ),
-        )
-        assertFalse(SuggestionEligibility.requiresEnglishForT9(InputType.TYPE_CLASS_TEXT))
-        assertFalse(SuggestionEligibility.requiresEnglishForT9(InputType.TYPE_CLASS_NUMBER))
+
+        // Normal text, URI (browser address bar), and bare TYPE_NULL (Termux default) stay in Chinese.
+        for (mode in listOf(InputMode.CHINESE_PINYIN, InputMode.CHINESE_T9)) {
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.NONE,
+                SuggestionEligibility.englishFallback(mode, textNormal),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.NONE,
+                SuggestionEligibility.englishFallback(mode, textUri),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.NONE,
+                SuggestionEligibility.englishFallback(mode, InputType.TYPE_NULL),
+            )
+        }
+
+        // Email fields use SOFT fallback for both Chinese modes (allows manual Globe override).
+        for (mode in listOf(InputMode.CHINESE_PINYIN, InputMode.CHINESE_T9)) {
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.SOFT,
+                SuggestionEligibility.englishFallback(mode, textEmail),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.SOFT,
+                SuggestionEligibility.englishFallback(mode, webEmail),
+            )
+        }
+
+        // Text passwords, IME_FLAG_FORCE_ASCII, classless compat hacks, and unknown classes use HARD fallback for both.
+        for (mode in listOf(InputMode.CHINESE_PINYIN, InputMode.CHINESE_T9)) {
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(mode, textPassword),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(mode, visiblePassword),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(mode, webPassword),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(mode, textNormal, EditorInfo.IME_FLAG_FORCE_ASCII),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(mode, termuxCharBased),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(mode, 0x0000000f),
+            )
+        }
+
+        // Numeric / Phone / DateTime: Pinyin falls back HARD to ASCII English numbers; T9 keeps its 3x4 keypad (NONE).
+        for (numericType in listOf(numNormal, numPassword, phone, dateTime)) {
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(InputMode.CHINESE_PINYIN, numericType),
+            )
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.NONE,
+                SuggestionEligibility.englishFallback(InputMode.CHINESE_T9, numericType),
+            )
+            // Explicit IME_FLAG_FORCE_ASCII forces English even on T9 numeric.
+            assertEquals(
+                SuggestionEligibility.EnglishFallback.HARD,
+                SuggestionEligibility.englishFallback(
+                    InputMode.CHINESE_T9,
+                    numericType,
+                    EditorInfo.IME_FLAG_FORCE_ASCII,
+                ),
+            )
+        }
     }
 }

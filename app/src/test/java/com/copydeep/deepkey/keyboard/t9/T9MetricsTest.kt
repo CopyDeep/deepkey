@@ -165,4 +165,54 @@ class T9MetricsTest {
         assertTrue(t9.totalHeightPx <= (1080f * AdaptivePolicy.MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO).toInt())
         assertNotNull(t9.landscapePanel)
     }
+
+    @Test
+    fun hitBoundsExpandByHalfGapClampToGridEdgesAndAbsorbLandscapePanelGap() {
+        val portraitEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            displayWidthPx = 1272,
+            displayHeightPx = 2800,
+            landscape = false,
+        )
+        val portrait = T9Metrics.computePortrait(portraitEnv, suggestionBarVisible = true)
+        val row0Col2 = T9Rect(
+            left = portrait.xPx(T9Metrics.OUTER_MARGIN_PT + 2f * T9Metrics.COL_PITCH_PT),
+            top = portrait.rowTopPx(0),
+            right = portrait.xPx(T9Metrics.OUTER_MARGIN_PT + 2f * T9Metrics.COL_PITCH_PT) +
+                portrait.widthPx(T9Metrics.COL_WIDTH_PT),
+            bottom = portrait.rowBottomPx(0),
+        )
+        val hitRow0 = portrait.hitBoundsFor(row0Col2)
+        val halfGapX = (portrait.colPitchPx - row0Col2.width) * 0.5f
+        val halfGapY = (portrait.rowPitchPx - row0Col2.height) * 0.5f
+        assertEquals(row0Col2.left - halfGapX, hitRow0.left, 0.01f)
+        assertEquals(row0Col2.right + halfGapX, hitRow0.right, 0.01f)
+        // Row 0 top clamps strictly to keyAreaTopPx (never reaches into candidate bar).
+        assertEquals(portrait.keyAreaTopPx, hitRow0.top, 0.01f)
+        assertEquals(row0Col2.bottom + halfGapY, hitRow0.bottom, 0.01f)
+
+        // Landscape T9 col 1 sits directly right of landscapePanel: hitBounds.left extends to panel.rightPx.
+        val landscapeEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 2800,
+            density = 3.5f,
+            displayWidthPx = 2800,
+            displayHeightPx = 1272,
+            landscape = true,
+        )
+        val base = KeyboardMetrics.compute(landscapeEnv, suggestionBarVisible = false)
+        val landscape = T9Metrics.computeLandscape(landscapeEnv, base)
+        val panel = landscape.landscapePanel!!
+        val col1Row1 = T9Rect(
+            left = landscape.xPx(T9Metrics.LANDSCAPE_RIGHT_GRID_X_PT),
+            top = landscape.rowTopPx(1),
+            right = landscape.xPx(T9Metrics.LANDSCAPE_RIGHT_GRID_X_PT) +
+                landscape.widthPx(T9Metrics.LANDSCAPE_COL_WIDTH_PT),
+            bottom = landscape.rowBottomPx(1),
+        )
+        val hitCol1 = landscape.hitBoundsFor(col1Row1)
+        assertEquals(panel.rightPx, hitCol1.left, 0.01f)
+        assertTrue(hitCol1.top < col1Row1.top)
+        assertTrue(hitCol1.bottom > col1Row1.bottom)
+    }
 }

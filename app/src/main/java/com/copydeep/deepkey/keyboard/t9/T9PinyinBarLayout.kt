@@ -1,5 +1,6 @@
 package com.copydeep.deepkey.keyboard.t9
 
+import com.copydeep.deepkey.keyboard.core.HorizontalStripHitTest
 import kotlin.math.max
 
 /**
@@ -14,7 +15,7 @@ class T9PinyinBarLayout(
     leftInsetPx: Float,
     cellPaddingPx: Float,
     minCellWidthPx: Float,
-    gapPx: Float,
+    private val gapPx: Float,
     measurer: (String) -> Float,
 ) {
     private val lefts = FloatArray(options.size)
@@ -43,13 +44,15 @@ class T9PinyinBarLayout(
 
     fun indexAt(x: Float, scrollPx: Float): Int {
         if (options.isEmpty()) return -1
-        if (x < contentLeftPx || x > contentLeftPx + viewportWidthPx) return -1
-        val target = x + scrollPx
-        for (i in options.indices) {
-            val left = lefts[i]
-            if (target >= left && target <= left + widths[i]) return i
-        }
-        return -1
+        return HorizontalStripHitTest.indexAt(
+            x = x,
+            viewportLeft = contentLeftPx,
+            viewportRight = contentLeftPx + viewportWidthPx,
+            count = options.size,
+            trailingBufferPx = gapPx * 0.5f,
+            itemLeft = { i -> lefts[i] - scrollPx },
+            itemRight = { i -> lefts[i] + widths[i] - scrollPx },
+        )
     }
 
     /** Returns a scroll offset keeping [index] completely visible in the bar. */

@@ -1,5 +1,6 @@
 package com.copydeep.deepkey.ime
 
+import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.copydeep.deepkey.ime.prediction.Capitalization
@@ -56,11 +57,13 @@ class SuggestionCoordinator(
         // between AutoCaps and English QuickType (halving per-keystroke IPCs).
         val englishEligible = !chinese && info != null &&
             SuggestionEligibility.showsSuggestions(info.inputType)
-        val needAutoCaps = refreshAutoCaps && !chinese && info != null
+        val autoCapsEligible = !chinese && info != null && AutoCaps.isEligible(info.inputType)
+        val needAutoCapsContext = refreshAutoCaps && autoCapsEligible &&
+            (info!!.inputType and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) == 0
         val needEnglishContext = englishEligible && session?.hasEnglishPredictor == true
-        val sharedBefore: CharSequence? = if (needAutoCaps || needEnglishContext) {
+        val sharedBefore: CharSequence? = if (needAutoCapsContext || needEnglishContext) {
             val chars = when {
-                needAutoCaps && needEnglishContext ->
+                needAutoCapsContext && needEnglishContext ->
                     maxOf(inputTuning.beforeContextChars, inputTuning.autoCapsContextChars)
                 needEnglishContext -> inputTuning.beforeContextChars
                 else -> inputTuning.autoCapsContextChars
@@ -71,16 +74,16 @@ class SuggestionCoordinator(
         }
 
         if (refreshAutoCaps) {
-            if (chinese) {
-                view.setAutoCaps(false)
-            } else if (info != null && sharedBefore != null) {
-                view.setAutoCaps(AutoCaps.shouldCapitalize(info.inputType, sharedBefore))
+            when {
+                chinese || !autoCapsEligible -> view.setAutoCaps(false)
+                !needAutoCapsContext -> view.setAutoCaps(true)
+                sharedBefore != null -> view.setAutoCaps(AutoCaps.shouldCapitalize(info!!.inputType, sharedBefore))
             }
         }
 
         val composing = chinese && info != null && session?.chineseComposing != null
-        // The view owns the letters-page-only input state; set it before the
-        // Return label so 确认 can override the field's action label.
+        // Set Chinese composing before the Return label so 确认 overrides the
+        // field's action label across all planes while composing.
         view.setChineseComposing(composing)
         updateReturnKey(info, view)
         if (info == null) {
@@ -94,7 +97,7 @@ class SuggestionCoordinator(
         }
 
         if (chinese) {
-            val eligible = SuggestionEligibility.allowsChinese(info.inputType)
+            val eligible = SuggestionEligibility.allowsChinese(info.inputType, info.imeOptions)
             view.setSuggestionBarVisible(eligible)
             if (!eligible) {
                 view.setT9PinyinOptions(emptyList(), -1)
@@ -145,12 +148,12 @@ class SuggestionCoordinator(
     private fun updateReturnKey(info: EditorInfo?, view: KeyboardView) {
         val chinese = inputModeProvider().isChinese
         val state = ReturnKey.resolve(info, chinese = chinese)
-        view.setReturnKey(state.label, state.active, state.action)
+        view.setReturnKey(state.label, state.active)
     }
 
     private fun isSuggestionBarEligible(info: EditorInfo): Boolean =
         if (inputModeProvider().isChinese) {
-            SuggestionEligibility.allowsChinese(info.inputType)
+            SuggestionEligibility.allowsChinese(info.inputType, info.imeOptions)
         } else {
             SuggestionEligibility.showsSuggestions(info.inputType)
         }

@@ -1,6 +1,7 @@
 package com.copydeep.deepkey.keyboard.candidate
 
 import com.copydeep.deepkey.ime.GraphemeText
+import com.copydeep.deepkey.keyboard.core.HorizontalStripHitTest
 import com.copydeep.deepkey.keyboard.style.PanelMetrics
 import kotlin.math.max
 
@@ -150,6 +151,9 @@ class ChinesePanelLayout(
         return CellBounds(cell.left, top, cell.left + cell.width, top + cellHeight(cell))
     }
 
+    private val viewportLeftPx: Float = max(0f, gridLeftPx - panel.leftInsetPx - panel.contentInsetPx)
+    private val viewportRightPx: Float = gridLeftPx - panel.contentInsetPx + gridWidthPx
+
     /** Candidate under ([x], [y]) with the current [scrollPx], or -1. */
     fun indexAt(x: Float, y: Float, scrollPx: Float): Int {
         if (cells.isEmpty() || rowHeightPx <= 0f) return -1
@@ -171,8 +175,16 @@ class ChinesePanelLayout(
             if (row > gridRows) return -1
         }
         if (localY < 0f) return -1
-        return rowCells(row).firstOrNull { cell ->
-            x >= cell.left && x <= cell.left + cell.width
-        }?.index ?: -1
+        val items = rowCells(row)
+        val localIndex = HorizontalStripHitTest.indexAt(
+            x = x,
+            viewportLeft = viewportLeftPx,
+            viewportRight = viewportRightPx,
+            count = items.size,
+            trailingBufferPx = panel.itemGapPx * 0.5f,
+            itemLeft = { i -> items[i].left },
+            itemRight = { i -> items[i].left + items[i].width },
+        )
+        return if (localIndex >= 0) items[localIndex].index else -1
     }
 }

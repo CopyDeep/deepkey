@@ -141,4 +141,34 @@ class EmojiPageLayoutTest {
         assertNotNull(EmojiCategory.fromUnicodeGroup("Smileys & Emotion"))
         assertEquals(EmojiCategory.SMILEYS_PEOPLE, EmojiCategory.fromUnicodeGroup("People & Body"))
     }
+
+    @Test
+    fun outerHorizontalMarginsFlushToWorkAreaEdgesInPortraitAndExcludeLandscapeWings() {
+        val portrait = portraitMetrics()
+        val pLayout = EmojiPageLayout(
+            catalogSections = sampleSections(),
+            metrics = portrait,
+            history = (0 until 8).map { "h$it" },
+        )
+        val y = pLayout.cellCenterY(0)
+        // Portrait 8pt outer gutters snap to outermost columns (h0 on left, h7 on right).
+        assertEquals("h0", pLayout.hitTest(0f, portrait.anchorLeftPx, y)?.emoji)
+        assertEquals("h7", pLayout.hitTest(0f, portrait.anchorRightPx, y)?.emoji)
+        assertNull(pLayout.hitTest(0f, portrait.anchorLeftPx - 1f, y))
+        assertNull(pLayout.hitTest(0f, portrait.anchorRightPx + 1f, y))
+        // Top padding remains excluded.
+        assertNull(pLayout.hitTest(0f, portrait.gridLeftPx + 10f, portrait.gridTopPx - 1f))
+
+        val landscape = landscapeMetrics()
+        val lLayout = EmojiPageLayout(
+            catalogSections = sampleSections(),
+            metrics = landscape,
+            history = (0 until 13).map { "h$it" },
+        )
+        val ly = lLayout.cellCenterY(0)
+        assertEquals("h0", lLayout.hitTest(0f, landscape.anchorLeftPx, ly)?.emoji)
+        assertEquals("h12", lLayout.hitTest(0f, landscape.anchorRightPx, ly)?.emoji)
+        assertNull(lLayout.hitTest(0f, landscape.anchorLeftPx - 1f, ly))
+        assertNull(lLayout.hitTest(0f, landscape.anchorRightPx + 1f, ly))
+    }
 }

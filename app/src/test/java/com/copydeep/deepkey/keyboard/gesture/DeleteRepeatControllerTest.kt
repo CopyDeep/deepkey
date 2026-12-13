@@ -17,6 +17,7 @@ class DeleteRepeatControllerTest {
         private var now = 0L
 
         var deletes = 0
+        val repeatFlags = mutableListOf<Boolean>()
         var deleteSucceeds = true
         var feedbacks = 0
         var invalidations = 0
@@ -29,8 +30,9 @@ class DeleteRepeatControllerTest {
             tasks.removeAll { it.runnable === runnable }
         }
 
-        override fun onDelete(): Boolean {
+        override fun onDelete(isRepeat: Boolean): Boolean {
             deletes++
+            repeatFlags += isRepeat
             return deleteSucceeds
         }
 
@@ -71,6 +73,7 @@ class DeleteRepeatControllerTest {
         host.advance(1)
         assertEquals(2, host.deletes)
         assertEquals(1, host.feedbacks)
+        assertEquals(listOf(false, true), host.repeatFlags)
     }
 
     @Test

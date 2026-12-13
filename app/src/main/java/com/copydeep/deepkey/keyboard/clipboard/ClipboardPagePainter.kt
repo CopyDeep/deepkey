@@ -160,7 +160,7 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             heightPx = metrics.trashIconHeightPx,
             strokePx = metrics.trashIconStrokePx,
             pressed = clearEnabled && state.clearPressed,
-            color = if (clearEnabled) theme.emojiIcon else theme.returnDisabledText,
+            color = if (clearEnabled) theme.emojiIcon else theme.disabledText,
             alpha = 255,
             path = paints.iconPath,
             paint = paints.icon,
@@ -306,7 +306,7 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
                 centerX = offsetX + metrics.gridLeftPx + metrics.gridWidthPx / 2f,
                 centerY = metrics.gridTopPx + metrics.gridHeightPx / 2f,
                 textSizePx = metrics.labelFontSizePx,
-                color = theme.returnDisabledText,
+                color = theme.disabledText,
             )
             return
         }
@@ -388,7 +388,7 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             val thumbH = max(spec.viewerScrollbarMinThumbPt * metrics.scale, trackH * (innerH / textLayout.height))
             val thumbTravel = max(0f, trackH - thumbH)
             val thumbTop = trackTop + thumbTravel * (clampedScroll / maxScroll)
-            paints.fill.color = theme.returnDisabledText
+            paints.fill.color = theme.disabledText
             paints.fill.alpha = spec.viewerScrollbarAlpha
             paints.fill.style = Paint.Style.FILL
             paints.iconRect.set(

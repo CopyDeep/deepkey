@@ -25,6 +25,7 @@ import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.KeyboardLayout
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.KeyboardView
+import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.Plane
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
 import com.copydeep.deepkey.keyboard.popup.LanguageMenuGeometry
@@ -202,6 +203,57 @@ class KeyboardViewTouchTest {
         assertTrue(
             "accessory area must not resolve to a key",
             onMain { view.findKeyForTest(20f, bottom + 10f) } == null,
+        )
+    }
+
+    @Test
+    fun landscapeOuterBlankWingsNeverSnapToEdgeKeys() {
+        val landscapeEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 2800,
+            density = 3.5f,
+            displayWidthPx = 2800,
+            displayHeightPx = 1272,
+            landscape = true,
+        )
+        onMain {
+            view.setEnvironmentOverrideForTest(landscapeEnv)
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(landscapeEnv.windowWidthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            view.layout(0, 0, landscapeEnv.windowWidthPx, view.measuredHeight)
+        }
+        val lm = onMain { view.metrics }
+        val midY = lm.keyAreaTopPx + lm.keyHeightPx * 0.5f
+        val contentRight = lm.contentLeftPx + lm.contentWidthPx
+        assertTrue("landscape should have left blank wing", lm.contentLeftPx > 20f)
+        assertTrue(
+            "left blank wing must not resolve to a key",
+            onMain { view.findKeyForTest(lm.contentLeftPx - 2f, midY) } == null,
+        )
+        assertTrue(
+            "far left edge must not resolve to a key",
+            onMain { view.findKeyForTest(10f, midY) } == null,
+        )
+        assertTrue(
+            "right blank wing must not resolve to a key",
+            onMain { view.findKeyForTest(contentRight + 2f, midY) } == null,
+        )
+        assertTrue(
+            "far right edge must not resolve to a key",
+            onMain { view.findKeyForTest(lm.widthPx - 10f, midY) } == null,
+        )
+        assertTrue(
+            "top padding in landscape must not resolve to a key",
+            onMain { view.findKeyForTest(lm.contentLeftPx + 40f, lm.keyAreaTopPx - 1f) } == null,
+        )
+        assertTrue(
+            "interior edge of leftmost key must resolve",
+            onMain { view.findKeyForTest(lm.contentLeftPx + 1f, midY) } != null,
+        )
+        assertTrue(
+            "interior edge of rightmost key must resolve",
+            onMain { view.findKeyForTest(contentRight - 1f, midY) } != null,
         )
     }
 
@@ -2141,53 +2193,63 @@ class KeyboardViewTouchTest {
         onMain {
             view.setInputMode(InputMode.CHINESE_PINYIN)
             view.setChineseComposing(true)
-            view.setReturnKey("搜索", active = true, action = true)
+            view.setReturnKey("搜索", active = true)
         }
         assertEquals("确认", onMain { view.returnLabelForTest() })
         assertFalse("确认 must keep the normal colour", onMain { view.returnActiveForTest() })
-        assertFalse("确认 must not be treated as the field action", onMain { view.returnActionForTest() })
 
         onMain { view.setChineseComposing(false) }
         assertEquals("搜索", onMain { view.returnLabelForTest() })
         assertTrue(onMain { view.returnActiveForTest() })
-        assertTrue(onMain { view.returnActionForTest() })
     }
 
     @Test
-    fun chineseInputStateOnlyAppliesToTheLettersPage() {
+    fun chineseInputStatePersistsAcrossPlanesAndStaysOnPageAfterSelectOrConfirm() {
         onMain {
             view.setInputMode(InputMode.CHINESE_PINYIN)
             view.setChineseComposing(true)
-            view.setReturnKey("搜索", active = true, action = true)
+            view.setReturnKey("搜索", active = true)
         }
-        val lettersSpace = keyCenter("space", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val spacePos = keyCenter("space", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        assertEquals("选定", onMain { view.findKeyForTest(spacePos.x, spacePos.y)?.key?.label })
         assertEquals("确认", onMain { view.returnLabelForTest() })
+        assertFalse(onMain { view.returnActiveForTest() })
 
+        // Switching to numbers while composing keeps Space=选定 and Return=确认.
         val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
+        assertEquals(Plane.NUMBERS, onMain { view.plane })
+        assertEquals("选定", onMain { view.findKeyForTest(spacePos.x, spacePos.y)?.key?.label })
+        assertEquals("确认", onMain { view.returnLabelForTest() })
+        assertFalse(onMain { view.returnActiveForTest() })
 
-        assertEquals(
-            "空格",
-            onMain {
-                view.findKeyForTest(lettersSpace.x, lettersSpace.y)?.key?.label
-            },
-        )
+        // Switching to symbols while composing also keeps Space=选定 and Return=确认.
+        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+        send(0, symbols, MotionEvent.ACTION_DOWN)
+        send(0, symbols, MotionEvent.ACTION_UP)
+        assertEquals(Plane.SYMBOLS, onMain { view.plane })
+        assertEquals("选定", onMain { view.findKeyForTest(spacePos.x, spacePos.y)?.key?.label })
+        assertEquals("确认", onMain { view.returnLabelForTest() })
+        assertFalse(onMain { view.returnActiveForTest() })
+
+        // Tapping 选定 (Space) on symbols page while composing stays on symbols page.
+        val spacesBefore = spaceCount
+        send(0, spacePos, MotionEvent.ACTION_DOWN)
+        send(0, spacePos, MotionEvent.ACTION_UP)
+        assertEquals(spacesBefore + 1, spaceCount)
+        assertEquals(Plane.SYMBOLS, onMain { view.plane })
+
+        // Ending composing restores 空格 and blue 搜索 while remaining on symbols page.
+        onMain { view.setChineseComposing(false) }
+        assertEquals("空格", onMain { view.findKeyForTest(spacePos.x, spacePos.y)?.key?.label })
         assertEquals("搜索", onMain { view.returnLabelForTest() })
         assertTrue(onMain { view.returnActiveForTest() })
 
-        val alpha = keyCenter("switch_alpha", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
-        send(0, alpha, MotionEvent.ACTION_DOWN)
-        send(0, alpha, MotionEvent.ACTION_UP)
-
-        assertEquals(
-            "选定",
-            onMain {
-                view.findKeyForTest(lettersSpace.x, lettersSpace.y)?.key?.label
-            },
-        )
-        assertEquals("确认", onMain { view.returnLabelForTest() })
-        assertFalse(onMain { view.returnActiveForTest() })
+        // Idle Space tap on Chinese symbols page still returns to letters.
+        send(0, spacePos, MotionEvent.ACTION_DOWN)
+        send(0, spacePos, MotionEvent.ACTION_UP)
+        assertEquals(Plane.LETTERS, onMain { view.plane })
     }
 
     @Test

@@ -210,4 +210,36 @@ class EmojiPageMetricsTest {
         assertEquals(normal.emojiPage.categoryIconSizePx, larger.emojiPage.categoryIconSizePx, 0.01f)
         assertEquals(normal.emojiPage.glyphSizePx, larger.emojiPage.glyphSizePx, 0.01f)
     }
+
+    @Test
+    fun sideControlsFlushToOuterWorkAreaEdgesWhileKeepingInnerIsolation() {
+        for (landscape in listOf(false, true)) {
+            val env = KeyboardEnvironment.synthetic(
+                windowWidthPx = if (landscape) 2800 else 1272,
+                density = 3.5f,
+                displayWidthPx = if (landscape) 2800 else 1272,
+                displayHeightPx = if (landscape) 1272 else 2800,
+                landscape = landscape,
+            )
+            val metrics = KeyboardMetrics.compute(env, suggestionBarVisible = true)
+            val emoji = metrics.emojiPage
+            val y = emoji.controlCenterYPx
+
+            // Outer edges flush to anchorLeftPx / anchorRightPx.
+            assertTrue(emoji.hitReturnControl(emoji.anchorLeftPx, y))
+            assertTrue(emoji.hitDeleteControl(emoji.anchorRightPx, y))
+            assertTrue(emoji.hitClearControl(emoji.anchorRightPx, y))
+
+            // Strictly outside anchor bounds does not hit (protects landscape blank wings).
+            assertTrue(!emoji.hitReturnControl(emoji.anchorLeftPx - 1f, y))
+            assertTrue(!emoji.hitDeleteControl(emoji.anchorRightPx + 1f, y))
+            assertTrue(!emoji.hitClearControl(emoji.anchorRightPx + 1f, y))
+
+            // Inner isolation between side controls and category bar remains preserved.
+            val leftGapX = (emoji.returnCenterXPx + emoji.returnHitRadiusPx + emoji.categoryBarLeftPx) * 0.5f
+            val rightGapX = (emoji.categoryBarRightPx + emoji.deleteCenterXPx - emoji.deleteHitRadiusPx) * 0.5f
+            assertTrue(!emoji.hitReturnControl(leftGapX, y))
+            assertTrue(!emoji.hitDeleteControl(rightGapX, y))
+        }
+    }
 }

@@ -228,12 +228,23 @@ internal class KeyboardGeometryStore(
         } else {
             metrics.keyAreaTopPx
         }
-        for (row in KeyboardLayout.rows(effectivePlane, view.inputMode, metrics.layout)) {
+        // In non-Chinese numeric/phone/datetime fields, T9 symbol pages use the
+        // ASCII English symbol tables so # @ ¥ / ( ) : * + stay half-width.
+        val layoutMode = if (view.inputMode.isT9 && !view.chineseInputAllowed) {
+            InputMode.ENGLISH
+        } else {
+            view.inputMode
+        }
+        for (row in KeyboardLayout.rows(effectivePlane, layoutMode, metrics.layout)) {
             for (key in row) {
-                val drawn = if (view.isChineseInputState() && key.type == KeyType.SPACE) {
-                    key.copy(label = KeyboardStrings.SELECT_ZH)
-                } else {
-                    key
+                val drawn = when {
+                    view.isChineseInputState() && key.type == KeyType.SPACE ->
+                        key.copy(label = KeyboardStrings.SELECT_ZH)
+                    view.inputMode.isT9 && !view.chineseInputAllowed && key.type == KeyType.SWITCH_ALPHA ->
+                        key.copy(label = KeyboardStrings.NUMBERS)
+                    view.inputMode.isT9 && !view.chineseInputAllowed && key.type == KeyType.SPACE ->
+                        key.copy(label = KeyboardStrings.spaceLabel(chinese = true))
+                    else -> key
                 }
                 val left = metrics.contentLeftPx + key.xRef * metrics.scaleX
                 val right = metrics.contentLeftPx +
@@ -304,6 +315,16 @@ internal class KeyboardGeometryStore(
             if (item.rect.contains(x, y)) return item
         }
 
+        val contentLeft = if (isT9Active) {
+            t9Metrics?.contentLeftPx ?: metrics.contentLeftPx
+        } else {
+            metrics.contentLeftPx
+        }
+        val contentRight = contentLeft + if (isT9Active) {
+            t9Metrics?.contentWidthPx ?: metrics.contentWidthPx
+        } else {
+            metrics.contentWidthPx
+        }
         val keyAreaTop = if (isT9Active) {
             t9Metrics?.keyAreaTopPx ?: metrics.keyAreaTopPx
         } else {
@@ -314,7 +335,9 @@ internal class KeyboardGeometryStore(
         } else {
             metrics.keyAreaTopPx + metrics.keyAreaHeightPx
         }
-        if (y < keyAreaTop || y > keyAreaBottom) return null
+        if (x < contentLeft || x > contentRight || y < keyAreaTop || y > keyAreaBottom) {
+            return null
+        }
 
         var best: KeyRect? = null
         var bestDistance = Float.MAX_VALUE

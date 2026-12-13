@@ -85,12 +85,17 @@ class PrebuiltManifestTest {
             "build/rime_ice.table.bin",
             "build/t9.schema.yaml",
             "build/t9.prism.bin",
-            "build/melt_eng.schema.yaml",
-            "build/radical_pinyin.schema.yaml",
             "opencc/emoji.json",
             "en_dicts/cn_en.txt",
             "LICENSE",
             "manifest.properties",
+        )
+        val forbiddenPrefixes = listOf(
+            "build/melt_eng.",
+            "build/radical_pinyin.",
+            "en_dicts/en.",
+            "en_dicts/en_ext.",
+            "en_dicts/cn_en_",
         )
         ZipFile(prebuilt).use { zip ->
             required.forEach { name ->
@@ -98,6 +103,14 @@ class PrebuiltManifestTest {
                 assertTrue("prebuilt zip is missing $name", entry != null)
                 assertTrue("$name is empty", entry!!.size > 0L)
             }
+            val unexpectedEntries = zip.entries().asSequence()
+                .map { it.name }
+                .filter { name -> forbiddenPrefixes.any { name.startsWith(it) } }
+                .toList()
+            assertTrue(
+                "prebuilt zip contains pruned artifacts: $unexpectedEntries",
+                unexpectedEntries.isEmpty(),
+            )
             val payloadBytes = zip.entries().asSequence()
                 .filter { !it.isDirectory && it.name != "manifest.properties" }
                 .sumOf { it.size }
@@ -117,12 +130,22 @@ class PrebuiltManifestTest {
                 embedded.replace("\r\n", "\n"),
             )
 
-            assertPatchApplied(zip, patch, "build/rime_ice.schema.yaml")
+            val compiledRimeIce = assertPatchApplied(zip, patch, "build/rime_ice.schema.yaml")
             val compiledT9 = assertPatchApplied(zip, t9Patch, "build/t9.schema.yaml")
             assertFalse(
                 "prebuilt build/t9.schema.yaml still references unavailable t9_processor",
                 compiledT9.contains("t9_processor"),
             )
+            for (token in listOf("melt_eng", "radical_pinyin", "radical_lookup")) {
+                assertFalse(
+                    "prebuilt build/rime_ice.schema.yaml still references pruned $token",
+                    compiledRimeIce.contains(token),
+                )
+                assertFalse(
+                    "prebuilt build/t9.schema.yaml still references pruned $token",
+                    compiledT9.contains(token),
+                )
+            }
         }
     }
 

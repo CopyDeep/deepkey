@@ -14,11 +14,18 @@ import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
  *   that flag automatically from `TextView`; fields that explicitly clear it
  *   (e.g. translation boxes, chat "enter to send", Compose multiline search)
  *   intentionally want an inline action key.
- * - A non-blank custom [EditorInfo.actionLabel] paired with a non-zero
- *   [EditorInfo.actionId] takes precedence over `imeOptions & IME_MASK_ACTION`.
+ * - A non-blank custom [EditorInfo.actionLabel] takes precedence when paired
+ *   with a valid action id: either an explicit non-zero, non-`IME_ACTION_NONE`
+ *   [EditorInfo.actionId], or `actionId == 0` (`IME_ACTION_UNSPECIFIED`) paired
+ *   with one of the six standard `imeOptions & IME_MASK_ACTION` actions (matching
+ *   XML `android:imeActionLabel` + `android:imeOptions`).
  * - Standard actions (`GO`/`SEARCH`/`SEND`/`NEXT`/`DONE`/`PREVIOUS`) use
- *   localized iOS 18 labels with blue highlight. Unknown/reserved action codes
- *   fall back to plain return rather than showing a highlighted newline key.
+ *   localized iOS 18 labels with blue highlight. When `IME_MASK_ACTION` is
+ *   `IME_ACTION_UNSPECIFIED` on a non-multiline field without `NO_ENTER_ACTION`,
+ *   `IME_FLAG_NAVIGATE_NEXT` / `IME_FLAG_NAVIGATE_PREVIOUS` resolve to `NEXT` /
+ *   `PREVIOUS` (without overriding explicit `IME_ACTION_NONE`).
+ * - Unknown/reserved action codes fall back to plain return rather than showing
+ *   a highlighted newline key.
  * - Plain return dispatches `commitText("\n", 1)` for multiline text fields
  *   (avoiding IM `OnKeyListener` interceptors) and `KEYCODE_ENTER` for
  *   single-line fields and `TYPE_NULL` connections (terminals, games, custom
@@ -39,10 +46,8 @@ object ReturnKey {
 
     data class State(
         val label: String,
-        /** Blue highlight: every action label, even when the field is empty. */
+        /** True for highlighted editor actions (standard or custom); false for plain return/newline. */
         val active: Boolean,
-        /** True for editor actions (standard or custom), false for plain return/newline. */
-        val action: Boolean,
         /** Execution behavior guaranteed to match the displayed Return key. */
         val behavior: Behavior,
     )
@@ -75,25 +80,49 @@ object ReturnKey {
             return plainReturn(chinese = chinese, multiline = multiline)
         }
 
-        val customLabel = sanitizeCustomLabel(actionLabel)
-        if (customLabel != null && actionId != EditorInfo.IME_ACTION_UNSPECIFIED) {
-            return State(
-                label = customLabel,
-                active = true,
-                action = true,
-                behavior = Behavior.PerformAction(actionId),
-            )
-        }
-
         val standardAction = imeOptions and EditorInfo.IME_MASK_ACTION
         val standardLabel = standardActionLabel(standardAction, chinese)
+
+        val customLabel = sanitizeCustomLabel(actionLabel)
+        if (customLabel != null) {
+            val resolvedCustomId = when {
+                actionId != EditorInfo.IME_ACTION_UNSPECIFIED &&
+                    actionId != EditorInfo.IME_ACTION_NONE -> actionId
+                actionId == EditorInfo.IME_ACTION_UNSPECIFIED &&
+                    standardLabel != null -> standardAction
+                else -> EditorInfo.IME_ACTION_UNSPECIFIED
+            }
+            if (resolvedCustomId != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                return State(
+                    label = customLabel,
+                    active = true,
+                    behavior = Behavior.PerformAction(resolvedCustomId),
+                )
+            }
+        }
+
         if (standardLabel != null) {
             return State(
                 label = standardLabel,
                 active = true,
-                action = true,
                 behavior = Behavior.PerformAction(standardAction),
             )
+        }
+
+        if (!multiline && standardAction == EditorInfo.IME_ACTION_UNSPECIFIED) {
+            val navigateAction = when {
+                imeOptions and EditorInfo.IME_FLAG_NAVIGATE_NEXT != 0 -> EditorInfo.IME_ACTION_NEXT
+                imeOptions and EditorInfo.IME_FLAG_NAVIGATE_PREVIOUS != 0 -> EditorInfo.IME_ACTION_PREVIOUS
+                else -> EditorInfo.IME_ACTION_UNSPECIFIED
+            }
+            val navigateLabel = standardActionLabel(navigateAction, chinese)
+            if (navigateLabel != null) {
+                return State(
+                    label = navigateLabel,
+                    active = true,
+                    behavior = Behavior.PerformAction(navigateAction),
+                )
+            }
         }
 
         return plainReturn(chinese = chinese, multiline = multiline)
@@ -110,7 +139,6 @@ object ReturnKey {
     private fun plainReturn(chinese: Boolean, multiline: Boolean): State = State(
         label = KeyboardStrings.returnLabel(chinese),
         active = false,
-        action = false,
         behavior = if (multiline) Behavior.CommitNewline else Behavior.SendEnterKey,
     )
 

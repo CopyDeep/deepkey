@@ -124,7 +124,7 @@ internal class FloatingMenuPainter {
         for (i in 0 until count) {
             val label = labelAt(i)
             text.color = when {
-                !enabledAt(i) -> theme.returnDisabledText
+                !enabledAt(i) -> theme.disabledText
                 destructiveAt(i) -> theme.destructive
                 else -> theme.text
             }

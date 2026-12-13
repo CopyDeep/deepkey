@@ -38,15 +38,15 @@ DEFAULT_MANIFEST = ROOT / "app" / "src" / "main" / "assets" / "rime" / "prebuilt
 BUILD_SCRIPT = ROOT / "tools" / "rime" / "build-android.sh"
 MANIFEST_NAME = "manifest.properties"
 
-# Runtime files taken verbatim from the rime-ice source zip. cn_dicts/ and
-# lua/ are compile-time only for this app (the native build has no Lua).
+# Runtime files taken verbatim from the rime-ice source zip. cn_dicts/,
+# en_dicts/en*.dict.yaml, double-pinyin cn_en tables, and lua/ are excluded.
 RUNTIME_FILES = (
     "custom_phrase.txt",
+    "en_dicts/cn_en.txt",
     "LICENSE",
 )
 RUNTIME_DIRS = (
     "opencc",
-    "en_dicts",
 )
 REQUIRED_BUILD_FILES = (
     "build/default.yaml",
@@ -54,12 +54,19 @@ REQUIRED_BUILD_FILES = (
     "build/rime_ice.table.bin",
     "build/t9.schema.yaml",
     "build/t9.prism.bin",
-    "build/melt_eng.schema.yaml",
-    "build/radical_pinyin.schema.yaml",
 )
 REQUIRED_RUNTIME_FILES = (
     "opencc/emoji.json",
     "en_dicts/cn_en.txt",
+)
+FORBIDDEN_PREFIXES = (
+    "build/melt_eng.",
+    "build/radical_pinyin.",
+)
+FORBIDDEN_SCHEMA_TOKENS = (
+    "melt_eng",
+    "radical_pinyin",
+    "radical_lookup",
 )
 
 
@@ -294,6 +301,12 @@ def main() -> int:
                 f"build/rime_ice.schema.yaml is missing patched rules: {missing_rules}; "
                 "ensure rime_ice.custom.yaml was pushed before running RimeDeployBuildTest",
             )
+        for token in FORBIDDEN_SCHEMA_TOKENS:
+            if token in compiled_schema:
+                raise SystemExit(
+                    f"build/rime_ice.schema.yaml still references pruned component {token!r}; "
+                    "ensure rime_ice.custom.yaml was applied",
+                )
 
         compiled_t9 = (staging / "build" / "t9.schema.yaml").read_text(encoding="utf-8")
         missing_t9_rules = [rule for rule in t9_patch_rules if rule not in compiled_t9]
@@ -307,6 +320,20 @@ def main() -> int:
                 "build/t9.schema.yaml still references unavailable t9_processor; "
                 "ensure t9.custom.yaml was applied",
             )
+        for token in FORBIDDEN_SCHEMA_TOKENS:
+            if token in compiled_t9:
+                raise SystemExit(
+                    f"build/t9.schema.yaml still references pruned component {token!r}; "
+                    "ensure t9.custom.yaml was applied",
+                )
+
+        forbidden_files = [
+            path.relative_to(staging).as_posix()
+            for path in staging.rglob("*")
+            if path.is_file() and path.relative_to(staging).as_posix().startswith(FORBIDDEN_PREFIXES)
+        ]
+        if forbidden_files:
+            raise SystemExit(f"staging contains pruned build artifacts: {forbidden_files}")
 
         zip_staging(staging, args.output)
         print(f"assetVersion:    {asset_version}")

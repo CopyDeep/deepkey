@@ -25,7 +25,8 @@ data class KeyboardTheme(
     // Foreground text, icons & dividers
     val text: Int,
     val emojiIcon: Int,
-    val returnDisabledText: Int = 0xFF8E8E93.toInt(),
+    /** Muted secondary/disabled foreground color (empty states, disabled buttons/menu items). */
+    val disabledText: Int = 0xFF8E8E93.toInt(),
     val suggestionDivider: Int,
     val panelDivider: Int,
     // Candidate bar & generic press highlights
@@ -106,7 +107,7 @@ data class KeyboardTheme(
             trackpadKeyAlpha = 0.50f,
             text = 0xFF000000.toInt(),
             emojiIcon = 0xFF51555B.toInt(),
-            returnDisabledText = 0xFF8E8E93.toInt(),
+            disabledText = 0xFF8E8E93.toInt(),
             suggestionDivider = 0xFFBBBEC3.toInt(),
             panelDivider = 0xFF8C8C8C.toInt(),
             suggestionPressed = 0xFFEBEDF0.toInt(),
@@ -144,7 +145,7 @@ data class KeyboardTheme(
             trackpadKeyAlpha = 0.60f,
             text = 0xFFFFFFFF.toInt(),
             emojiIcon = 0xFFFFFFFF.toInt(),
-            returnDisabledText = 0xFF8E8E93.toInt(),
+            disabledText = 0xFF8E8E93.toInt(),
             suggestionDivider = 0xFF404040.toInt(),
             panelDivider = 0xFF101010.toInt(),
             suggestionPressed = 0xFF737373.toInt(),

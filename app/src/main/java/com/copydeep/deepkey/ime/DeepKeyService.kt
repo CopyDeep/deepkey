@@ -322,7 +322,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         keyboardView.onEditorInfo(info)
         keyboardView.theme = KeyboardTheme.from(this)
         modeManager.syncFromStore(persistResolved = true, refreshView = true)
-        modeManager.applyT9PasswordFallback(info)
+        modeManager.applyEditorModeFallback(info, fieldKey)
         ensurePredictor()
         // Retry an earlier failed install/start on the next field focus.
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
@@ -579,7 +579,9 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         suggestions.refresh()
     }
 
-    override fun onDelete(): Boolean {
+    override fun onDelete(): Boolean = onDelete(isRepeat = false)
+
+    override fun onDelete(isRepeat: Boolean): Boolean {
         keyboardView.exitKaomoji(notify = false)
         if (t9PunctCycler.backspace()) {
             suggestions.refresh()
@@ -590,7 +592,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             return true
         }
         chineseLearning.reset()
-        val deleted = inputController.delete()
+        val deleted = inputController.delete(editorInfo, isRepeat = isRepeat)
         suggestions.refresh()
         return deleted
     }
@@ -616,14 +618,15 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onReturn() {
-        // Capture letters-page input state before commitTypedLetters() clears composing.
+        // Capture Chinese input state before commitTypedLetters() clears composing.
         val inChineseInputState = keyboardView.isChineseInputState()
         val committedPinyin = finishTransientInput(
             chineseCommit = ChineseCommit.TYPED_LETTERS,
             resetLearning = true,
         )
-        // The Chinese letters-page input state is iOS's 确认 key: commit only
-        // the typed letters with no candidate, no editor action, and no newline.
+        // Chinese composing state (across letters, numbers, and symbols pages)
+        // turns Return into iOS's 确认 key: commit only the typed letters with no
+        // candidate, no editor action, and no newline, staying on the current page.
         if (inChineseInputState && committedPinyin) {
             suggestions.refresh()
             return
@@ -965,7 +968,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         StoragePaths.appVersionName(this, fallback = "0")
 
     private fun chineseEligible(): Boolean =
-        editorInfo?.let { SuggestionEligibility.allowsChinese(it.inputType) } == true
+        editorInfo?.let { SuggestionEligibility.allowsChinese(it.inputType, it.imeOptions) } == true
 
     private fun allowsPersonalizedLearning(): Boolean =
         editorInfo?.let {

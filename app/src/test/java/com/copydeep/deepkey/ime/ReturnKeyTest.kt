@@ -29,13 +29,11 @@ class ReturnKeyTest {
         val en = ReturnKey.resolve(editorInfo = null, chinese = false)
         assertEquals("return", en.label)
         assertFalse(en.active)
-        assertFalse(en.action)
         assertEquals(ReturnKey.Behavior.SendEnterKey, en.behavior)
 
         val zh = ReturnKey.resolve(editorInfo = null, chinese = true)
         assertEquals("换行", zh.label)
         assertFalse(zh.active)
-        assertFalse(zh.action)
         assertEquals(ReturnKey.Behavior.SendEnterKey, zh.behavior)
     }
 
@@ -44,13 +42,11 @@ class ReturnKeyTest {
         for (action in listOf(EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_UNSPECIFIED)) {
             val en = resolve(action = action, chinese = false)
             assertEquals("return", en.label)
-            assertFalse(en.action)
             assertFalse(en.active)
             assertEquals(ReturnKey.Behavior.SendEnterKey, en.behavior)
 
             val zh = resolve(action = action, chinese = true)
             assertEquals("换行", zh.label)
-            assertFalse(zh.action)
             assertFalse(zh.active)
             assertEquals(ReturnKey.Behavior.SendEnterKey, zh.behavior)
         }
@@ -69,13 +65,11 @@ class ReturnKeyTest {
         for ((action, enLabel, zhLabel) in cases) {
             val en = resolve(action = action, chinese = false)
             assertEquals(enLabel, en.label)
-            assertTrue("en action=$action", en.action)
             assertTrue("en action=$action", en.active)
             assertEquals(ReturnKey.Behavior.PerformAction(action), en.behavior)
 
             val zh = resolve(action = action, chinese = true)
             assertEquals(zhLabel, zh.label)
-            assertTrue("zh action=$action", zh.action)
             assertTrue("zh action=$action", zh.active)
             assertEquals(ReturnKey.Behavior.PerformAction(action), zh.behavior)
         }
@@ -93,7 +87,6 @@ class ReturnKeyTest {
         )
         assertEquals("完成", translationZh.label)
         assertTrue(translationZh.active)
-        assertTrue(translationZh.action)
         assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_DONE), translationZh.behavior)
 
         val multiline = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -107,7 +100,6 @@ class ReturnKeyTest {
         )) {
             val s = resolve(action = action, inputType = multiline)
             assertTrue("multiline action=$action must stay active", s.active)
-            assertTrue("multiline action=$action must stay action", s.action)
             assertEquals(ReturnKey.Behavior.PerformAction(action), s.behavior)
         }
     }
@@ -124,7 +116,6 @@ class ReturnKeyTest {
         )
         assertEquals("return", en.label)
         assertFalse(en.active)
-        assertFalse(en.action)
         assertEquals(ReturnKey.Behavior.CommitNewline, en.behavior)
 
         val zh = ReturnKey.resolve(
@@ -134,7 +125,6 @@ class ReturnKeyTest {
         )
         assertEquals("换行", zh.label)
         assertFalse(zh.active)
-        assertFalse(zh.action)
         assertEquals(ReturnKey.Behavior.CommitNewline, zh.behavior)
     }
 
@@ -145,7 +135,6 @@ class ReturnKeyTest {
             val s = resolve(action = action, inputType = multiline, chinese = true)
             assertEquals("换行", s.label)
             assertFalse(s.active)
-            assertFalse(s.action)
             assertEquals(ReturnKey.Behavior.CommitNewline, s.behavior)
         }
     }
@@ -159,8 +148,67 @@ class ReturnKeyTest {
         )
         assertEquals("return", s.label)
         assertFalse(s.active)
-        assertFalse(s.action)
         assertEquals(ReturnKey.Behavior.SendEnterKey, s.behavior)
+    }
+
+    @Test
+    fun navigateFlagsFallbackWhenActionIsUnspecifiedOnNonMultilineFields() {
+        val nextEn = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            extraFlags = EditorInfo.IME_FLAG_NAVIGATE_NEXT,
+            chinese = false,
+        )
+        assertEquals("next", nextEn.label)
+        assertTrue(nextEn.active)
+        assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_NEXT), nextEn.behavior)
+
+        val prevZh = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            extraFlags = EditorInfo.IME_FLAG_NAVIGATE_PREVIOUS,
+            chinese = true,
+        )
+        assertEquals("上一项", prevZh.label)
+        assertTrue(prevZh.active)
+        assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_PREVIOUS), prevZh.behavior)
+
+        // When both NAVIGATE_NEXT and NAVIGATE_PREVIOUS are present, forward navigation wins.
+        val both = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            extraFlags = EditorInfo.IME_FLAG_NAVIGATE_NEXT or EditorInfo.IME_FLAG_NAVIGATE_PREVIOUS,
+            chinese = true,
+        )
+        assertEquals("下一项", both.label)
+        assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_NEXT), both.behavior)
+
+        // Explicit IME_ACTION_NONE must NOT be overridden by navigate flags.
+        val explicitNone = resolve(
+            action = EditorInfo.IME_ACTION_NONE,
+            extraFlags = EditorInfo.IME_FLAG_NAVIGATE_NEXT,
+            chinese = true,
+        )
+        assertEquals("换行", explicitNone.label)
+        assertFalse(explicitNone.active)
+        assertEquals(ReturnKey.Behavior.SendEnterKey, explicitNone.behavior)
+
+        // Multiline text fields and NO_ENTER_ACTION must stay plain return/newline.
+        val multilineNav = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            extraFlags = EditorInfo.IME_FLAG_NAVIGATE_NEXT,
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            chinese = true,
+        )
+        assertEquals("换行", multilineNav.label)
+        assertFalse(multilineNav.active)
+        assertEquals(ReturnKey.Behavior.CommitNewline, multilineNav.behavior)
+
+        val suppressedNav = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            extraFlags = EditorInfo.IME_FLAG_NAVIGATE_NEXT or EditorInfo.IME_FLAG_NO_ENTER_ACTION,
+            chinese = false,
+        )
+        assertEquals("return", suppressedNav.label)
+        assertFalse(suppressedNav.active)
+        assertEquals(ReturnKey.Behavior.SendEnterKey, suppressedNav.behavior)
     }
 
     @Test
@@ -171,7 +219,6 @@ class ReturnKeyTest {
         )
         assertEquals("return", terminal.label)
         assertFalse(terminal.active)
-        assertFalse(terminal.action)
         assertEquals(ReturnKey.Behavior.SendEnterKey, terminal.behavior)
 
         val customSearchView = resolve(
@@ -181,7 +228,6 @@ class ReturnKeyTest {
         )
         assertEquals("搜索", customSearchView.label)
         assertTrue(customSearchView.active)
-        assertTrue(customSearchView.action)
         assertEquals(
             ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_SEARCH),
             customSearchView.behavior,
@@ -240,7 +286,6 @@ class ReturnKeyTest {
         )
         assertEquals("翻译", s.label)
         assertTrue(s.active)
-        assertTrue(s.action)
         assertEquals(ReturnKey.Behavior.PerformAction(customId), s.behavior)
 
         val withUnspecifiedMask = resolve(
@@ -257,7 +302,7 @@ class ReturnKeyTest {
     }
 
     @Test
-    fun customActionLabelIsSanitizedAndIgnoredWhenBlankOrZeroIdOrSuppressed() {
+    fun customActionLabelIsSanitizedAndValidatesActionId() {
         val messy = resolve(
             actionLabel = "  翻译\n\t搜索  ",
             actionId = 42,
@@ -275,15 +320,22 @@ class ReturnKeyTest {
         assertEquals("搜索", blankLabel.label)
         assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_SEARCH), blankLabel.behavior)
 
-        val zeroId = resolve(
+        // XML android:imeActionLabel="翻译" + android:imeOptions="actionGo" without imeActionId
+        // leaves actionId == 0; honour custom label and dispatch the standard action.
+        val zeroIdWithStandardAction = resolve(
             action = EditorInfo.IME_ACTION_GO,
             actionLabel = "翻译",
             actionId = EditorInfo.IME_ACTION_UNSPECIFIED,
             chinese = true,
         )
-        assertEquals("前往", zeroId.label)
-        assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_GO), zeroId.behavior)
+        assertEquals("翻译", zeroIdWithStandardAction.label)
+        assertTrue(zeroIdWithStandardAction.active)
+        assertEquals(
+            ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_GO),
+            zeroIdWithStandardAction.behavior,
+        )
 
+        // Custom label with actionId == 0 and no standard action falls back to plain return.
         val zeroIdNoMask = resolve(
             action = EditorInfo.IME_ACTION_UNSPECIFIED,
             actionLabel = "翻译",
@@ -294,6 +346,30 @@ class ReturnKeyTest {
         assertFalse(zeroIdNoMask.active)
         assertEquals(ReturnKey.Behavior.SendEnterKey, zeroIdNoMask.behavior)
 
+        // Explicit actionId == IME_ACTION_NONE (1) is not an executable action.
+        val noneActionIdNoMask = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            actionLabel = "翻译",
+            actionId = EditorInfo.IME_ACTION_NONE,
+            chinese = true,
+        )
+        assertEquals("换行", noneActionIdNoMask.label)
+        assertFalse(noneActionIdNoMask.active)
+        assertEquals(ReturnKey.Behavior.SendEnterKey, noneActionIdNoMask.behavior)
+
+        val noneActionIdWithStandard = resolve(
+            action = EditorInfo.IME_ACTION_DONE,
+            actionLabel = "翻译",
+            actionId = EditorInfo.IME_ACTION_NONE,
+            chinese = true,
+        )
+        assertEquals("完成", noneActionIdWithStandard.label)
+        assertTrue(noneActionIdWithStandard.active)
+        assertEquals(
+            ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_DONE),
+            noneActionIdWithStandard.behavior,
+        )
+
         val suppressedMultiline = resolve(
             extraFlags = EditorInfo.IME_FLAG_NO_ENTER_ACTION,
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
@@ -303,7 +379,6 @@ class ReturnKeyTest {
         )
         assertEquals("换行", suppressedMultiline.label)
         assertFalse(suppressedMultiline.active)
-        assertFalse(suppressedMultiline.action)
         assertEquals(ReturnKey.Behavior.CommitNewline, suppressedMultiline.behavior)
     }
 
@@ -314,13 +389,11 @@ class ReturnKeyTest {
             val single = resolve(action = unknown, inputType = InputType.TYPE_CLASS_TEXT, chinese = true)
             assertEquals("换行", single.label)
             assertFalse("unknown=$unknown must not highlight", single.active)
-            assertFalse("unknown=$unknown must not mark action", single.action)
             assertEquals(ReturnKey.Behavior.SendEnterKey, single.behavior)
 
             val multi = resolve(action = unknown, inputType = multiline, chinese = false)
             assertEquals("return", multi.label)
             assertFalse(multi.active)
-            assertFalse(multi.action)
             assertEquals(ReturnKey.Behavior.CommitNewline, multi.behavior)
         }
     }
@@ -342,7 +415,6 @@ class ReturnKeyTest {
         )
         assertEquals("搜索", s.label)
         assertTrue(s.active)
-        assertTrue(s.action)
         assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_SEARCH), s.behavior)
     }
 }

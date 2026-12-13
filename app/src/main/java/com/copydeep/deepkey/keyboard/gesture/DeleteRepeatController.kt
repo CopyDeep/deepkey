@@ -17,7 +17,7 @@ class DeleteRepeatController(
     interface Host {
         fun postDelayed(runnable: Runnable, delayMs: Long)
         fun removeCallbacks(runnable: Runnable)
-        fun onDelete(): Boolean
+        fun onDelete(isRepeat: Boolean): Boolean
         fun feedback()
         fun invalidate()
     }
@@ -30,7 +30,7 @@ class DeleteRepeatController(
     private val repeater = object : Runnable {
         override fun run() {
             if (pointerId < 0) return
-            if (!host.onDelete()) {
+            if (!host.onDelete(isRepeat = true)) {
                 cancel()
                 host.invalidate()
                 return
@@ -59,7 +59,7 @@ class DeleteRepeatController(
         count = 0
 
         // iOS deletes the first character the moment the key goes down.
-        if (!host.onDelete()) return
+        if (!host.onDelete(isRepeat = false)) return
         count = 1
 
         // Keep a reference: a tap must not leave the starter queued and begin

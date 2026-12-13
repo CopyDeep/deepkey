@@ -48,7 +48,8 @@ internal class KeyboardTouchHost(
                 view.handler.removeCallbacks(runnable)
             }
 
-            override fun onDelete(): Boolean = view.listener?.onDelete() == true
+            override fun onDelete(isRepeat: Boolean): Boolean =
+                view.listener?.onDelete(isRepeat) == true
 
             override fun feedback() {
                 view.feedback(feedbackEvent)
@@ -434,7 +435,7 @@ internal class KeyboardTouchHost(
                 if (view.t9Page == T9Page.NUMBERS_MORE) T9Page.NUMBERS else T9Page.NUMBERS_MORE,
             )
             KeyType.SHIFT -> Unit // handled by ShiftController
-            KeyType.DELETE -> view.listener?.onDelete()
+            KeyType.DELETE -> view.listener?.onDelete(isRepeat = false)
             KeyType.SPACE -> {
                 val shouldReturn = shouldSpaceReturnToLetters()
                 view.listener?.onSpace()
@@ -514,18 +515,31 @@ internal class KeyboardTouchHost(
             KeyType.SWITCH_SYMBOLS -> KeyboardView.SwitchPage.T9(
                 if (view.t9Page == T9Page.SYMBOLS_PRIMARY) T9Page.SYMBOLS_SECONDARY else T9Page.SYMBOLS_PRIMARY,
             )
-            KeyType.SWITCH_ALPHA -> KeyboardView.SwitchPage.T9(T9Page.LETTERS)
+            KeyType.SWITCH_ALPHA -> when {
+                view.chineseInputAllowed -> KeyboardView.SwitchPage.T9(T9Page.LETTERS)
+                view.t9Page.isSymbolPage -> KeyboardView.SwitchPage.T9(T9Page.NUMBERS)
+                else -> null
+            }
             else -> null
         }
     } else {
         planeForSwitch(type)?.let(KeyboardView.SwitchPage::Qwerty)
     }
 
+    private val effectiveJumpMode: InputMode
+        get() = if (view.inputMode.isT9 && !view.chineseInputAllowed) {
+            InputMode.ENGLISH
+        } else {
+            view.inputMode
+        }
+
     private fun shouldCharReturnToLetters(baseKey: String): Boolean =
-        isOnSymbolOrNumberPage() && PlaneJumpRules.charReturnsToLetters(view.inputMode, baseKey)
+        isOnSymbolOrNumberPage() && PlaneJumpRules.charReturnsToLetters(effectiveJumpMode, baseKey)
 
     private fun shouldSpaceReturnToLetters(): Boolean =
-        isOnSymbolOrNumberPage() && PlaneJumpRules.spaceReturnsToLetters(view.inputMode)
+        !view.isChineseInputState() &&
+            isOnSymbolOrNumberPage() &&
+            PlaneJumpRules.spaceReturnsToLetters(effectiveJumpMode)
 
     private fun isOnSymbolOrNumberPage(): Boolean =
         if (view.inputMode.isT9) view.t9Page.isSymbolPage else view.plane != Plane.LETTERS
@@ -533,7 +547,8 @@ internal class KeyboardTouchHost(
     private fun returnToLetters() {
         view.planeSwitch.cancel(revert = false)
         if (view.inputMode.isT9) {
-            switchT9Page(T9Page.LETTERS, exitKaomoji = false)
+            val target = if (view.chineseInputAllowed) T9Page.LETTERS else T9Page.NUMBERS
+            switchT9Page(target, exitKaomoji = false)
         } else {
             switchPlane(Plane.LETTERS, exitKaomoji = false)
         }
@@ -552,6 +567,7 @@ internal class KeyboardTouchHost(
         }
         val pointerId = event.getPointerId(index)
         val bounds = T9Rect(item.rect.left, item.rect.top, item.rect.right, item.rect.bottom)
+        val hitBounds = view.t9Metrics?.hitBoundsFor(bounds) ?: bounds
         val claimed = view.t9Gesture.onPointerDown(
             pointerId = pointerId,
             keyId = key.id,
@@ -561,6 +577,7 @@ internal class KeyboardTouchHost(
             bounds = bounds,
             x = x,
             y = y,
+            hitBounds = hitBounds,
         )
         if (claimed && view.planeSwitch.isActive && pointerId != view.planeSwitch.activePointerId) {
             view.planeSwitch.onChordInteraction()

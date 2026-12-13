@@ -75,6 +75,13 @@ class PrebuiltEngineTest {
         assertCandidates("xiexie", "谢谢")
         assertNullCommentsMenu("nihao", "你好")
 
+        // Mixed Chinese-English phrases from en_dicts/cn_en.txt remain intact,
+        // while pruned melt_eng no longer emits pure-English completions.
+        assertCandidates("adgainai", "AD钙奶")
+        assertCandidates("macosban", "macOS版")
+        assertCandidates("docklan", "Dock栏")
+        assertCandidatesAbsent("hello", "hello", limit = 20)
+
         // Bidirectional zh/z, ch/c, sh/s fuzzy pinyin (via fuzz algebra rules).
         assertCandidates("zongguo", "中国")
         assertCandidates("cifan", "吃饭")
@@ -88,8 +95,26 @@ class PrebuiltEngineTest {
         assertCandidates("chi", "吃", "次", limit = 20)
         assertCandidates("si", "四", "是", limit = 20)
         assertCandidates("shi", "是", "四", limit = 20)
-        // Non-retroflex pairs (e.g. l/n) must remain disabled.
+
+        // Bidirectional en/eng and in/ing fuzzy pinyin (exact spellings stay preferred).
+        assertCandidates("penyou", "朋友")
+        assertCandidates("chengong", "成功")
+        assertCandidates("renzheng", "认真")
+        assertCandidates("minzi", "名字")
+        assertCandidates("mintian", "明天")
+        assertCandidates("xingqing", "心情")
+        assertCandidatesOrdered("ren", "人", "仍", limit = 20)
+        assertCandidatesOrdered("zhen", "真", "正", limit = 20)
+        assertCandidatesOrdered("zheng", "正", "真", limit = 20)
+        assertCandidatesOrdered("jin", "进", "经", limit = 20)
+        assertCandidatesOrdered("jing", "经", "进", limit = 20)
+        assertCandidates("min", "民", "明", limit = 20)
+        assertCandidatesOrdered("min", "民", "名", limit = 20)
+        assertCandidatesOrdered("ming", "明", "民", limit = 20)
+
+        // Other fuzzy pairs (l/n, an/ang) must remain disabled.
         assertCandidatesAbsent("lai", "奶", limit = 20)
+        assertCandidatesAbsent("fan", "方", limit = 20)
 
         // Unpaired UTF-16 surrogates must not crash or corrupt the JNI boundary.
         RimeNative.nativeSetInput(session, "ni\uD800hao\uDC00")
@@ -132,6 +157,15 @@ class PrebuiltEngineTest {
         assertCandidates("c4", "吃", "次", limit = 20)    // ci <-> chi
         assertCandidates("s4", "是", "四", limit = 20)    // si <-> shi
         assertCandidates("z4", "知", "字", limit = 20)    // zi <-> zhi
+        // Bidirectional en/eng and in/ing fuzzy pinyin on T9.
+        assertCandidates("736968", "朋友", limit = 20)    // penyou -> 朋友
+        assertCandidates("24364664", "成功", limit = 20)  // chengong -> 成功
+        assertCandidates("73694364", "认真", limit = 20)  // renzheng -> 认真
+        assertCandidates("64694", "名字", limit = 20)     // minzi -> 名字
+        assertCandidates("6468426", "明天", limit = 20)   // mintian -> 明天
+        assertCandidates("94647464", "心情", limit = 20)  // xingqing -> 心情
+        assertCandidates("m46", "民", "明", limit = 20)   // min <-> ming
+        assertCandidates("m464", "明", "民", limit = 20)  // ming <-> min
 
         // End-to-end RimeChineseEngine in T9 mode + schema switching on the same session.
         val engine = RimeChineseEngine(session, ChineseSchema.T9)
@@ -209,6 +243,23 @@ class PrebuiltEngineTest {
                 candidate in list,
             )
         }
+        RimeNative.nativeClear(session)
+    }
+
+    private fun assertCandidatesOrdered(input: String, first: String, second: String, limit: Int = 20) {
+        assertTrue(RimeNative.nativeSetInput(session, input))
+        val spans = IntArray(limit + 1)
+        val menu = RimeNative.nativeMenu(session, limit, spans, null)
+        assertNotNull("no menu for $input", menu)
+        val list = menu!!.toList()
+        val firstIndex = list.indexOf(first)
+        val secondIndex = list.indexOf(second)
+        assertTrue("candidates for $input did not contain $first: $list", firstIndex >= 0)
+        assertTrue("candidates for $input did not contain $second: $list", secondIndex >= 0)
+        assertTrue(
+            "expected $first (idx=$firstIndex) before $second (idx=$secondIndex) for $input: $list",
+            firstIndex < secondIndex,
+        )
         RimeNative.nativeClear(session)
     }
 

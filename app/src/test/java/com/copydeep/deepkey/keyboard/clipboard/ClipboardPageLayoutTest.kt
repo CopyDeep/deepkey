@@ -43,7 +43,11 @@ class ClipboardPageLayoutTest {
                     )
                 }
                 assertNull(layout.cellBounds(tab, 6))
-                assertEquals(-1, layout.indexAt(tab, metrics.gridLeftPx - 1f, centers[0].top))
+                // Flush outer edges hit the outermost cards; outside anchor bounds returns -1.
+                assertEquals(0, layout.indexAt(tab, metrics.anchorLeftPx, centers[0].centerY))
+                assertEquals(1, layout.indexAt(tab, metrics.anchorRightPx, centers[1].centerY))
+                assertEquals(-1, layout.indexAt(tab, metrics.anchorLeftPx - 1f, centers[0].top))
+                assertEquals(-1, layout.indexAt(tab, metrics.anchorRightPx + 1f, centers[1].top))
             }
         }
     }
@@ -204,6 +208,17 @@ class ClipboardPageLayoutTest {
                 ClipboardPageLayout.CONFIRM_BUTTON_CONFIRM,
                 layout.confirmBarButtonAt(layout.confirmBarRightPx - 4f, metrics.controlCenterYPx),
             )
+            // Outer edges flush to anchorLeftPx / anchorRightPx; outside anchor returns -1.
+            assertEquals(
+                ClipboardPageLayout.CONFIRM_BUTTON_CANCEL,
+                layout.confirmBarButtonAt(metrics.anchorLeftPx, metrics.controlCenterYPx),
+            )
+            assertEquals(
+                ClipboardPageLayout.CONFIRM_BUTTON_CONFIRM,
+                layout.confirmBarButtonAt(metrics.anchorRightPx, metrics.controlCenterYPx),
+            )
+            assertEquals(-1, layout.confirmBarButtonAt(metrics.anchorLeftPx - 1f, metrics.controlCenterYPx))
+            assertEquals(-1, layout.confirmBarButtonAt(metrics.anchorRightPx + 1f, metrics.controlCenterYPx))
             assertEquals(
                 -1,
                 layout.confirmBarButtonAt(

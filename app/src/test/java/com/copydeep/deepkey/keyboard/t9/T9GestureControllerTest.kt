@@ -431,6 +431,48 @@ class T9GestureControllerTest {
         y = abcBounds.centerY,
     )
 
+    @Test
+    fun gapPressWithMicroJitterInsideHitBoundsStaysPressedAndFlicksOnlyPastHitBounds() {
+        // ABC visual bounds: x=179..261, y=83..133; half-gap hitBounds extends 3pt left/right and 2.835pt down.
+        val hitBounds = T9Rect(176f, 83f, 264f, 135.835f)
+        // Finger lands in the left inter-key gap (x=177, outside visual bounds 179, inside hitBounds 176).
+        assertTrue(
+            controller.onPointerDown(
+                pointerId = 0,
+                keyId = "t9:letter:2",
+                keyType = KeyType.T9_LETTER,
+                keyLabel = "ABC",
+                tapCommitText = "2",
+                bounds = abcBounds,
+                x = 177f,
+                y = abcBounds.centerY,
+                hitBounds = hitBounds,
+            ),
+        )
+        assertTrue(controller.isKeyHighlighted("t9:letter:2"))
+        assertTrue(host.hasPendingTimer(0))
+
+        // Normal touch jitter inside the gap (still within hitBounds) must NOT trigger a flick or cancel.
+        controller.onPointerMove(0, 176.5f, abcBounds.centerY + 1f)
+        assertNull("jitter inside hitBounds must not open flick bubble", controller.flickBubbleState)
+        assertTrue("jitter inside hitBounds keeps pressed highlight", controller.isKeyHighlighted("t9:letter:2"))
+        assertTrue("small jitter inside hitBounds keeps long-press armed", host.hasPendingTimer(0))
+
+        // Crossing past hitBounds.left triggers LEFT flick, anchored to visual abcBounds.
+        controller.onPointerMove(0, 175f, abcBounds.centerY)
+        val bubble = controller.flickBubbleState
+        assertNotNull(bubble)
+        assertEquals(T9FlickDirection.LEFT, bubble!!.direction)
+        assertEquals(abcBounds, bubble.keyBounds)
+
+        // Sliding back into the gap (inside hitBounds) dismisses the flick bubble and commits normal tap on up.
+        controller.onPointerMove(0, 177f, abcBounds.centerY)
+        assertNull(controller.flickBubbleState)
+        assertTrue(controller.isKeyHighlighted("t9:letter:2"))
+        assertTrue(controller.onPointerUp(0))
+        assertEquals(listOf("TAP:t9:letter:2:2"), host.events)
+    }
+
     private class FakeHost : T9GestureController.Host {
         override val moveSlopPx: Float = 9.5f
         override val colPitchPx: Float = 88f

@@ -252,7 +252,10 @@ class T9GestureController(
         val keyType: KeyType,
         val keyLabel: String,
         val tapCommitText: String,
+        /** Visual key cap bounds (used to anchor flick bubbles and cross popups). */
         val bounds: T9Rect,
+        /** Seamless touch bounds (key cap + half inter-key gaps, clamped to grid edges). */
+        val hitBounds: T9Rect,
         val directions: T9KeyDirections?,
         val downX: Float,
         val downY: Float,
@@ -389,6 +392,7 @@ class T9GestureController(
         bounds: T9Rect,
         x: Float,
         y: Float,
+        hitBounds: T9Rect = bounds,
     ): Boolean {
         val lockOn = T9FlickSpec.isLockOnPressKey(keyType)
         val directions = if (T9FlickSpec.isFlickableKey(keyType, keyId)) {
@@ -411,6 +415,7 @@ class T9GestureController(
             keyLabel = keyLabel,
             tapCommitText = tapCommitText,
             bounds = bounds,
+            hitBounds = hitBounds,
             directions = directions,
             downX = x,
             downY = y,
@@ -462,14 +467,14 @@ class T9GestureController(
                 if (entry.longPressArmed && dist >= host.moveSlopPx) {
                     disarmLongPress(entry)
                 }
-                if (entry.bounds.contains(x, y)) {
+                if (entry.hitBounds.contains(x, y)) {
                     return
                 }
-                // Finger crossed outside the key's bounds: enter FLICKING if valid sector
+                // Finger crossed outside the key's hit bounds: enter FLICKING if valid sector
                 // and no other pointer currently owns the single flick bubble slot,
                 // else OUTSIDE_CANCELLED.
                 disarmLongPress(entry)
-                val dir = sectorOutsideBounds(entry.bounds, x, y)
+                val dir = sectorOutsideBounds(entry.hitBounds, x, y)
                 entry.phase = if (dirs.hasDirection(dir) && !hasOtherFlickingPointer(pointerId)) {
                     Phase.Flicking(dir)
                 } else {
@@ -480,14 +485,14 @@ class T9GestureController(
 
             Phase.OutsideCancelled -> {
                 val dirs = entry.directions ?: return
-                if (entry.bounds.contains(x, y)) {
-                    // Returning inside the key bounds always restores the gray pressed
+                if (entry.hitBounds.contains(x, y)) {
+                    // Returning inside the key hit bounds always restores the gray pressed
                     // highlight (without re-arming long-press; lifting commits a tap).
                     entry.phase = Phase.PressedInside
                     invalidatePopupState()
                     return
                 }
-                val dir = sectorOutsideBounds(entry.bounds, x, y)
+                val dir = sectorOutsideBounds(entry.hitBounds, x, y)
                 if (dirs.hasDirection(dir) && !hasOtherFlickingPointer(pointerId)) {
                     entry.phase = Phase.Flicking(dir)
                     invalidatePopupState()
@@ -496,15 +501,15 @@ class T9GestureController(
 
             is Phase.Flicking -> {
                 val dirs = entry.directions ?: return
-                if (entry.bounds.contains(x, y)) {
-                    // Entering anywhere inside the key's own bounds dismisses the flick
+                if (entry.hitBounds.contains(x, y)) {
+                    // Entering anywhere inside the key's hit bounds dismisses the flick
                     // bubble and restores the normal pressed-key highlight (without
                     // re-arming long-press), matching iOS 18's 字母页点按.PNG.
                     entry.phase = Phase.PressedInside
                     invalidatePopupState()
                     return
                 }
-                val nextDir = sectorOutsideBounds(entry.bounds, x, y).takeIf(dirs::hasDirection)
+                val nextDir = sectorOutsideBounds(entry.hitBounds, x, y).takeIf(dirs::hasDirection)
                 if (nextDir == null) {
                     entry.phase = Phase.OutsideCancelled
                     invalidatePopupState()
@@ -663,6 +668,7 @@ class T9GestureController(
             keyLabel = pending.keyLabel,
             tapCommitText = pending.tapCommitText,
             bounds = pending.bounds,
+            hitBounds = pending.bounds,
             directions = pending.directions,
             downX = pending.lastX,
             downY = pending.lastY,

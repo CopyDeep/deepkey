@@ -5,7 +5,8 @@ package com.copydeep.deepkey.keyboard
  *
  * Any character key that returns to the letters page on tap also returns when
  * one of its long-press variants is chosen (matched by the source base key).
- * Space returns only in Chinese mode (and never after a trackpad cursor drag).
+ * Space returns only in Chinese mode when idle (never after a trackpad cursor
+ * drag, and never when composing where Space acts as 选定 and stays on the page).
  */
 object PlaneJumpRules {
 

@@ -1,6 +1,12 @@
 # DeepKey schema patch applied before deploying t9 (Chinese 9-key).
 # Keeps tools/rime/source/rime-ice.zip untouched for clean upstream updates.
 patch:
+  # Drop unused melt_eng dependency and inherited radical_pinyin sections.
+  schema/dependencies: []
+  melt_eng: ~
+  radical_lookup: ~
+  radical_reverse_lookup: ~
+  recognizer/patterns/radical_lookup: ~
   # Drop Hamster's custom t9_processor (not built into vanilla librime).
   engine/processors:
     - ascii_composer
@@ -15,11 +21,16 @@ patch:
   engine/translators:
     - punct_translator
     - script_translator
-  # Prepend flat/retroflex fuzzy pinyin before T9 digit projection so exact
-  # spellings stay preferred and fuzzy spellings project to T9 digits too.
+  # Prepend flat/retroflex and en/eng, in/ing fuzzy pinyin before T9 digit
+  # projection so exact spellings stay preferred and fuzzy spellings project
+  # to T9 digits too.
   speller/algebra/0+:
     - fuzz/^([zcs])h/$1/
     - fuzz/^([zcs])([^h])/$1h$2/
+    - fuzz/en$/eng/
+    - fuzz/eng$/en/
+    - fuzz/in$/ing/
+    - fuzz/ing$/in/
   # Also derive tail-only digit forms (keeping index 0 exact) so flicking an
   # initial letter followed by tapping digits on the same key (e.g. c2 -> ca,
   # d3 -> de, f36 -> fen, b264 -> bang) matches the single syllable.

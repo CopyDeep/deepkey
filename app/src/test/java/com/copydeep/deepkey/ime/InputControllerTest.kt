@@ -1,5 +1,6 @@
 package com.copydeep.deepkey.ime
 
+import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -311,6 +312,152 @@ class InputControllerTest {
                 absStart = -1,
                 absEnd = -1,
                 selectionTrusted = false,
+            ),
+        )
+    }
+
+    @Test
+    fun isRawKeyInputTypeMatchesTypeNullAndClasslessCompatHacks() {
+        assertTrue(InputController.isRawKeyInputType(InputType.TYPE_NULL))
+        // Termux enforce-char-based-input omits TYPE_CLASS_* (0x00080090).
+        val termuxCharBased =
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        assertTrue(InputController.isRawKeyInputType(termuxCharBased))
+
+        assertFalse(InputController.isRawKeyInputType(InputType.TYPE_CLASS_TEXT))
+        assertFalse(
+            InputController.isRawKeyInputType(
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            ),
+        )
+        assertFalse(InputController.isRawKeyInputType(InputType.TYPE_CLASS_NUMBER))
+        assertFalse(InputController.isRawKeyInputType(InputType.TYPE_CLASS_PHONE))
+        assertFalse(InputController.isRawKeyInputType(InputType.TYPE_CLASS_DATETIME))
+    }
+
+    @Test
+    fun resolveDeleteActionAlwaysDispatchesKeyEventForRawKeyEditors() {
+        // Termux uses BaseInputConnection(view, true) and clears its Editable on
+        // commitText(), so getTextBeforeCursor() returns "" (non-null) with [0, 0].
+        assertEquals(
+            InputController.DeleteAction.SendDeleteKey,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = true,
+                selected = "",
+                before = "",
+                trackedSelStart = 0,
+                trackedSelEnd = 0,
+                isRepeat = false,
+            ),
+        )
+        assertEquals(
+            InputController.DeleteAction.SendDeleteKey,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = true,
+                selected = null,
+                before = "",
+                trackedSelStart = 0,
+                trackedSelEnd = 0,
+                isRepeat = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveDeleteActionHandlesSelectionClusterAndFallbacks() {
+        // Active selection clears via commitText("", 1) even if starting at 0.
+        assertEquals(
+            InputController.DeleteAction.ClearSelection,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = "hello",
+                before = "",
+                trackedSelStart = 0,
+                trackedSelEnd = 5,
+                isRepeat = false,
+            ),
+        )
+
+        // Null context before cursor falls back to virtual KEYCODE_DEL.
+        assertEquals(
+            InputController.DeleteAction.SendDeleteKey,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = null,
+                before = null,
+                trackedSelStart = 0,
+                trackedSelEnd = 0,
+                isRepeat = false,
+            ),
+        )
+
+        // Multi-codepoint emoji cluster deletes its full UTF-16 length and code point count.
+        val family = "👨‍👩‍👧‍👦"
+        assertEquals(
+            InputController.DeleteAction.DeleteCluster(
+                utf16Length = family.length,
+                codePoints = family.codePointCount(0, family.length),
+            ),
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = "",
+                before = "hi$family",
+                trackedSelStart = 2 + family.length,
+                trackedSelEnd = 2 + family.length,
+                isRepeat = false,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveDeleteActionDistinguishesConfirmedStartFromUnknownEmptyContext() {
+        // Confirmed start of a standard text field: safe deleteSurroundingText(1, 0)
+        // on initial tap, and immediate stop during repeat.
+        assertEquals(
+            InputController.DeleteAction.CompatDeleteOnce,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = "",
+                before = "",
+                trackedSelStart = 0,
+                trackedSelEnd = 0,
+                isRepeat = false,
+            ),
+        )
+        assertEquals(
+            InputController.DeleteAction.NoOp,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = "",
+                before = "",
+                trackedSelStart = 0,
+                trackedSelEnd = 0,
+                isRepeat = true,
+            ),
+        )
+
+        // Unknown selection (-1, -1) or non-zero selection with empty before-text
+        // (custom BaseInputConnection or rich-text block boundary): dispatch KEYCODE_DEL.
+        assertEquals(
+            InputController.DeleteAction.SendDeleteKey,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = null,
+                before = "",
+                trackedSelStart = -1,
+                trackedSelEnd = -1,
+                isRepeat = false,
+            ),
+        )
+        assertEquals(
+            InputController.DeleteAction.SendDeleteKey,
+            InputController.resolveDeleteAction(
+                isRawKeyInput = false,
+                selected = null,
+                before = "",
+                trackedSelStart = 12,
+                trackedSelEnd = 12,
+                isRepeat = true,
             ),
         )
     }

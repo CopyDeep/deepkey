@@ -98,6 +98,38 @@ data class T9Metrics(
     fun rowBottomPx(row: Int, rowSpan: Int = 1): Float =
         rowTopPx(row) + (rowSpan - 1) * rowPitchPx + keyHeightPx
 
+    /**
+     * Expands a visual key rectangle [bounds] into its seamless touch hit-box
+     * by adding half of the inter-key gap on each interior side while clamping
+     * to the key-area work edges (`[contentLeftPx, contentRightPx]` and
+     * `[keyAreaTopPx, bottomAreaTopPx]`). In landscape T9, keys directly to
+     * the right of [landscapePanel] also absorb the narrow gap up to
+     * `panel.rightPx` so every point snapped by `findKey()` stays inside
+     * `hitBounds`.
+     */
+    fun hitBoundsFor(bounds: T9Rect): T9Rect {
+        val gapX = (colPitchPx - bounds.width).coerceAtLeast(0f)
+        val gapY = (rowPitchPx - bounds.height).coerceAtLeast(0f)
+        val halfGapX = gapX * 0.5f
+        val halfGapY = gapY * 0.5f
+        val panel = landscapePanel
+        val rawLeft = if (panel != null &&
+            bounds.left >= panel.rightPx &&
+            bounds.left - panel.rightPx <= gapX + 1f
+        ) {
+            panel.rightPx
+        } else {
+            bounds.left - halfGapX
+        }
+        val contentRight = contentLeftPx + contentWidthPx
+        return T9Rect(
+            left = min(bounds.left, max(contentLeftPx, rawLeft)),
+            top = min(bounds.top, max(keyAreaTopPx, bounds.top - halfGapY)),
+            right = max(bounds.right, min(contentRight, bounds.right + halfGapX)),
+            bottom = max(bounds.bottom, min(bottomAreaTopPx, bounds.bottom + halfGapY)),
+        )
+    }
+
     companion object {
         // Portrait reference: iPhone 16 Pro Max (440 × 956 pt @3x, total 1134px = 378.0pt).
         const val REFERENCE_WIDTH_PT = KeyboardReference.WIDTH_PT

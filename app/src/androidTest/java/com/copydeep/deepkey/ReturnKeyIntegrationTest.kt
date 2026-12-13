@@ -23,6 +23,7 @@ import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.KeyboardLayout
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.Plane
+import com.copydeep.deepkey.keyboard.t9.T9Page
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,7 +129,6 @@ class ReturnKeyIntegrationTest {
                 val resolved = ReturnKey.resolve(info, chinese = false)
                 assertEquals(enLabel, resolved.label)
                 assertTrue(resolved.active)
-                assertTrue(resolved.action)
                 assertEquals(ReturnKey.Behavior.PerformAction(action), resolved.behavior)
 
                 dispatchToRealConnection(resolved.behavior, ic!!)
@@ -148,7 +148,6 @@ class ReturnKeyIntegrationTest {
 
                         assertEquals(expectedLabel, view.returnLabelForTest())
                         assertTrue(view.returnActiveForTest())
-                        assertTrue(view.returnActionForTest())
                         assertEquals(
                             "Blue cap expected for action=$action theme=${theme.isDark} mode=$mode",
                             theme.returnActive,
@@ -188,7 +187,6 @@ class ReturnKeyIntegrationTest {
             val multilineState = ReturnKey.resolve(multilineInfo, chinese = true)
             assertEquals("换行", multilineState.label)
             assertFalse(multilineState.active)
-            assertFalse(multilineState.action)
             assertEquals(ReturnKey.Behavior.CommitNewline, multilineState.behavior)
 
             dispatchToRealConnection(multilineState.behavior, multilineIc!!)
@@ -235,7 +233,6 @@ class ReturnKeyIntegrationTest {
                 val state = ReturnKey.resolve(info, chinese = false)
                 assertEquals("return", state.label)
                 assertFalse(state.active)
-                assertFalse(state.action)
                 assertEquals(ReturnKey.Behavior.SendEnterKey, state.behavior)
 
                 var sendEnterDispatched = false
@@ -259,12 +256,13 @@ class ReturnKeyIntegrationTest {
                 )
             }
 
-            // 3. TYPE_NULL custom view (terminal / game): receives KEYCODE_ENTER DOWN + UP.
-            val rawKeys = mutableListOf<Pair<Int, Int>>()
+            // 3. TYPE_NULL custom view (terminal / game): receives virtual KEYCODE_ENTER DOWN + UP
+            // through InputController.performReturn (with VIRTUAL_KEYBOARD + SOFT_KEYBOARD flags).
+            val rawEvents = mutableListOf<KeyEvent>()
             val dummyView = View(context)
             val rawIc = object : BaseInputConnection(dummyView, false) {
                 override fun sendKeyEvent(event: KeyEvent): Boolean {
-                    rawKeys += event.keyCode to event.action
+                    rawEvents += event
                     return true
                 }
             }
@@ -276,14 +274,24 @@ class ReturnKeyIntegrationTest {
             assertEquals("return", nullState.label)
             assertFalse(nullState.active)
             assertEquals(ReturnKey.Behavior.SendEnterKey, nullState.behavior)
-            dispatchToRealConnection(nullState.behavior, rawIc)
+            InputController(connectionProvider = { rawIc }).performReturn(nullInfo)
             assertEquals(
                 listOf(
                     KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_DOWN,
                     KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_UP,
                 ),
-                rawKeys,
+                rawEvents.map { it.keyCode to it.action },
             )
+            for (event in rawEvents) {
+                assertTrue(
+                    "ENTER must carry FLAG_SOFT_KEYBOARD",
+                    event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0,
+                )
+                assertTrue(
+                    "ENTER must carry FLAG_KEEP_TOUCH_MODE",
+                    event.flags and KeyEvent.FLAG_KEEP_TOUCH_MODE != 0,
+                )
+            }
         }
     }
 
@@ -397,30 +405,31 @@ class ReturnKeyIntegrationTest {
             view.setChineseComposing(true)
             assertEquals("确认", view.returnLabelForTest())
             assertFalse(view.returnActiveForTest())
-            assertFalse(view.returnActionForTest())
             assertEquals(KeyboardTheme.Light.modifier, sampleReturnCapColor())
 
-            // 3. Switch to NUMBERS & SYMBOLS while composing -> restores blue 搜索.
+            // 3. Switch to NUMBERS & SYMBOLS while composing -> iOS 18 keeps gray 确认 across planes.
             tapKey("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
             assertEquals(Plane.NUMBERS, view.plane)
-            assertEquals("搜索", view.returnLabelForTest())
-            assertTrue(view.returnActiveForTest())
-            assertEquals(KeyboardTheme.Light.returnActive, sampleReturnCapColor())
+            assertEquals("确认", view.returnLabelForTest())
+            assertFalse(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.modifier, sampleReturnCapColor())
 
             tapKey("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+            assertEquals(Plane.SYMBOLS, view.plane)
+            assertEquals("确认", view.returnLabelForTest())
+            assertFalse(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.modifier, sampleReturnCapColor())
+
+            // 4. End composing on SYMBOLS -> restores blue 搜索 while staying on SYMBOLS.
+            view.setChineseComposing(false)
             assertEquals(Plane.SYMBOLS, view.plane)
             assertEquals("搜索", view.returnLabelForTest())
             assertTrue(view.returnActiveForTest())
             assertEquals(KeyboardTheme.Light.returnActive, sampleReturnCapColor())
 
-            // 4. Return to LETTERS while still composing -> back to gray 确认.
+            // 5. Return to LETTERS -> stays blue 搜索.
             tapKey("switch_alpha", Plane.SYMBOLS, InputMode.CHINESE_PINYIN)
             assertEquals(Plane.LETTERS, view.plane)
-            assertEquals("确认", view.returnLabelForTest())
-            assertFalse(view.returnActiveForTest())
-
-            // 5. End composing -> back to blue 搜索.
-            view.setChineseComposing(false)
             assertEquals("搜索", view.returnLabelForTest())
             assertTrue(view.returnActiveForTest())
 
@@ -478,6 +487,124 @@ class ReturnKeyIntegrationTest {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         onMain {
             assertEquals(KeyboardTheme.Light.modifier, sampleReturnCapColor())
+        }
+    }
+
+    @Test
+    fun t9ReturnKeyCoversStandardActionsComposingAcrossPagesNumericFieldsAndCustomLabels() {
+        onMain {
+            view.theme = KeyboardTheme.Light
+            inputMode = InputMode.CHINESE_T9
+            view.setInputMode(InputMode.CHINESE_T9)
+
+            // 1. Standard action on T9 LETTERS: double-height narrow Return renders blue 搜索.
+            val searchInfo = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+            }
+            editorInfo = searchInfo
+            view.onEditorInfo(searchInfo)
+            coordinator.refresh()
+            assertEquals(T9Page.LETTERS, view.t9Page)
+            assertEquals("搜索", view.returnLabelForTest())
+            assertTrue(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.returnActive, sampleActiveReturnCapColor())
+
+            // 2. Composing on T9 keeps Return=确认 and Space=选定 across all 5 T9 pages.
+            view.setChineseComposing(true)
+            for (page in listOf(
+                T9Page.LETTERS,
+                T9Page.NUMBERS,
+                T9Page.NUMBERS_MORE,
+                T9Page.SYMBOLS_PRIMARY,
+                T9Page.SYMBOLS_SECONDARY,
+            )) {
+                view.switchT9Page(page)
+                assertEquals("page=$page return label", "确认", view.returnLabelForTest())
+                assertFalse("page=$page return active", view.returnActiveForTest())
+                assertEquals("page=$page space label", "选定", findKeyByType(KeyType.SPACE).key.label)
+                assertEquals("page=$page gray cap", KeyboardTheme.Light.modifier, sampleActiveReturnCapColor())
+            }
+
+            // Ending composing on SYMBOLS_PRIMARY restores 空格 and blue 搜索 while staying on page.
+            view.switchT9Page(T9Page.SYMBOLS_PRIMARY)
+            view.setChineseComposing(false)
+            assertEquals(T9Page.SYMBOLS_PRIMARY, view.t9Page)
+            assertEquals("搜索", view.returnLabelForTest())
+            assertTrue(view.returnActiveForTest())
+            assertEquals("空格", findKeyByType(KeyType.SPACE).key.label)
+            assertEquals(KeyboardTheme.Light.returnActive, sampleActiveReturnCapColor())
+
+            // 3. Numeric field on T9 stays on T9Page.NUMBERS with field action (完成) and plain return (换行).
+            val numericDone = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                imeOptions = EditorInfo.IME_ACTION_DONE
+            }
+            editorInfo = numericDone
+            view.onEditorInfo(numericDone)
+            coordinator.refresh()
+            assertEquals(T9Page.NUMBERS, view.t9Page)
+            assertEquals("完成", view.returnLabelForTest())
+            assertTrue(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.returnActive, sampleActiveReturnCapColor())
+
+            val numericPlain = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                imeOptions = EditorInfo.IME_ACTION_NONE
+            }
+            editorInfo = numericPlain
+            view.onEditorInfo(numericPlain)
+            coordinator.refresh()
+            assertEquals(T9Page.NUMBERS, view.t9Page)
+            assertEquals("换行", view.returnLabelForTest())
+            assertFalse(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.modifier, sampleActiveReturnCapColor())
+
+            // 4. Long custom label + zero actionId with standard action on narrow T9 Return cap.
+            val xmlCustomSearch = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                actionLabel = "立即搜索超长按钮文案"
+                actionId = EditorInfo.IME_ACTION_UNSPECIFIED
+            }
+            editorInfo = xmlCustomSearch
+            view.onEditorInfo(xmlCustomSearch)
+            coordinator.refresh()
+            assertEquals("立即搜索超长按钮文案", view.returnLabelForTest())
+            assertTrue(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.returnActive, sampleActiveReturnCapColor())
+
+            // 5. IME_FLAG_NAVIGATE_NEXT with UNSPECIFIED action resolves to 下一项.
+            val navNext = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED or EditorInfo.IME_FLAG_NAVIGATE_NEXT
+            }
+            editorInfo = navNext
+            view.onEditorInfo(navNext)
+            coordinator.refresh()
+            assertEquals("下一项", view.returnLabelForTest())
+            assertTrue(view.returnActiveForTest())
+            assertEquals(KeyboardTheme.Light.returnActive, sampleActiveReturnCapColor())
+        }
+    }
+
+    private fun findKeyByType(type: KeyType): com.copydeep.deepkey.keyboard.KeyRect =
+        view.geometry.keyRects.first { it.key.type == type }
+
+    private fun sampleActiveReturnCapColor(): Int {
+        val rect = findKeyByType(KeyType.RETURN).rect
+        val bitmap = Bitmap.createBitmap(
+            view.measuredWidth.coerceAtLeast(1),
+            view.measuredHeight.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        try {
+            view.draw(Canvas(bitmap))
+            val sampleX = (rect.left + rect.width() * 0.5f).toInt().coerceIn(0, bitmap.width - 1)
+            val sampleY = (rect.top + rect.height() * 0.14f).toInt().coerceIn(0, bitmap.height - 1)
+            return bitmap.getPixel(sampleX, sampleY)
+        } finally {
+            bitmap.recycle()
         }
     }
 

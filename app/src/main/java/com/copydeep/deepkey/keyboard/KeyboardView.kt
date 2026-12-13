@@ -8,15 +8,16 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.text.InputType
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import com.copydeep.deepkey.ime.AutoCaps
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
 import com.copydeep.deepkey.ime.emoji.EmojiData
 import com.copydeep.deepkey.ime.emoji.EmojiSection
+import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.candidate.CandidateLayoutStore
 import com.copydeep.deepkey.keyboard.candidate.CandidateTouchController
 import com.copydeep.deepkey.keyboard.candidate.QuickTypeFadeController
@@ -65,6 +66,12 @@ class KeyboardView @JvmOverloads constructor(
             onChar(text)
         }
         fun onDelete(): Boolean
+        /**
+         * Delete key press (`isRepeat = false`) or hold-repeat tick
+         * (`isRepeat = true`). Defaults to [onDelete] for listeners that do not
+         * distinguish initial presses from repeat ticks.
+         */
+        fun onDelete(isRepeat: Boolean): Boolean = onDelete()
         fun onSpace()
         fun onReturn()
         fun onLanguageSwitch()
@@ -164,6 +171,10 @@ class KeyboardView @JvmOverloads constructor(
         private set
 
     var t9Page: T9Page = T9Page.LETTERS
+        private set
+
+    /** Whether the current editor allows Chinese composing (gates T9 letter/symbol guards). */
+    internal var chineseInputAllowed: Boolean = true
         private set
 
     var inputMode: InputMode = InputMode.ENGLISH
@@ -303,18 +314,12 @@ class KeyboardView @JvmOverloads constructor(
         touch.resetInteractiveState(resetCandidateEditor = true, revertPlane = false, resetTrackpadFade = true)
         strip.resetForEditor()
         val inputType = info.inputType
+        chineseInputAllowed = SuggestionEligibility.allowsChinese(inputType, info.imeOptions)
         editorInitialPlane = PlanePolicy.initialPlane(inputType)
         plane = editorInitialPlane
         t9Page = initialT9PageFor(editorInitialPlane)
         strip.resetReturnKey()
-        val isTextField = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT
-        val autoCapEnabled = !inputMode.isChinese && isTextField && (
-            inputType and (
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
-                    InputType.TYPE_TEXT_FLAG_CAP_WORDS or
-                    InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                ) != 0
-            )
+        val autoCapEnabled = !inputMode.isChinese && AutoCaps.isEligible(inputType)
         shift.resetForEditor(autoCapEnabled)
         if (leavingPage || wasT9Active != isT9Active) {
             geometry.recomputeMetrics(rebuildKeys = true)
@@ -554,8 +559,8 @@ class KeyboardView @JvmOverloads constructor(
         shift.setAutoCaps(shouldCapitalize)
     }
 
-    fun setReturnKey(label: String, active: Boolean, action: Boolean) =
-        strip.setReturnKey(label, active, action)
+    fun setReturnKey(label: String, active: Boolean) =
+        strip.setReturnKey(label, active)
 
     internal fun isChineseInputState(): Boolean = strip.isChineseInputState()
 
@@ -805,7 +810,6 @@ class KeyboardView @JvmOverloads constructor(
     internal fun isLanguageMenuActiveForTest(): Boolean = languageMenu.isActive
     internal fun returnLabelForTest(): String? = strip.returnLabel
     internal fun returnActiveForTest(): Boolean = strip.returnActive
-    internal fun returnActionForTest(): Boolean = strip.returnAction
     internal fun isQuickTypeFadeActiveForTest(): Boolean = quickTypeFade.isActive
     internal fun trackpadFadeProgressForTest(): Float = trackpadFade.progress
     internal fun isT9CrossPopupActiveForTest(): Boolean = t9Gesture.isCrossPopupActive

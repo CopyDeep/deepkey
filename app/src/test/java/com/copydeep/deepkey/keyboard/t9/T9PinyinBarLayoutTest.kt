@@ -26,6 +26,12 @@ class T9PinyinBarLayoutTest {
         assertEquals(80f, layout.cellWidth(0), 0.001f)
         assertEquals(0, layout.indexAt(50f, 0f))
         assertEquals(1, layout.indexAt(120f, 0f))
+        // Leading inset (0..10) snaps to item 0; gap (90..100) splits at midpoint 95.
+        assertEquals(0, layout.indexAt(0f, 0f))
+        assertEquals(0, layout.indexAt(94.9f, 0f))
+        assertEquals(1, layout.indexAt(95.1f, 0f))
+        // Trailing empty space past the last item + half-gap returns -1.
+        assertEquals(-1, layout.indexAt(470f, 0f))
         assertEquals(-1, layout.indexAt(-5f, 0f))
         assertEquals(-1, layout.indexAt(520f, 0f))
 

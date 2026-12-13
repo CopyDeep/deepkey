@@ -80,7 +80,6 @@ internal class KeyboardCanvasRenderer(
                 plane = view.plane
                 returnLabel = view.strip.returnLabel
                 returnActive = view.strip.returnActive
-                returnAction = view.strip.returnAction
                 trackpadContentFade = view.trackpadFadeProgress
                 calloutKey = view.popupController.calloutKey
                 accentKey = view.popupController.accentKey

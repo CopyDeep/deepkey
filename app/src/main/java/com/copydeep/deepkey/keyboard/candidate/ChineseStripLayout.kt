@@ -1,5 +1,6 @@
 package com.copydeep.deepkey.keyboard.candidate
 
+import com.copydeep.deepkey.keyboard.core.HorizontalStripHitTest
 import com.copydeep.deepkey.keyboard.style.StripMetrics
 import kotlin.math.max
 
@@ -53,18 +54,19 @@ class ChineseStripLayout(
         return CellBounds(left, 0f, left + widths[index], heightPx)
     }
 
-    /** Candidate under [x], or -1 outside the scrolling viewport. */
+    /** Candidate under [x], snapping inter-item gaps at midpoints, or -1 outside the viewport. */
     fun indexAt(x: Float, scrollPx: Float): Int {
         if (widths.isEmpty()) return -1
-        val contentRight = contentLeftPx + viewportWidthPx
-        if (x < contentLeftPx || x > contentRight) return -1
         val baseLeft = contentLeftPx + leftInset - scrollPx
-        for (i in widths.indices) {
-            val left = baseLeft + offsets[i]
-            if (x < left) return -1
-            if (x <= left + widths[i]) return i
-        }
-        return -1
+        return HorizontalStripHitTest.indexAt(
+            x = x,
+            viewportLeft = contentLeftPx,
+            viewportRight = contentLeftPx + viewportWidthPx,
+            count = widths.size,
+            trailingBufferPx = gap * 0.5f,
+            itemLeft = { i -> baseLeft + offsets[i] },
+            itemRight = { i -> baseLeft + offsets[i] + widths[i] },
+        )
     }
 
     /** Scroll offset that puts candidate [index] at the viewport's left inset. */

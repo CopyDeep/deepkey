@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
+import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -790,6 +791,45 @@ class T9PortraitTouchTest {
         }
         assertFalse(onMain { view.isTrackpadActive })
         assertTrue("dragging trackpad should emit cursor steps", cursorMoves.isNotEmpty())
+    }
+
+    @Test
+    fun numericAndDateTimeFieldsGuardT9LettersAndUseAsciiSymbols() {
+        onMain {
+            view.onEditorInfo(
+                EditorInfo().apply {
+                    inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
+                },
+            )
+            measureAndLayout()
+        }
+        assertEquals(T9Page.NUMBERS, onMain { view.t9Page })
+
+        // Tapping 拼音 in a non-Chinese numeric/datetime field must not enter dead T9 LETTERS.
+        tapKeyById("t9:switch_alpha")
+        assertEquals(T9Page.NUMBERS, onMain { view.t9Page })
+
+        // Tapping #@¥ opens ASCII symbol pages (: and (, not full-width ： / （).
+        tapKeyById("t9:switch_symbols")
+        assertEquals(T9Page.SYMBOLS_PRIMARY, onMain { view.t9Page })
+        val asciiColon = onMain { findKeyByChar(":") }
+        val fullWidthColon = onMain { findKeyByChar("：") }
+        assertNotNull("non-Chinese T9 symbol page must provide ASCII ':'", asciiColon)
+        assertNull("non-Chinese T9 symbol page must not show full-width '：'", fullWidthColon)
+
+        // Bottom-left key is labeled "123" (not "ABC"/"拼音") and returns to T9Page.NUMBERS.
+        val returnKey = onMain { findKeyById("switch_alpha") }
+        assertNotNull(returnKey)
+        assertEquals("123", returnKey!!.key.label)
+
+        // Tapping ASCII ':' commits ':' without jumping to dead LETTERS.
+        tapAt(asciiColon!!.rect.centerX(), asciiColon.rect.centerY())
+        assertEquals(listOf(":"), chars)
+        assertEquals(T9Page.SYMBOLS_PRIMARY, onMain { view.t9Page })
+
+        // Tapping bottom-left "123" returns cleanly to T9Page.NUMBERS.
+        tapAt(returnKey.rect.centerX(), returnKey.rect.centerY())
+        assertEquals(T9Page.NUMBERS, onMain { view.t9Page })
     }
 
     private fun dispatchMotion(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float) {

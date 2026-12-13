@@ -19,7 +19,6 @@ class KeyRenderState(
     var plane: Plane = Plane.LETTERS,
     var returnLabel: String? = null,
     var returnActive: Boolean = false,
-    var returnAction: Boolean = false,
     var trackpadContentFade: Float = 0f,
     var calloutKey: KeyRect? = null,
     var accentKey: KeyRect? = null,
@@ -194,11 +193,7 @@ class KeyPainter(
             KeyType.RETURN -> {
                 paints.text.typeface = paints.typefaceFunction
                 paints.text.textSize = t9?.functionFontSizePx ?: metrics.specialFontSizePx
-                paints.text.color = when {
-                    state.returnActive -> theme.onAccent
-                    state.returnAction -> theme.returnDisabledText
-                    else -> theme.text
-                }
+                paints.text.color = if (state.returnActive) theme.onAccent else theme.text
                 paints.text.alpha = contentAlpha
                 drawFittedCenteredText(
                     canvas,

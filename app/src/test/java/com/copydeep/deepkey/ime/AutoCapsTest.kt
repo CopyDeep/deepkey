@@ -84,4 +84,46 @@ class AutoCapsTest {
         assertFalse(AutoCaps.shouldCapitalize(decimalNumber, ""))
         assertFalse(AutoCaps.shouldCapitalize(decimalNumber, "12 "))
     }
+
+    @Test
+    fun isEligibleRequiresTextClassAndAtLeastOneCapFlag() {
+        assertTrue(AutoCaps.isEligible(sentences))
+        assertTrue(AutoCaps.isEligible(words))
+        assertTrue(AutoCaps.isEligible(characters))
+
+        assertFalse(AutoCaps.isEligible(plain))
+        assertFalse(AutoCaps.isEligible(InputType.TYPE_NULL))
+        assertFalse(
+            AutoCaps.isEligible(
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            ),
+        )
+        assertFalse(
+            AutoCaps.isEligible(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED),
+        )
+    }
+
+    @Test
+    fun passwordsUriAndEmailNeverAutoCapitalizeEvenWithCapFlags() {
+        val suppressedVariations = listOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_URI,
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+        )
+        val capFlags = listOf(
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            InputType.TYPE_TEXT_FLAG_CAP_WORDS,
+            InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,
+        )
+        for (variation in suppressedVariations) {
+            for (flag in capFlags) {
+                val inputType = InputType.TYPE_CLASS_TEXT or variation or flag
+                assertFalse("Expected AutoCaps disabled for 0x${inputType.toString(16)}", AutoCaps.isEligible(inputType))
+                assertFalse(AutoCaps.shouldCapitalize(inputType, ""))
+            }
+        }
+    }
 }

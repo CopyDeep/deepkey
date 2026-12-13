@@ -88,8 +88,6 @@ class RimeDeployBuildTest {
             RimeNative.nativeDeployConfig("default.yaml", "config_version"),
         )
         for (name in listOf(
-            "melt_eng.schema.yaml",
-            "radical_pinyin.schema.yaml",
             "rime_ice.schema.yaml",
             "t9.schema.yaml",
         )) {
@@ -108,11 +106,29 @@ class RimeDeployBuildTest {
             "deploy did not produce t9.prism.bin",
             File(user, "build/t9.prism.bin").isFile,
         )
-        assertPatchApplied(patch, File(user, "build/rime_ice.schema.yaml"))
+        val compiledRimeIce = assertPatchApplied(patch, File(user, "build/rime_ice.schema.yaml"))
         val compiledT9 = assertPatchApplied(t9Patch, File(user, "build/t9.schema.yaml"))
         assertFalse(
             "deployed t9.schema.yaml still references unavailable t9_processor",
             compiledT9.contains("t9_processor"),
+        )
+        for (token in listOf("melt_eng", "radical_pinyin", "radical_lookup")) {
+            assertFalse(
+                "deployed rime_ice.schema.yaml still references pruned $token",
+                compiledRimeIce.contains(token),
+            )
+            assertFalse(
+                "deployed t9.schema.yaml still references pruned $token",
+                compiledT9.contains(token),
+            )
+        }
+        assertFalse(
+            "deploy should not produce melt_eng artifacts",
+            File(user, "build/melt_eng.table.bin").exists(),
+        )
+        assertFalse(
+            "deploy should not produce radical_pinyin artifacts",
+            File(user, "build/radical_pinyin.table.bin").exists(),
         )
         // cache/rime-deploy/user/build is pulled by prebuild-rime-ice.py.
     }

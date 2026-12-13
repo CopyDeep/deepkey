@@ -17,13 +17,10 @@ internal class KeyboardStripState(
         private set
     var returnActive: Boolean = false
         private set
-    var returnAction: Boolean = false
-        private set
 
-    /** Field-level Return state before the letters-page input override. */
+    /** Field-level Return state before the Chinese composing 确认 override. */
     private var baseReturnLabel: String? = null
     private var baseReturnActive: Boolean = false
-    private var baseReturnAction: Boolean = false
 
     var suggestionBarVisible: Boolean = false
         private set
@@ -72,48 +69,38 @@ internal class KeyboardStripState(
         view.t9LandscapePanel.onCandidatesChanged()
     }
 
-    fun setReturnKey(label: String, active: Boolean, action: Boolean) {
-        if (baseReturnLabel == label &&
-            baseReturnActive == active &&
-            baseReturnAction == action
-        ) {
-            return
-        }
+    fun setReturnKey(label: String, active: Boolean) {
+        if (baseReturnLabel == label && baseReturnActive == active) return
         baseReturnLabel = label
         baseReturnActive = active
-        baseReturnAction = action
         applyReturnState()
     }
 
     fun resetReturnKey() {
         baseReturnLabel = KeyboardStrings.returnLabel(view.inputMode.isChinese)
         baseReturnActive = false
-        baseReturnAction = false
         applyReturnState()
     }
 
     /**
-     * Chinese letters-page input state replaces the field's Return label with
-     * 确认 in the normal, non-highlighted colour. The field's action label
-     * and colour come back once composing ends.
+     * Chinese composing input state (across letters, numbers, and symbols
+     * pages) replaces the field's Return label with 确认 in the normal,
+     * non-highlighted colour. The field's action label and colour come back
+     * once composing ends.
      */
     fun applyReturnState() {
         val inputState = isChineseInputState()
         val label = if (inputState) KeyboardStrings.CONFIRM_ZH else baseReturnLabel
         val active = !inputState && baseReturnActive
-        val action = !inputState && baseReturnAction
-        if (returnLabel == label && returnActive == active && returnAction == action) return
+        if (returnLabel == label && returnActive == active) return
         returnLabel = label
         returnActive = active
-        returnAction = action
         view.invalidate()
     }
 
-    /** The letters-page-only input state from the iOS Chinese keyboard. */
+    /** True while the Chinese engine has an active pinyin composition on any plane/page. */
     fun isChineseInputState(): Boolean =
-        view.inputMode.isChinese &&
-            (if (view.inputMode.isT9) view.t9Page == T9Page.LETTERS else view.plane == Plane.LETTERS) &&
-            chineseComposingActive
+        view.inputMode.isChinese && chineseComposingActive
 
     /** True when idle Chinese next-word predictions should populate the candidate strip. */
     fun showsChinesePredictions(): Boolean =

@@ -164,4 +164,48 @@ class CandidateLayoutTest {
         assertEquals(0, layout.gridRows)
         assertEquals(0f, layout.maxScrollPx, 0.001f)
     }
+
+    @Test
+    fun chineseStripAndPanelSnapInterItemGapsWithoutCapturingTrailingEmptySpace() {
+        val strip = ChineseStripLayout(
+            labels = listOf("你", "好"),
+            strip = metrics.strip,
+            contentLeftPx = 0f,
+            viewportWidthPx = 600f,
+            measurer = measurer,
+        )
+        val firstLeft = strip.cellLeft(0, 0f)
+        val firstRight = firstLeft + strip.cellWidth(0)
+        val secondLeft = strip.cellLeft(1, 0f)
+        val secondRight = secondLeft + strip.cellWidth(1)
+        val mid = (firstRight + secondLeft) * 0.5f
+
+        // Leading inset snaps to first candidate.
+        assertEquals(0, strip.indexAt(0f, 0f))
+        // Inter-item gap splits cleanly at midpoint.
+        assertEquals(0, strip.indexAt(mid - 0.1f, 0f))
+        assertEquals(1, strip.indexAt(mid + 0.1f, 0f))
+        // Empty space far past the last candidate returns -1.
+        assertEquals(-1, strip.indexAt(secondRight + metrics.strip.gapPx + 20f, 0f))
+
+        // Expanded panel row: leading inset + inter-cell gap split, trailing void ignored.
+        val leadingInset = metrics.panel.leftInsetPx + metrics.panel.contentInsetPx
+        val panel = ChinesePanelLayout(
+            labels = listOf("你", "好"),
+            panel = metrics.panel,
+            gridLeftPx = leadingInset,
+            gridWidthPx = 600f,
+            headerHeightPx = 50f,
+            rowHeightPx = 40f,
+            viewportHeightPx = 200f,
+            measurer = measurer,
+        )
+        val c0 = panel.cells[0]
+        val c1 = panel.cells[1]
+        val panelMid = (c0.left + c0.width + c1.left) * 0.5f
+        assertEquals(0, panel.indexAt(0f, 25f, 0f))
+        assertEquals(0, panel.indexAt(panelMid - 0.1f, 25f, 0f))
+        assertEquals(1, panel.indexAt(panelMid + 0.1f, 25f, 0f))
+        assertEquals(-1, panel.indexAt(c1.left + c1.width + metrics.panel.itemGapPx + 20f, 25f, 0f))
+    }
 }

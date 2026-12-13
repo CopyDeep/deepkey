@@ -14,12 +14,10 @@ import kotlin.math.min
 
 class InputController internal constructor(
     private val connectionProvider: () -> InputConnection?,
-    private val sendEnterKey: () -> Unit,
 ) {
 
     constructor(service: InputMethodService) : this(
         connectionProvider = { service.currentInputConnection },
-        sendEnterKey = { service.sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) },
     )
 
     private val ic: InputConnection?
@@ -150,40 +148,71 @@ class InputController internal constructor(
         if (connection.deleteSurroundingText(count, 0)) return
         // Last resort for editors that only honour key events.
         repeat(count) {
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            sendVirtualKey(connection, KeyEvent.KEYCODE_DEL)
         }
     }
 
-    fun delete(): Boolean {
+    /**
+     * Deletes one grapheme cluster, active selection, or virtual backspace key
+     * depending on [editorInfo] and connection state.
+     *
+     * Returns `true` when key repeat should continue while the Delete key is
+     * held, and `false` once the cursor is confirmed at the start of a normal
+     * text field.
+     */
+    fun delete(editorInfo: EditorInfo? = null, isRepeat: Boolean = false): Boolean {
         val connection = ic ?: return false
-        // If text is currently selected (including Select All starting at 0),
-        // delete the selection instead of trying to delete before it.
-        if (!connection.getSelectedText(0).isNullOrEmpty()) {
-            connection.commitText("", 1)
-            return true
+        val rawKeyInput = isRawKeyInput(editorInfo)
+        val selected = if (rawKeyInput) null else connection.getSelectedText(0)
+        val before = if (rawKeyInput || !selected.isNullOrEmpty()) {
+            null
+        } else {
+            connection.getTextBeforeCursor(DELETE_CONTEXT, 0)
         }
-        val before = connection.getTextBeforeCursor(DELETE_CONTEXT, 0)
-        if (before == null) {
-            // Raw-key / TYPE_NULL editors (terminals, games, custom views)
-            // return null from getTextBeforeCursor(); fall back to KEYCODE_DEL.
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-            return true
+        val action = resolveDeleteAction(
+            isRawKeyInput = rawKeyInput,
+            selected = selected,
+            before = before,
+            trackedSelStart = trackedSelectionStart,
+            trackedSelEnd = trackedSelectionEnd,
+            isRepeat = isRepeat,
+        )
+        return when (action) {
+            DeleteAction.SendDeleteKey -> {
+                sendVirtualKey(connection, KeyEvent.KEYCODE_DEL)
+                true
+            }
+            DeleteAction.ClearSelection -> {
+                connection.commitText("", 1)
+                if (trackedSelectionStart >= 0 && trackedSelectionEnd >= 0) {
+                    val collapsed = min(trackedSelectionStart, trackedSelectionEnd)
+                    trackedSelectionStart = collapsed
+                    trackedSelectionEnd = collapsed
+                }
+                true
+            }
+            is DeleteAction.DeleteCluster -> {
+                val deleted = connection.deleteSurroundingText(action.utf16Length, 0) ||
+                    connection.deleteSurroundingTextInCodePoints(action.codePoints, 0)
+                if (deleted) {
+                    if (trackedSelectionStart >= 0 && trackedSelectionStart == trackedSelectionEnd) {
+                        trackedSelectionStart = (trackedSelectionStart - action.utf16Length).coerceAtLeast(0)
+                        trackedSelectionEnd = trackedSelectionStart
+                    }
+                } else {
+                    sendVirtualKey(connection, KeyEvent.KEYCODE_DEL)
+                }
+                true
+            }
+            DeleteAction.CompatDeleteOnce -> {
+                // Safe AOSP LatinIME compatibility ping for custom editors/wrappers
+                // that observe deleteSurroundingText(1, 0) at index 0, without
+                // leaking a raw KEYCODE_DEL event or starting key repeat.
+                connection.deleteSurroundingText(1, 0)
+                false
+            }
+            DeleteAction.NoOp -> false
         }
-        if (before.isEmpty()) return false
-        // Delete the whole grapheme cluster: skin-tone, ZWJ and flag emoji are
-        // made of several code points, and removing one leaves a different
-        // emoji behind.
-        val clusterLength = GraphemeText.lastClusterLength(before)
-        if (clusterLength <= 0) return false
-        if (connection.deleteSurroundingText(clusterLength, 0)) return true
-        val cluster = before.toString().takeLast(clusterLength)
-        val codePoints = cluster.codePointCount(0, cluster.length)
-        if (connection.deleteSurroundingTextInCodePoints(codePoints, 0)) return true
-        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-        return true
     }
 
     fun space() {
@@ -196,7 +225,7 @@ class InputController internal constructor(
             behavior = ReturnKey.resolve(editorInfo, chinese = false).behavior,
             performAction = { actionId -> connection.performEditorAction(actionId) },
             commitNewline = { connection.commitText("\n", 1) },
-            sendEnterKey = sendEnterKey,
+            sendEnterKey = { sendVirtualKey(connection, KeyEvent.KEYCODE_ENTER) },
         )
     }
 
@@ -214,8 +243,7 @@ class InputController internal constructor(
     fun moveCursor(direction: Int, editorInfo: EditorInfo? = null): Boolean {
         if (direction == 0) return false
         val connection = ic ?: return false
-        val isRawKeyInput = editorInfo?.inputType == InputType.TYPE_NULL
-        if (isRawKeyInput) {
+        if (isRawKeyInput(editorInfo)) {
             sendDpadKey(connection, direction)
             return true
         }
@@ -293,6 +321,16 @@ class InputController internal constructor(
 
     private fun sendDpadKey(connection: InputConnection, direction: Int) {
         val keyCode = if (direction > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        sendVirtualKey(connection, keyCode)
+    }
+
+    /**
+     * Dispatches a standard soft-keyboard down/up key pair matching
+     * [InputMethodService.sendDownUpKeyEvents]: valid uptime timestamps,
+     * [KeyCharacterMap.VIRTUAL_KEYBOARD], and
+     * `FLAG_SOFT_KEYBOARD | FLAG_KEEP_TOUCH_MODE`.
+     */
+    private fun sendVirtualKey(connection: InputConnection, keyCode: Int) {
         val now = SystemClock.uptimeMillis()
         val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
         connection.sendKeyEvent(
@@ -323,6 +361,27 @@ class InputController internal constructor(
         )
     }
 
+    internal sealed interface DeleteAction {
+        /** Dispatch a virtual `KEYCODE_DEL` down/up event pair and allow repeat. */
+        data object SendDeleteKey : DeleteAction
+
+        /** Replace the active selection via `commitText("", 1)` and allow repeat. */
+        data object ClearSelection : DeleteAction
+
+        /** Delete one grapheme cluster before the cursor and allow repeat. */
+        data class DeleteCluster(val utf16Length: Int, val codePoints: Int) : DeleteAction
+
+        /**
+         * One-shot `deleteSurroundingText(1, 0)` compatibility ping at confirmed
+         * `[0, 0]` on initial tap, matching AOSP LatinIME without leaking a raw
+         * key event or starting key repeat.
+         */
+        data object CompatDeleteOnce : DeleteAction
+
+        /** Confirmed start of document during repeat: stop immediately. */
+        data object NoOp : DeleteAction
+    }
+
     internal sealed interface CursorMoveAction {
         data object ClampAtBoundary : CursorMoveAction
         data class SetSelection(val index: Int) : CursorMoveAction
@@ -341,6 +400,61 @@ class InputController internal constructor(
 
         /** Local window around each chunk edge for grapheme-safe splitting. */
         private const val CHUNK_CLUSTER_WINDOW = 64
+
+        /**
+         * True when [editorInfo] represents a raw-key / non-rich input field
+         * whose [InputType.TYPE_MASK_CLASS] is [InputType.TYPE_NULL] — covering
+         * both standard `TYPE_NULL` terminals/games and char-based compatibility
+         * hacks (e.g. Termux `enforce-char-based-input`) that omit a class bit.
+         */
+        internal fun isRawKeyInput(editorInfo: EditorInfo?): Boolean =
+            editorInfo != null && isRawKeyInputType(editorInfo.inputType)
+
+        internal fun isRawKeyInputType(inputType: Int): Boolean =
+            (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL
+
+        /**
+         * Resolves how to execute one backspace press/repeat following Android's
+         * `InputConnection` contract and AOSP LatinIME's `InputLogic`:
+         * - Raw-key (`TYPE_NULL` class) connections always dispatch `KEYCODE_DEL`
+         *   directly without probing `getTextBeforeCursor()`, because terminals
+         *   such as Termux use `BaseInputConnection(view, true)` whose cleared
+         *   `Editable` returns `""` instead of `null`.
+         * - Standard text connections delete active selections or full grapheme
+         *   clusters; when `before` is unavailable or cursor position is not
+         *   confirmed at `(0, 0)`, they fall back to `KEYCODE_DEL`.
+         * - At confirmed `(0, 0)` in a standard text field, an initial tap issues
+         *   a safe, non-failing `deleteSurroundingText(1, 0)` compatibility ping
+         *   (without starting repeat), and repeat ticks stop immediately.
+         */
+        internal fun resolveDeleteAction(
+            isRawKeyInput: Boolean,
+            selected: CharSequence?,
+            before: CharSequence?,
+            trackedSelStart: Int,
+            trackedSelEnd: Int,
+            isRepeat: Boolean,
+        ): DeleteAction {
+            if (isRawKeyInput) return DeleteAction.SendDeleteKey
+            if (!selected.isNullOrEmpty()) return DeleteAction.ClearSelection
+            if (before == null) return DeleteAction.SendDeleteKey
+            if (before.isNotEmpty()) {
+                // Delete the whole grapheme cluster: skin-tone, ZWJ and flag
+                // emoji span several code points and splitting one corrupts it.
+                val clusterLength = GraphemeText.lastClusterLength(before)
+                if (clusterLength > 0) {
+                    val start = (before.length - clusterLength).coerceAtLeast(0)
+                    val codePoints = Character.codePointCount(before, start, before.length)
+                    return DeleteAction.DeleteCluster(
+                        utf16Length = clusterLength,
+                        codePoints = codePoints,
+                    )
+                }
+            }
+            val confirmedAtStart = trackedSelStart == 0 && trackedSelEnd == 0
+            if (!confirmedAtStart) return DeleteAction.SendDeleteKey
+            return if (isRepeat) DeleteAction.NoOp else DeleteAction.CompatDeleteOnce
+        }
 
         /**
          * Resolves how to execute one cursor trackpad step without letting

@@ -117,13 +117,13 @@ class ClipboardPageLayout(
     /** Card under ([x], [y]) on [tab], or -1 for an empty slot / outside the grid. */
     fun indexAt(tab: ClipboardTab, x: Float, y: Float): Int {
         if (cellWidthPx <= 0f || cellHeightPx <= 0f) return -1
-        val relX = x - metrics.gridLeftPx
         val relY = y - metrics.gridTopPx
-        if (relX < 0f || relY < 0f ||
-            relX >= metrics.gridWidthPx || relY >= metrics.gridHeightPx
+        if (x < metrics.anchorLeftPx || x > metrics.anchorRightPx ||
+            relY < 0f || relY >= metrics.gridHeightPx
         ) {
             return -1
         }
+        val relX = (x - metrics.gridLeftPx).coerceIn(0f, max(0f, metrics.gridWidthPx - 1e-3f))
         val column = (relX / cellWidthPx).toInt().coerceIn(0, columns - 1)
         val row = (relY / cellHeightPx).toInt().coerceIn(0, rows - 1)
         val index = row * columns + column
@@ -185,8 +185,8 @@ class ClipboardPageLayout(
         val barRight = confirmBarRightPx
         val barWidth = max(0f, barRight - barLeft)
         val hitWidth = min(spec.confirmHitWidthPt * metrics.scale, barWidth * spec.maxConfirmHitRatio)
-        val outerLeft = metrics.gridLeftPx
-        val outerRight = metrics.gridLeftPx + metrics.gridWidthPx
+        val outerLeft = metrics.anchorLeftPx
+        val outerRight = metrics.anchorRightPx
         return when {
             x >= outerLeft && x <= barLeft + hitWidth -> CONFIRM_BUTTON_CANCEL
             x >= barRight - hitWidth && x <= outerRight -> CONFIRM_BUTTON_CONFIRM
