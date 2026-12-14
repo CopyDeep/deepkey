@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.2.2-007AFF" alt="v1.2.2">
+  <img src="https://img.shields.io/badge/version-v1.2.3-007AFF" alt="v1.2.3">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 | Item | Details |
 |---|---|
-| **Version** | `v1.2.2` |
+| **Version** | `v1.2.3` |
 | **Package** | `com.copydeep.deepkey` |
 | **Android Support** | Android 9+ (`minSdk 28` / `targetSdk 36`) |
 | **ABI** | `arm64-v8a` (64-bit slab phones) |
@@ -60,11 +60,11 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 ## Installation & Setup
 
-1. Download the latest APK (`deepkey-v1.2.2-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
+1. Download the latest APK (`deepkey-v1.2.3-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
 2. Open **DeepKey**, tap **Enable Keyboard** in Android Settings, and select DeepKey in the input method picker.
 3. Optional `adb` install (`--no-streaming` is required on some OEM ROMs such as ColorOS):
    ```bash
-   adb install --no-streaming -r deepkey-v1.2.2-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.2.3-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```

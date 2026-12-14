@@ -59,20 +59,25 @@ class SuggestionEligibilityTest {
     }
 
     @Test
-    fun editorsCanOptOut() {
-        assertFalse(
-            SuggestionEligibility.showsSuggestions(
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
-            ),
-        )
-    }
-
-    @Test
-    fun noSuggestionSearchFieldsStillAllowChinese() {
-        val inputType = InputType.TYPE_CLASS_TEXT or
+    fun noSuggestionsFlagOnNormalTextKeepsEnglishAndChineseEligible() {
+        val singleLine = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val multiLineChat = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        assertFalse(SuggestionEligibility.showsSuggestions(inputType))
-        assertTrue(SuggestionEligibility.allowsChinese(inputType))
+        assertTrue(SuggestionEligibility.showsSuggestions(singleLine))
+        assertTrue(SuggestionEligibility.allowsChinese(singleLine))
+        assertTrue(SuggestionEligibility.showsSuggestions(multiLineChat))
+        assertTrue(SuggestionEligibility.allowsChinese(multiLineChat))
+
+        // Excluded variations stay excluded even when combined with NO_SUGGESTIONS.
+        val uriNoSuggestions = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_URI or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val visiblePasswordNoSuggestions = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        assertFalse(SuggestionEligibility.showsSuggestions(uriNoSuggestions))
+        assertFalse(SuggestionEligibility.showsSuggestions(visiblePasswordNoSuggestions))
     }
 
     @Test
@@ -130,18 +135,31 @@ class SuggestionEligibilityTest {
 
         val noSuggestions = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         assertTrue(SuggestionEligibility.allowsPersonalizedLearning(noSuggestions, 0))
-        assertFalse(SuggestionEligibility.allowsEnglishLearning(noSuggestions, 0))
+        assertTrue(SuggestionEligibility.allowsEnglishLearning(noSuggestions, 0))
+        assertFalse(SuggestionEligibility.allowsEnglishLearning(noSuggestions, noLearning))
     }
 
     @Test
-    fun filterAndPhoneticFieldsDisableEnglishQuickTypeWhileKeepingChinese() {
+    fun filterFieldsAllowEnglishQuickTypeWhilePhoneticStaysExcluded() {
         val filter = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER
+        val filterNoSuggestions = filter or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         val phonetic = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PHONETIC
-        assertFalse(SuggestionEligibility.showsSuggestions(filter))
-        assertFalse(SuggestionEligibility.showsSuggestions(phonetic))
-        assertFalse(SuggestionEligibility.allowsEnglishLearning(filter, 0))
-        assertFalse(SuggestionEligibility.allowsEnglishLearning(phonetic, 0))
+
+        assertTrue(SuggestionEligibility.showsSuggestions(filter))
+        assertTrue(SuggestionEligibility.allowsEnglishLearning(filter, 0))
         assertTrue(SuggestionEligibility.allowsChinese(filter))
+
+        assertTrue(SuggestionEligibility.showsSuggestions(filterNoSuggestions))
+        assertTrue(SuggestionEligibility.allowsEnglishLearning(filterNoSuggestions, 0))
+        assertFalse(
+            SuggestionEligibility.allowsEnglishLearning(
+                filterNoSuggestions,
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+            ),
+        )
+
+        assertFalse(SuggestionEligibility.showsSuggestions(phonetic))
+        assertFalse(SuggestionEligibility.allowsEnglishLearning(phonetic, 0))
         assertTrue(SuggestionEligibility.allowsChinese(phonetic))
     }
 

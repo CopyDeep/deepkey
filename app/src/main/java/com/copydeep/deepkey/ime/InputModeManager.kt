@@ -12,18 +12,34 @@ import com.copydeep.deepkey.keyboard.style.KeyboardSettings
  * for password, `IME_FLAG_FORCE_ASCII`, numeric (in Pinyin mode), classless
  * compat, and email fields.
  */
-internal class InputModeManager(
-    private val settingsStore: KeyboardSettingsStore,
-    private val inputModeStore: InputModeStore,
+internal class InputModeManager internal constructor(
+    private val loadSettings: () -> KeyboardSettings,
+    private val registerSettingsListener: (SharedPreferences.OnSharedPreferenceChangeListener) -> Unit,
+    private val unregisterSettingsListener: (SharedPreferences.OnSharedPreferenceChangeListener) -> Unit,
+    private val loadInputMode: () -> InputMode,
+    private val saveInputMode: (InputMode) -> Unit,
     private val host: Host,
 ) {
+    constructor(
+        settingsStore: KeyboardSettingsStore,
+        inputModeStore: InputModeStore,
+        host: Host,
+    ) : this(
+        loadSettings = settingsStore::load,
+        registerSettingsListener = settingsStore::registerListener,
+        unregisterSettingsListener = settingsStore::unregisterListener,
+        loadInputMode = inputModeStore::load,
+        saveInputMode = inputModeStore::save,
+        host = host,
+    )
+
     interface Host {
         fun currentEditorInfo(): EditorInfo?
         fun applySettingsToView(settings: KeyboardSettings)
         fun onChineseEnabledTurnedOn()
         fun onModeResolvedSilently(mode: InputMode)
         fun onBeforeModeSwitch()
-        fun onAfterModeSwitch(mode: InputMode)
+        fun onAfterModeSwitch(mode: InputMode, refreshSuggestions: Boolean = true)
     }
 
     var currentSettings: KeyboardSettings = KeyboardSettings.Default
@@ -41,96 +57,130 @@ internal class InputModeManager(
     private val settingsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (KeyboardSettingsStore.isSettingsKey(key)) {
-                applySettings(settingsStore.load())
+                applySettings(loadSettings())
             }
         }
 
     fun register() {
-        settingsStore.registerListener(settingsListener)
+        registerSettingsListener(settingsListener)
     }
 
     fun unregister() {
-        settingsStore.unregisterListener(settingsListener)
+        unregisterSettingsListener(settingsListener)
     }
 
     fun syncFromStore(persistResolved: Boolean, refreshView: Boolean) {
         syncSettingsAndMode(
-            newSettings = settingsStore.load(),
+            newSettings = loadSettings(),
             persistResolved = persistResolved,
             refreshView = refreshView,
         )
     }
 
     fun onLanguageSwitch() {
-        val next = currentSettings.toggledInputMode(inputMode) ?: return
         val info = host.currentEditorInfo()
-        val fallback = info?.let {
-            SuggestionEligibility.englishFallback(next, it.inputType, it.imeOptions)
-        } ?: SuggestionEligibility.EnglishFallback.NONE
+        onLanguageSwitch(
+            inputType = info?.inputType,
+            imeOptions = info?.imeOptions ?: 0,
+            fieldKey = info?.let(EditorFieldKey::from),
+        )
+    }
+
+    internal fun onLanguageSwitch(
+        inputType: Int?,
+        imeOptions: Int = 0,
+        fieldKey: EditorFieldKey? = null,
+    ) {
+        val next = currentSettings.toggledInputMode(inputMode) ?: return
+        val fallback = if (inputType != null) {
+            SuggestionEligibility.englishFallback(next, inputType, imeOptions)
+        } else {
+            SuggestionEligibility.EnglishFallback.NONE
+        }
         if (fallback == SuggestionEligibility.EnglishFallback.HARD) {
             // Field requires ASCII / disallows Chinese for [next]; stay on
             // English QWERTY without dropping the saved return mode.
             return
         }
-        softOverrideFieldKey = if (fallback == SuggestionEligibility.EnglishFallback.SOFT && info != null) {
-            EditorFieldKey.from(info)
+        softOverrideFieldKey = if (fallback == SuggestionEligibility.EnglishFallback.SOFT && fieldKey != null) {
+            fieldKey
         } else {
             null
         }
         modeBeforeFallback = null
-        switchInputMode(next)
+        switchInputMode(next, persist = true, refreshSuggestions = true)
     }
 
     /**
-     * Applies temporary English QWERTY fallback (without overwriting the
-     * persisted mode) based on [SuggestionEligibility.englishFallback], and
-     * restores the saved Chinese mode automatically once focus moves to a
-     * field that no longer requires fallback.
+     * Synchronizes settings from storage and resolves any temporary English
+     * QWERTY fallback (or restores the saved Chinese mode) for the newly
+     * focused editor in one pass, without firing an intermediate suggestion
+     * refresh before the view applies the new [EditorInfo].
      *
      * Preserves the saved mode across consecutive fallback fields (e.g.
      * email -> password -> numeric) and respects manual Globe overrides on
      * [SuggestionEligibility.EnglishFallback.SOFT] fields across restarts or
      * orientation changes of the same field.
      */
-    fun applyEditorModeFallback(
+    fun syncForEditor(
         info: EditorInfo,
         fieldKey: EditorFieldKey = EditorFieldKey.from(info),
     ) {
+        syncForEditor(info.inputType, info.imeOptions, fieldKey)
+    }
+
+    internal fun syncForEditor(
+        inputType: Int,
+        imeOptions: Int,
+        fieldKey: EditorFieldKey,
+    ) {
+        val previousMode = inputMode
+        val newSettings = loadSettings()
+        currentSettings = newSettings
+        host.applySettingsToView(newSettings)
+
+        var targetMode = newSettings.resolveInputMode(inputMode)
+        if (targetMode != inputMode) {
+            saveInputMode(targetMode)
+        }
+
         if (softOverrideFieldKey != null && softOverrideFieldKey != fieldKey) {
             softOverrideFieldKey = null
         }
+
         val restore = modeBeforeFallback
         if (restore != null) {
-            val resolvedRestore = currentSettings.resolveInputMode(restore)
+            val resolvedRestore = newSettings.resolveInputMode(restore)
             val fallbackForRestore = SuggestionEligibility.englishFallback(
                 resolvedRestore,
-                info.inputType,
-                info.imeOptions,
+                inputType,
+                imeOptions,
             )
             if (fallbackForRestore != SuggestionEligibility.EnglishFallback.NONE) {
                 modeBeforeFallback = resolvedRestore
-                if (inputMode != InputMode.ENGLISH) {
-                    switchInputMode(InputMode.ENGLISH, persist = false)
-                }
-                return
+                targetMode = InputMode.ENGLISH
+            } else {
+                modeBeforeFallback = null
+                targetMode = resolvedRestore
             }
-            modeBeforeFallback = null
-            if (resolvedRestore != inputMode) {
-                switchInputMode(resolvedRestore, persist = false)
+        } else {
+            val fallback = SuggestionEligibility.englishFallback(
+                targetMode,
+                inputType,
+                imeOptions,
+            )
+            val shouldFallback = fallback == SuggestionEligibility.EnglishFallback.HARD ||
+                (fallback == SuggestionEligibility.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
+            if (shouldFallback) {
+                modeBeforeFallback = targetMode
+                targetMode = InputMode.ENGLISH
             }
-            return
         }
 
-        val fallback = SuggestionEligibility.englishFallback(
-            inputMode,
-            info.inputType,
-            info.imeOptions,
-        )
-        val shouldFallback = fallback == SuggestionEligibility.EnglishFallback.HARD ||
-            (fallback == SuggestionEligibility.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
-        if (shouldFallback) {
-            modeBeforeFallback = inputMode
-            switchInputMode(InputMode.ENGLISH, persist = false)
+        if (targetMode != previousMode) {
+            switchInputMode(targetMode, persist = false, refreshSuggestions = false)
+        } else if (targetMode.isChinese) {
+            host.onModeResolvedSilently(targetMode)
         }
     }
 
@@ -151,27 +201,31 @@ internal class InputModeManager(
         if (refreshView) {
             host.applySettingsToView(newSettings)
         }
-        val baseMode = if (refreshView) inputMode else inputModeStore.load()
+        val baseMode = if (refreshView) inputMode else loadInputMode()
         val resolved = newSettings.resolveInputMode(baseMode)
         if (refreshView) {
             if (resolved != inputMode) {
-                switchInputMode(resolved)
+                switchInputMode(resolved, persist = true, refreshSuggestions = true)
             }
         } else {
             inputMode = resolved
             host.onModeResolvedSilently(resolved)
             if (persistResolved && resolved != baseMode) {
-                inputModeStore.save(resolved)
+                saveInputMode(resolved)
             }
         }
     }
 
-    private fun switchInputMode(next: InputMode, persist: Boolean = true) {
+    private fun switchInputMode(
+        next: InputMode,
+        persist: Boolean = true,
+        refreshSuggestions: Boolean = true,
+    ) {
         host.onBeforeModeSwitch()
         inputMode = next
         if (persist) {
-            inputModeStore.save(next)
+            saveInputMode(next)
         }
-        host.onAfterModeSwitch(next)
+        host.onAfterModeSwitch(next, refreshSuggestions)
     }
 }

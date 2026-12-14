@@ -10,10 +10,14 @@ import com.copydeep.deepkey.keyboard.InputMode
  * learning, and temporary English QWERTY fallback.
  *
  * QuickType is a prediction feature and stays out of passwords, numeric,
- * URI, email, filter, phonetic, and no-suggestion fields. Chinese composing
- * stays available on search/URI/email/filter/phonetic fields (and raw
- * `TYPE_NULL` terminals), while fields disallowing Chinese composing or
- * requesting ASCII input fall back cleanly to existing English layouts.
+ * URI, email, and phonetic fields. `TYPE_TEXT_FLAG_NO_SUGGESTIONS` and
+ * `TYPE_TEXT_VARIATION_FILTER` are intentionally allowed because DeepKey never
+ * performs automatic text replacement or composing-span mutation in English
+ * mode, while many chat/search editors attach them only to suppress
+ * spellchecker underlines. Chinese composing stays available on
+ * search/URI/email/filter/phonetic fields (and raw `TYPE_NULL` terminals),
+ * while fields disallowing Chinese composing or requesting ASCII input fall
+ * back cleanly to existing English layouts.
  */
 object SuggestionEligibility {
 
@@ -88,17 +92,13 @@ object SuggestionEligibility {
     /**
      * True when English word/bigram history may learn from this field: it must
      * both allow QuickType suggestions (excluding passwords, email, URI,
-     * filter, phonetic, numeric and NO_SUGGESTIONS fields) and allow
-     * personalized learning.
+     * phonetic, and non-text fields) and allow personalized learning.
      */
     fun allowsEnglishLearning(inputType: Int, imeOptions: Int): Boolean =
         showsSuggestions(inputType) && allowsPersonalizedLearning(inputType, imeOptions)
 
     fun showsSuggestions(inputType: Int): Boolean {
         if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) {
-            return false
-        }
-        if (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0) {
             return false
         }
         return when (inputType and InputType.TYPE_MASK_VARIATION) {
@@ -108,7 +108,6 @@ object SuggestionEligibility {
             InputType.TYPE_TEXT_VARIATION_URI,
             InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
             InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_FILTER,
             InputType.TYPE_TEXT_VARIATION_PHONETIC,
             -> false
             else -> true

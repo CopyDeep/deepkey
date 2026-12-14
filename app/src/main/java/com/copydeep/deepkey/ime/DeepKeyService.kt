@@ -316,13 +316,15 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         t9PunctCycler.confirm()
         chineseInput.onStartInputView(fieldKey)
 
+        // Resolve settings and any temporary English fallback before updating
+        // editor policy, KeyboardView, and suggestion bar visibility so every
+        // downstream step sees the final InputMode in a single pass.
+        modeManager.syncForEditor(info, fieldKey)
         suggestions.onEditorInfoChanged(info)
         if (!::keyboardView.isInitialized) return
         keyboardView.exitKaomoji(notify = false)
-        keyboardView.onEditorInfo(info)
         keyboardView.theme = KeyboardTheme.from(this)
-        modeManager.syncFromStore(persistResolved = true, refreshView = true)
-        modeManager.applyEditorModeFallback(info, fieldKey)
+        keyboardView.onEditorInfo(info)
         ensurePredictor()
         // Retry an earlier failed install/start on the next field focus.
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
@@ -818,7 +820,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                 }
             }
 
-            override fun onAfterModeSwitch(mode: InputMode) {
+            override fun onAfterModeSwitch(mode: InputMode, refreshSuggestions: Boolean) {
                 if (::keyboardView.isInitialized) {
                     keyboardView.setInputMode(mode)
                 }
@@ -830,7 +832,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                     }
                     ensureChinesePredictor()
                 }
-                if (::suggestions.isInitialized && ::keyboardView.isInitialized) {
+                if (refreshSuggestions && ::suggestions.isInitialized && ::keyboardView.isInitialized) {
                     suggestions.refresh()
                 }
             }
