@@ -105,6 +105,16 @@ while IFS=: read -r dep commit; do
     [ "$got" = "$commit" ] || { echo "deps/$dep is at $got, expected $commit" >&2; exit 1; }
 done <<< "$DEPS"
 
+# Reset any previously applied local patches and re-apply cleanly from native/rime/patches/.
+git -C "$SRC" checkout -- .
+if [ -d "$SOURCE_DIR/patches" ]; then
+    for patch_file in "$SOURCE_DIR/patches"/*.patch; do
+        [ -f "$patch_file" ] || continue
+        echo "Applying librime patch: $(basename "$patch_file")"
+        git -C "$SRC" apply "$patch_file"
+    done
+fi
+
 BOOST=${BOOST_SRC:-$CACHE/boost-$BOOST_VERSION}
 if [ ! -f "$BOOST/libs/config/include/boost/config.hpp" ]; then
     tarball=$WORK/boost-$BOOST_VERSION-cmake.tar.xz

@@ -18,6 +18,17 @@ class DeleteRepeatController(
         fun postDelayed(runnable: Runnable, delayMs: Long)
         fun removeCallbacks(runnable: Runnable)
         fun onDelete(isRepeat: Boolean): Boolean
+        /**
+         * Called once the moment hold-repeat activates (after [DeleteRepeatTuning.startDelayMs]),
+         * right before the first repeat deletion fires.
+         */
+        fun onDeleteRepeatStarted(pointerId: Int) {}
+        /**
+         * Called once when a hold-repeat session ends (finger up, drag-away,
+         * cancel, or failed repeat tick). Never called for a plain tap that
+         * ended before [DeleteRepeatTuning.startDelayMs].
+         */
+        fun onDeleteRepeatEnded() {}
         fun feedback()
         fun invalidate()
     }
@@ -50,6 +61,9 @@ class DeleteRepeatController(
 
     val isActive: Boolean get() = pointerId >= 0
 
+    /** True once [DeleteRepeatTuning.startDelayMs] has elapsed and repeat deletion is active. */
+    val isRepeating: Boolean get() = pointerId >= 0 && started
+
     val activePointerId: Int get() = pointerId
 
     fun start(pointerId: Int) {
@@ -67,6 +81,7 @@ class DeleteRepeatController(
         val runnable = Runnable {
             if (this.pointerId == pointerId && !started) {
                 started = true
+                host.onDeleteRepeatStarted(pointerId)
                 repeater.run()
             }
         }
@@ -74,12 +89,14 @@ class DeleteRepeatController(
         host.postDelayed(runnable, timing.startDelayMs)
     }
 
-    fun cancel() {
+    fun cancel(notifyEnded: Boolean = true) {
+        val wasRepeating = started
         starter?.let(host::removeCallbacks)
         starter = null
         host.removeCallbacks(repeater)
         pointerId = -1
         started = false
         count = 0
+        if (notifyEnded && wasRepeating) host.onDeleteRepeatEnded()
     }
 }

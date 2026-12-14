@@ -497,16 +497,31 @@ def main() -> int:
     allowed = set(display_map.keys())
     bigrams = build_fused_bigrams(tato_bi, gb_bigrams, allowed, display_map, all_proper)
 
+    # Sort lexicographically by lowercase word so AssetLexicon.load() can populate
+    # its binary-search array in a single linear pass without HashMap/TimSort.
     # Write optional 3rd column `display` only when it differs from lowercase key.
+    words_lex = sorted(words, key=lambda item: item[0])
     word_lines = [
         f"{w}\t{score}\t{display}" if display != w else f"{w}\t{score}"
-        for w, score, display in words
+        for w, score, display in words_lex
     ]
     write_tsv(OUT_DIR / "en_words.tsv", word_lines)
-    write_tsv(
-        OUT_DIR / "en_bigrams.tsv",
-        [f"{prev}\t{display}\t{score}" for prev, display, score in bigrams],
-    )
+
+    # Group bigrams by previous word (sorted ascending) with continuations
+    # pre-ranked descending by score on one line (`prev\tdisp1\tscore1\t...`),
+    # avoiding per-line split() and nested HashMap construction at cold start.
+    grouped_bigrams: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    for prev, display, score in bigrams:
+        grouped_bigrams[prev].append((display, score))
+    bigram_lines: list[str] = []
+    for prev in sorted(grouped_bigrams.keys()):
+        entries = sorted(grouped_bigrams[prev], key=lambda item: (-item[1], item[0]))[:MAX_BIGRAMS_PER_WORD]
+        fields = [prev]
+        for display, score in entries:
+            fields.append(display)
+            fields.append(str(score))
+        bigram_lines.append("\t".join(fields))
+    write_tsv(OUT_DIR / "en_bigrams.tsv", bigram_lines)
 
     LICENSES_DIR.mkdir(parents=True, exist_ok=True)
     (LICENSES_DIR / "english-ngram-CC-BY-3.0.txt").write_text(GBOOKS_LICENSE_TEXT, encoding="utf-8", newline="\n")

@@ -266,6 +266,11 @@ RIME_JNI(jobjectArray, nativeMenu)(JNIEnv* env, jclass, jlong session, jint limi
         if (include_comments) {
             const size_t comment_count = std::min(menu.comments.size(), count);
             for (size_t i = 0; i < comment_count; ++i) {
+                if (menu.comments[i].empty()) {
+                    env->SetObjectArrayElement(comments, static_cast<jsize>(i), nullptr);
+                    if (env->ExceptionCheck()) return nullptr;
+                    continue;
+                }
                 jstring comment = ToJava(env, menu.comments[i], &utf16_scratch);
                 if (!comment || env->ExceptionCheck()) {
                     if (comment) env->DeleteLocalRef(comment);
@@ -273,6 +278,10 @@ RIME_JNI(jobjectArray, nativeMenu)(JNIEnv* env, jclass, jlong session, jint limi
                 }
                 env->SetObjectArrayElement(comments, static_cast<jsize>(i), comment);
                 env->DeleteLocalRef(comment);
+                if (env->ExceptionCheck()) return nullptr;
+            }
+            for (size_t i = comment_count; i < count; ++i) {
+                env->SetObjectArrayElement(comments, static_cast<jsize>(i), nullptr);
                 if (env->ExceptionCheck()) return nullptr;
             }
         }

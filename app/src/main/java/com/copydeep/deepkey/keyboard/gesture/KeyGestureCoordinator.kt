@@ -140,6 +140,9 @@ class KeyGestureCoordinator(
                 }
                 continue
             }
+            if (view.deleteRepeat.isRepeating && pointerId != view.deleteRepeat.activePointerId) {
+                continue
+            }
             if (pointerId == view.planeSwitch.activePointerId) {
                 view.planeSwitch.update(pointerId, x, y)
                 continue
@@ -226,6 +229,11 @@ class KeyGestureCoordinator(
         }
         if (view.trackpad.isActive && pointerId != view.trackpad.activePointerId) {
             // Another finger lifted while the spacebar trackpad owns the gesture.
+            cleanupSecondaryPointer(pointerId, releaseShiftHold = false)
+            return
+        }
+        if (view.deleteRepeat.isRepeating && pointerId != view.deleteRepeat.activePointerId) {
+            // Another finger lifted while delete-repeat owns the gesture.
             cleanupSecondaryPointer(pointerId, releaseShiftHold = false)
             return
         }

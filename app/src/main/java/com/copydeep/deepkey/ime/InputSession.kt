@@ -36,8 +36,8 @@ class InputSession(
         private set
 
     /** Current Chinese composing state, or null when not composing. */
-    var chineseComposing: ComposingState? = null
-        private set
+    val chineseComposing: ComposingState?
+        get() = chinese.composing
 
     fun updateEditorPolicy(info: EditorInfo) {
         eligible = SuggestionEligibility.showsSuggestions(info.inputType)
@@ -84,53 +84,29 @@ class InputSession(
     val chineseSchema: ChineseSchema
         get() = chinese.schema
 
-    fun setChineseSchema(schema: ChineseSchema): Boolean {
-        val ok = chinese.setSchema(schema)
-        chineseComposing = chinese.composing
-        return ok
-    }
+    fun setChineseSchema(schema: ChineseSchema): Boolean = chinese.setSchema(schema)
 
-    fun inputChinese(letter: Char): ComposingState? {
-        chineseComposing = chinese.input(letter)
-        return chineseComposing
-    }
+    fun inputChinese(letter: Char): ComposingState? = chinese.input(letter)
 
-    fun deleteChinese(): ComposingState? {
-        chineseComposing = chinese.backspace()
-        return chineseComposing
-    }
+    fun deleteChinese(deferQuery: Boolean = false): ComposingState? =
+        chinese.backspace(deferQuery)
 
-    fun selectChinesePinyin(index: Int): ComposingState? {
-        chineseComposing = chinese.selectPinyin(index)
-        return chineseComposing
-    }
+    fun flushChineseDelete(): ComposingState? = chinese.flushDeferredQuery()
 
-    fun cycleChinesePinyin(): ComposingState? {
-        chineseComposing = chinese.cyclePinyin()
-        return chineseComposing
-    }
+    fun selectChinesePinyin(index: Int): ComposingState? = chinese.selectPinyin(index)
 
-    fun selectChineseCandidate(index: Int): CandidateSelection? {
-        val selection = chinese.select(index) ?: return null
-        chineseComposing = selection.state
-        return selection
-    }
+    fun cycleChinesePinyin(): ComposingState? = chinese.cyclePinyin()
 
-    fun commitChinese(): String? {
-        val text = chinese.commit() ?: return null
-        chineseComposing = null
-        return text
-    }
+    fun selectChineseCandidate(index: Int): CandidateSelection? = chinese.select(index)
+
+    fun commitChinese(): String? = chinese.commit()
 
     /** Rebuilds a composition after the input view was recreated. */
-    fun restoreChinese(buffer: String, lockedPinyin: String? = null): ComposingState? {
-        chineseComposing = chinese.restore(buffer, lockedPinyin)
-        return chineseComposing
-    }
+    fun restoreChinese(buffer: String, lockedPinyin: String? = null): ComposingState? =
+        chinese.restore(buffer, lockedPinyin)
 
     fun resetChinese() {
         chinese.reset()
-        chineseComposing = null
     }
 
     /**
@@ -141,7 +117,6 @@ class InputSession(
         if (chinese === engine) return
         chinese = engine
         chinese.setLearningEnabled(chineseLearningAllowed)
-        chineseComposing = null
     }
 
     fun close() {

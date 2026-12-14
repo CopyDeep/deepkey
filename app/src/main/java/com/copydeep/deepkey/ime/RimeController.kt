@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.util.Log
 import com.copydeep.deepkey.ime.chinese.ChineseSchema
+import com.copydeep.deepkey.ime.chinese.ComposingState
 import com.copydeep.deepkey.ime.chinese.RimeAssets
 import com.copydeep.deepkey.ime.chinese.RimeChineseEngine
 import com.copydeep.deepkey.ime.chinese.RimeNative
@@ -27,6 +28,7 @@ internal class RimeController(
     private val handler: Handler,
     private val appVersionName: () -> String,
     private val isActive: () -> Boolean,
+    private val onAsyncStateUpdated: (ComposingState) -> Unit = {},
     private val onReady: (RimeChineseEngine) -> Unit,
     /** Displays an initialization error; returns true when shown so retries can notify once visible. */
     private val onError: (RimeAssets.Error) -> Boolean,
@@ -63,8 +65,14 @@ internal class RimeController(
             context = appContext,
             version = appVersionName(),
             executor = executor,
+            mainExecutor = handler::post,
             initialSchema = initialSchema,
             shouldContinue = { token == generation.get() && isActive() },
+            onAsyncStateUpdated = { state ->
+                if (token == generation.get() && isActive()) {
+                    onAsyncStateUpdated(state)
+                }
+            },
             onReady = { ready ->
                 handler.post {
                     if (token != generation.get()) {
@@ -122,6 +130,7 @@ internal class RimeController(
         preparing = false
         val previous = engine
         engine = null
+        previous?.markClosing()
         if (!isActive() || executor.isShutdown) {
             handler.post { onComplete(false) }
             return
@@ -158,6 +167,7 @@ internal class RimeController(
         val previous = engine
         engine = null
         preparing = false
+        previous?.markClosing()
         try {
             executor.execute {
                 previous?.close()
@@ -172,6 +182,7 @@ internal class RimeController(
     }
 
     private fun destroySessionAsync(stale: RimeChineseEngine) {
+        stale.markClosing()
         try {
             executor.execute { stale.close() }
         } catch (_: RejectedExecutionException) {

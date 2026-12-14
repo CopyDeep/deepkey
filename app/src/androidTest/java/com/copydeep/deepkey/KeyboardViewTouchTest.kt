@@ -55,6 +55,7 @@ class KeyboardViewTouchTest {
     private val accentCommitted = mutableListOf<String>()
     private var spaceCount = 0
     private var deleteCount = 0
+    private var deleteRepeatEndCount = 0
     private var returnCount = 0
     private val cursorMoves = mutableListOf<Int>()
     private var trackpadEnds = 0
@@ -83,6 +84,10 @@ class KeyboardViewTouchTest {
         override fun onDelete(): Boolean {
             deleteCount++
             return true
+        }
+
+        override fun onDeleteRepeatEnded() {
+            deleteRepeatEndCount++
         }
 
         override fun onSpace() {
@@ -342,6 +347,75 @@ class KeyboardViewTouchTest {
             "second long press drifted too far ($first vs $second)",
             kotlin.math.abs(first - second) <= 5,
         )
+    }
+
+    @Test
+    fun deleteRepeatIsExclusiveModalBlockingCandidateAndKeyTapsUntilRelease() {
+        onMain {
+            view.setSuggestionBarVisible(true)
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+            view.setSuggestions(listOf("the", "hello", "world"))
+        }
+        val barMetrics = onMain { view.metrics }
+        val keys = KeyboardLayout.rows(Plane.LETTERS, InputMode.ENGLISH).flatten()
+        fun barKeyCenter(id: String): Point {
+            val spec = keys.first { it.id == id }
+            return Point(
+                x = (spec.xRef + spec.widthRef / 2f) * barMetrics.scaleX,
+                y = barMetrics.keyAreaTopPx + (spec.row + 0.5f) * barMetrics.rowPitchPx,
+            )
+        }
+        val delete = barKeyCenter("delete")
+        val letter = barKeyCenter("letter:a")
+        val stripCenter = Point(barMetrics.widthPx / 2f, barMetrics.suggestionBarHeightPx / 2f)
+
+        // Before startDelayMs, isDeleteRepeating stays false.
+        send(0, delete, MotionEvent.ACTION_DOWN)
+        assertFalse(onMain { view.isDeleteRepeating })
+
+        // Wait past startDelayMs (500ms) so hold-repeat activates.
+        SystemClock.sleep(620)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        assertTrue("delete repeat should be active after startDelayMs", onMain { view.isDeleteRepeating })
+
+        // Second finger tapping candidate strip or letter key is blocked while repeating.
+        sendMulti(
+            action = MotionEvent.ACTION_POINTER_DOWN,
+            actionIndex = 1,
+            pointers = listOf(0 to delete, 1 to stripCenter),
+        )
+        sendMulti(
+            action = MotionEvent.ACTION_POINTER_UP,
+            actionIndex = 1,
+            pointers = listOf(0 to delete, 1 to stripCenter),
+        )
+        sendMulti(
+            action = MotionEvent.ACTION_POINTER_DOWN,
+            actionIndex = 1,
+            pointers = listOf(0 to delete, 1 to letter),
+        )
+        sendMulti(
+            action = MotionEvent.ACTION_POINTER_UP,
+            actionIndex = 1,
+            pointers = listOf(0 to delete, 1 to letter),
+        )
+        assertTrue("candidate tap must be blocked during delete repeat", suggestionClicks.isEmpty())
+        assertTrue("letter tap must be blocked during delete repeat", committed.isEmpty())
+
+        // Releasing Delete ends modal repeat and fires onDeleteRepeatEnded once.
+        val endsBefore = deleteRepeatEndCount
+        send(0, delete, MotionEvent.ACTION_UP)
+        assertFalse(onMain { view.isDeleteRepeating })
+        assertEquals(endsBefore + 1, deleteRepeatEndCount)
+
+        // Candidate strip and letter keys work again immediately after release.
+        send(0, stripCenter, MotionEvent.ACTION_DOWN)
+        send(0, stripCenter, MotionEvent.ACTION_UP)
+        assertEquals(listOf(1), suggestionClicks)
     }
 
     private fun pressAndHold(point: Point, durationMs: Long): Int {

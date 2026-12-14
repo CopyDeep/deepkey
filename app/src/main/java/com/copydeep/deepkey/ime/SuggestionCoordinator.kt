@@ -53,6 +53,29 @@ class SuggestionCoordinator(
             return
         }
 
+        // During press-and-hold delete repeat, freeze candidate predictions,
+        // QuickType, and AutoCaps across both Chinese and English until release
+        // (iOS 18 two-update contract), avoiding per-tick IPCs and stale taps.
+        if (view.isDeleteRepeating) {
+            val composingState = if (chinese && info != null) session?.chineseComposing else null
+            val composing = composingState != null
+            val wasComposing = view.isChineseInputState()
+            view.setChineseComposing(composing)
+            updateReturnKey(info, view)
+            if (chinese) {
+                view.setT9PinyinOptions(
+                    options = composingState?.pinyinOptions.orEmpty(),
+                    selectedIndex = composingState?.selectedPinyinIndex ?: -1,
+                )
+                if (wasComposing && !composing) {
+                    // Composing buffer just emptied mid-repeat: clear stale
+                    // composing candidates without fetching idle predictions yet.
+                    view.setChinesePredictions(emptyList())
+                }
+            }
+            return
+        }
+
         // Fetch text-before-cursor at most once per refresh and share it
         // between AutoCaps and English QuickType (halving per-keystroke IPCs).
         val englishEligible = !chinese && info != null &&

@@ -1,13 +1,22 @@
 package com.copydeep.deepkey
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.chinese.ChineseSchema
+import com.copydeep.deepkey.ime.chinese.ComposingState
 import com.copydeep.deepkey.ime.chinese.RimeAssets
 import com.copydeep.deepkey.ime.chinese.RimeChineseEngine
 import com.copydeep.deepkey.ime.chinese.RimeNative
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,6 +125,10 @@ class PrebuiltEngineTest {
         assertCandidatesAbsent("lai", "奶", limit = 20)
         assertCandidatesAbsent("fan", "方", limit = 20)
 
+        // Full-pinyin abbreviation edge cases guarded against syllabifier over-pruning.
+        assertCandidates("shurfa", "输入法", limit = 20)
+        assertCandidates("zg", "中国", limit = 20)
+
         // Unpaired UTF-16 surrogates must not crash or corrupt the JNI boundary.
         RimeNative.nativeSetInput(session, "ni\uD800hao\uDC00")
         RimeNative.nativeClear(session)
@@ -142,13 +155,17 @@ class PrebuiltEngineTest {
 
         // Direct native T9 queries: digits, locked pinyin, flicked letters, mixed same-key, fuzzy.
         assertCandidates("64426", "你好")
+        assertCandidates("644", "你好", limit = 20)         // normal syllable + trailing abbrev (ni'h)
+        assertCandidates("946644", "中国", limit = 20)      // normal syllable + trailing abbrev (zhong'g)
         assertCandidates("mi'426", "米糕", "蜜柑")
         assertCandidates("cabz", "擦杯子", "擦鼻子")
-        // Same-key flick initial + tapped digits (via tail-digit derive rules).
+        // Same-key flick initial + tapped digits (via clean single-pass xform rules).
         assertCandidates("c2", "擦", limit = 20)
         assertCandidates("d3", "的", limit = 20)
         assertCandidates("f36", "分", limit = 20)
         assertCandidates("b264", "帮", limit = 20)
+        assertCandidates("s48264", "双", limit = 20)
+        assertCandidates("sh8264", "双", limit = 20)
         // Bidirectional zh/z, ch/c, sh/s fuzzy pinyin on T9.
         assertCandidates("9664486", "中国", limit = 20)   // zongguo -> 中国
         assertCandidates("24326", "吃饭", limit = 20)     // cifan -> 吃饭
@@ -214,6 +231,18 @@ class PrebuiltEngineTest {
             assertNotNull(state)
             assertTrue("cabz should include 擦杯子: ${state!!.candidates}", "擦杯子" in state.candidates)
 
+            // Long T9 sentence (>8 syllables) must keep readable pinyin preview
+            // rather than falling back to raw digits (guards spelling_hints=100).
+            engine.reset()
+            val longT9 = "64426".repeat(5) // 10 syllables: ni hao x 5
+            state = typeAll(engine, longT9)
+            assertNotNull(state)
+            assertFalse(
+                "10-syllable T9 preview must stay readable pinyin, got: ${state!!.text}",
+                state.text.any { it in '2'..'9' },
+            )
+            assertTrue("10-syllable T9 preview should contain spaces: ${state.text}", ' ' in state.text)
+
             // Switch schema back to QWERTY on the same session and verify full pinyin works.
             assertTrue(engine.setSchema(ChineseSchema.QWERTY))
             assertEquals(ChineseSchema.QWERTY, engine.schema)
@@ -222,6 +251,150 @@ class PrebuiltEngineTest {
             assertTrue("QWERTY nihao should include 你好: ${state!!.candidates}", "你好" in state.candidates)
             assertEquals("nihao", state.text)
             assertTrue(state.pinyinOptions.isEmpty())
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun asyncQueryModeDeliversCandidatesAndCommitsWithBarrier() {
+        assertTrue("librime native library did not load", RimeNative.available)
+        val manifest = RimeAssets.loadManifest(context)
+        val shared = RimeAssets.installTo(context, root, manifest)
+        val user = File(root, "user").apply { mkdirs() }
+        assertTrue(RimeNative.nativeStart(shared.path, user.path, "test"))
+        val rawSession = RimeNative.nativeCreateSession()
+        assertTrue(rawSession != 0L)
+        assertTrue(RimeNative.nativeSelectSchema(rawSession, ChineseSchema.T9.schemaId))
+        RimeNative.nativeSetOption(rawSession, "ascii_mode", false)
+
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "rime-async-test") }
+        val mainHandler = Handler(Looper.getMainLooper())
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val latchRef = AtomicReference<CountDownLatch?>()
+        val deliveredRef = AtomicReference<ComposingState?>()
+        val engine = RimeChineseEngine(
+            session = rawSession,
+            initialSchema = ChineseSchema.T9,
+            queryExecutor = worker,
+            mainExecutor = mainHandler::post,
+            onAsyncStateUpdated = { updated ->
+                deliveredRef.set(updated)
+                latchRef.get()?.countDown()
+            },
+        )
+        try {
+            val latch = CountDownLatch(1)
+            latchRef.set(latch)
+            inst.runOnMainSync {
+                for (ch in "64426") engine.input(ch)
+            }
+            assertTrue("async T9 query timed out", latch.await(3, TimeUnit.SECONDS))
+            val delivered = deliveredRef.get()
+            assertNotNull(delivered)
+            assertEquals("ni hao", delivered!!.text)
+            assertTrue("expected 你好 in ${delivered.candidates}", "你好" in delivered.candidates)
+
+            // Immediate commit barrier while a fresh async query is still queued.
+            val committed = AtomicReference<String?>()
+            inst.runOnMainSync {
+                engine.reset()
+                for (ch in "5468426") engine.input(ch)
+                committed.set(engine.commit())
+            }
+            assertEquals("今天", committed.get())
+            assertNull(engine.composing)
+
+            // iOS 18 two-update delete-repeat: freeze candidates during repeat, refresh on release.
+            val afterFirstDeleteLatch = CountDownLatch(1)
+            latchRef.set(afterFirstDeleteLatch)
+            inst.runOnMainSync {
+                for (ch in "5468426") engine.input(ch)
+            }
+            assertTrue("initial query timed out", afterFirstDeleteLatch.await(3, TimeUnit.SECONDS))
+
+            val press1Latch = CountDownLatch(1)
+            latchRef.set(press1Latch)
+            inst.runOnMainSync { engine.backspace(deferQuery = false) }
+            assertTrue("first delete update timed out", press1Latch.await(3, TimeUnit.SECONDS))
+            val frozenCandidates = deliveredRef.get()!!.candidates
+
+            val releaseLatch = CountDownLatch(1)
+            latchRef.set(releaseLatch)
+            inst.runOnMainSync {
+                // Repeat ticks delete down to "546" while keeping candidates frozen.
+                repeat(3) {
+                    val repeatState = engine.backspace(deferQuery = true)
+                    assertNotNull(repeatState)
+                    assertEquals(frozenCandidates, repeatState!!.candidates)
+                }
+                engine.flushDeferredQuery()
+            }
+            assertTrue("post-repeat flush timed out", releaseLatch.await(3, TimeUnit.SECONDS))
+            val afterRelease = deliveredRef.get()
+            assertNotNull(afterRelease)
+            assertEquals("546", afterRelease!!.rawBuffer)
+            assertTrue("expected 金 or 今 in ${afterRelease.candidates}", "金" in afterRelease.candidates || "今" in afterRelease.candidates)
+        } finally {
+            engine.markClosing()
+            worker.submit { engine.close() }.get(2, TimeUnit.SECONDS)
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun t9LongAlternatingSequenceIncrementalLatency() {
+        assertTrue("librime native library did not load", RimeNative.available)
+        val manifest = RimeAssets.loadManifest(context)
+        val shared = RimeAssets.installTo(context, root, manifest)
+        val user = File(root, "user").apply { mkdirs() }
+        assertTrue(RimeNative.nativeStart(shared.path, user.path, "test"))
+        val rawSession = RimeNative.nativeCreateSession()
+        assertTrue(rawSession != 0L)
+        assertTrue(RimeNative.nativeSelectSchema(rawSession, ChineseSchema.T9.schemaId))
+        RimeNative.nativeSetOption(rawSession, "ascii_mode", false)
+
+        val prismBytes = File(shared, "build/t9.prism.bin").length()
+        val engine = RimeChineseEngine(rawSession, ChineseSchema.T9)
+        try {
+            val patterns = listOf(
+                "23".repeat(32), // 64 alternating keys (vowel keys)
+                "64".repeat(32),
+                "74".repeat(32), // non-vowel trailing key (7/4 -> previously 8,568ms / 555ms spike)
+                "94".repeat(32), // non-vowel trailing key (9/4)
+                "58".repeat(32), // non-vowel trailing key (5/8)
+            )
+            for (seq in patterns) {
+                engine.reset()
+                var maxStepMs = 0L
+                var step20Ms = 0L
+                var step40Ms = 0L
+                var step64Ms = 0L
+                val totalStart = SystemClock.elapsedRealtime()
+                val slowSteps = StringBuilder()
+                for (i in seq.indices) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    val state = engine.input(seq[i])
+                    val dt = SystemClock.elapsedRealtime() - t0
+                    assertNotNull("null composing at step ${i + 1} for ${seq.take(4)}", state)
+                    if (dt > maxStepMs) maxStepMs = dt
+                    if (dt >= 20L) slowSteps.append("${i + 1}:${dt}ms ")
+                    when (i + 1) {
+                        20 -> step20Ms = dt
+                        40 -> step40Ms = dt
+                        64 -> step64Ms = dt
+                    }
+                }
+                val totalMs = SystemClock.elapsedRealtime() - totalStart
+                Log.i(
+                    "T9Bench",
+                    "prism=${prismBytes}B seq=${seq.take(4)}x32 total=${totalMs}ms maxStep=${maxStepMs}ms s20=${step20Ms}ms s40=${step40Ms}ms s64=${step64Ms}ms slow=[$slowSteps]",
+                )
+                assertTrue(
+                    "64-key T9 sequence ${seq.take(4)}x32 took ${totalMs}ms (maxStep=${maxStepMs}ms)",
+                    totalMs < 1500L && maxStepMs < 150L,
+                )
+            }
         } finally {
             engine.close()
         }

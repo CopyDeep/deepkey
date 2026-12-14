@@ -51,6 +51,17 @@ internal class KeyboardTouchHost(
             override fun onDelete(isRepeat: Boolean): Boolean =
                 view.listener?.onDelete(isRepeat) == true
 
+            override fun onDeleteRepeatStarted(pointerId: Int) {
+                cancelCompetingGestures(
+                    except = KeyboardView.ModalGesture.DELETE_REPEAT,
+                    keepPointerId = pointerId,
+                )
+            }
+
+            override fun onDeleteRepeatEnded() {
+                view.listener?.onDeleteRepeatEnded()
+            }
+
             override fun feedback() {
                 view.feedback(feedbackEvent)
             }
@@ -64,7 +75,8 @@ internal class KeyboardTouchHost(
         view.languageMenu.isActive ||
             view.popupController.accentActive ||
             view.trackpad.isActive ||
-            view.t9Gesture.isCrossPopupActive
+            view.t9Gesture.isCrossPopupActive ||
+            view.deleteRepeat.isRepeating
 
     /**
      * Returns true once at least [GesturePolicy.MAX_ACTIVE_POINTERS] distinct
@@ -120,7 +132,9 @@ internal class KeyboardTouchHost(
         ) {
             view.popupController.dismiss()
         }
-        view.deleteRepeat.cancel()
+        if (except != KeyboardView.ModalGesture.DELETE_REPEAT) {
+            view.deleteRepeat.cancel()
+        }
         if (except != KeyboardView.ModalGesture.TRACKPAD) {
             view.trackpad.cancel()
         } else {
@@ -185,7 +199,7 @@ internal class KeyboardTouchHost(
         view.planeSwitch.cancel(revert = revertPlane)
         view.shift.cancelSlide()
         view.shift.cancelHold()
-        view.deleteRepeat.cancel()
+        view.deleteRepeat.cancel(notifyEnded = false)
         view.trackpad.cancel()
         if (resetTrackpadFade) view.resetTrackpadFade()
         view.popupController.dismiss()
@@ -404,8 +418,10 @@ internal class KeyboardTouchHost(
 
             MotionEvent.ACTION_CANCEL -> {
                 val wasTrackpad = view.trackpad.isActive
+                val wasDeleteRepeating = view.isDeleteRepeating
                 view.cancelTouch()
                 if (wasTrackpad) view.onTrackpadEnded()
+                if (wasDeleteRepeating) view.listener?.onDeleteRepeatEnded()
             }
         }
         return true

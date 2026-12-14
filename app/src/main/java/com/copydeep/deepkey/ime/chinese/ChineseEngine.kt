@@ -38,6 +38,16 @@ interface ChineseEngine {
     /** Removes the last input token; returns null when the buffer is empty. */
     fun backspace(): ComposingState?
 
+    /**
+     * Removes the last input token. When [deferQuery] is true (during
+     * press-and-hold delete repeat), keeps the candidate list frozen until
+     * [flushDeferredQuery] runs on release (matching iOS 18's two-update contract).
+     */
+    fun backspace(deferQuery: Boolean): ComposingState? = backspace()
+
+    /** Dispatches the final candidate refresh after deferred delete-repeat ticks. */
+    fun flushDeferredQuery(): ComposingState? = composing
+
     /** Toggles locking the T9 first-syllable pinyin option at [index] (no-op in QWERTY). */
     fun selectPinyin(index: Int): ComposingState? = composing
 

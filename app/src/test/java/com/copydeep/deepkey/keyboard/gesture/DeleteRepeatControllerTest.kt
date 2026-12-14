@@ -18,6 +18,8 @@ class DeleteRepeatControllerTest {
 
         var deletes = 0
         val repeatFlags = mutableListOf<Boolean>()
+        val repeatStarts = mutableListOf<Int>()
+        var repeatEnds = 0
         var deleteSucceeds = true
         var feedbacks = 0
         var invalidations = 0
@@ -34,6 +36,14 @@ class DeleteRepeatControllerTest {
             deletes++
             repeatFlags += isRepeat
             return deleteSucceeds
+        }
+
+        override fun onDeleteRepeatStarted(pointerId: Int) {
+            repeatStarts += pointerId
+        }
+
+        override fun onDeleteRepeatEnded() {
+            repeatEnds++
         }
 
         override fun feedback() {
@@ -105,7 +115,42 @@ class DeleteRepeatControllerTest {
         host.advance(5_000)
 
         assertEquals(1, host.deletes)
+        assertEquals(0, host.repeatEnds)
         assertFalse(controller.isActive)
+    }
+
+    @Test
+    fun repeatEndedFiresOnceOnCancelAfterRepeatStartsAndNotOnTap() {
+        val host = FakeHost()
+        val controller = DeleteRepeatController(host, timing)
+
+        // Plain tap (< startDelayMs) must not trigger repeat-started or repeat-ended.
+        controller.start(1)
+        assertFalse(controller.isRepeating)
+        host.advance(timing.startDelayMs - 10)
+        assertFalse(controller.isRepeating)
+        controller.cancel()
+        assertTrue(host.repeatStarts.isEmpty())
+        assertEquals(0, host.repeatEnds)
+
+        // Hold past startDelayMs then release transitions isRepeating and fires start/end once each.
+        controller.start(2)
+        host.advance(timing.startDelayMs + timing.slowIntervalMs * 3)
+        assertTrue(controller.isRepeating)
+        assertEquals(listOf(2), host.repeatStarts)
+        assertEquals(0, host.repeatEnds)
+        controller.cancel()
+        assertFalse(controller.isRepeating)
+        controller.cancel()
+        assertEquals(1, host.repeatEnds)
+
+        // Lifecycle teardown cancel(notifyEnded = false) must suppress repeat-ended callback.
+        controller.start(3)
+        host.advance(timing.startDelayMs + timing.slowIntervalMs)
+        assertTrue(controller.isRepeating)
+        controller.cancel(notifyEnded = false)
+        assertFalse(controller.isRepeating)
+        assertEquals(1, host.repeatEnds)
     }
 
     @Test

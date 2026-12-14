@@ -1,6 +1,10 @@
 package com.copydeep.deepkey.ime.prediction
 
+import java.io.BufferedReader
+import java.io.File
+import java.io.StringReader
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -74,5 +78,111 @@ class AssetLexiconTest {
         // Possessives such as day's must not pollute plural lookups like days.
         val days = lexicon.completions("days", limit = 3)
         assertEquals(listOf("days"), days.map { it.display })
+    }
+
+    @Test
+    fun parseReadsPreSortedWordsAndPreGroupedBigrams() {
+        val words = """
+            don't	400
+            i	1000	I
+            i'm	500	I'm
+            ok	300	OK
+            zebra	10
+        """.trimIndent()
+        val bigrams = """
+            i	don't	300	have	200	am	100
+            thank	you	500
+        """.trimIndent()
+
+        val lexicon = AssetLexicon.parse(
+            BufferedReader(StringReader(words)),
+            BufferedReader(StringReader(bigrams)),
+        )
+
+        assertEquals(listOf("I", "I'm"), lexicon.completions("i", 5).map { it.display })
+        assertEquals(listOf("don't"), lexicon.completions("dont", 5).map { it.display })
+        assertEquals(listOf("OK"), lexicon.completions("ok", 5).map { it.display })
+        assertEquals(listOf("don't", "have", "am"), lexicon.nextWords("i", 5).map { it.word })
+        assertEquals(listOf("you"), lexicon.nextWords("thank", 5).map { it.word })
+    }
+
+    @Test
+    fun parseFallsBackGracefullyOnUnsortedWordsAndLegacyThreeColumnBigrams() {
+        val words = """
+            zebra	10
+            apple	50
+            Apple	100	Apple
+            badline
+            zero	0
+            neg	-5
+        """.trimIndent()
+        val bigrams = """
+            see	her	50
+            see	you	500
+            see	you	200
+            see	him	100
+            malformed
+        """.trimIndent()
+
+        val lexicon = AssetLexicon.parse(
+            BufferedReader(StringReader(words)),
+            BufferedReader(StringReader(bigrams)),
+        )
+
+        val apples = lexicon.completions("ap", 5)
+        assertEquals(1, apples.size)
+        assertEquals("Apple", apples[0].display)
+        assertEquals(100L, apples[0].count)
+
+        assertEquals(listOf("you", "him", "her"), lexicon.nextWords("see", 5).map { it.word })
+        assertEquals(500L, lexicon.nextWords("see", 1)[0].count)
+    }
+
+    @Test
+    fun shippedEnglishAssetsArePreSortedAndPreGrouped() {
+        val dir = listOf(
+            File("src/main/assets/prediction"),
+            File("app/src/main/assets/prediction"),
+        ).first { it.isDirectory }
+        val wordsFile = File(dir, "en_words.tsv")
+        val bigramsFile = File(dir, "en_bigrams.tsv")
+
+        var prevWord = ""
+        wordsFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                val word = line.substringBefore('\t')
+                assertTrue("en_words.tsv not strictly sorted at '$word' after '$prevWord'", word > prevWord)
+                prevWord = word
+            }
+        }
+
+        var prevKey = ""
+        bigramsFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                val parts = line.split('\t')
+                assertTrue("en_bigrams.tsv row has invalid column count: $line", parts.size >= 3 && parts.size % 2 == 1)
+                val key = parts[0]
+                assertTrue("en_bigrams.tsv not strictly grouped/sorted at '$key' after '$prevKey'", key > prevKey)
+                prevKey = key
+                var lastScore = Long.MAX_VALUE
+                var i = 1
+                while (i < parts.size) {
+                    val score = parts[i + 1].toLong()
+                    assertTrue("en_bigrams.tsv scores not descending for '$key'", score <= lastScore)
+                    lastScore = score
+                    i += 2
+                }
+            }
+        }
+
+        val lexicon = wordsFile.bufferedReader(Charsets.UTF_8).use { wr ->
+            bigramsFile.bufferedReader(Charsets.UTF_8).use { br ->
+                AssetLexicon.parse(wr, br)
+            }
+        }
+        assertFalse(lexicon.isEmpty)
+        assertTrue(lexicon.completions("hel", 10).any { it.word == "hello" })
+        assertTrue(lexicon.completions("dont", 10).any { it.display == "don't" })
+        assertTrue(lexicon.nextWords("i", 10).any { it.word == "don't" })
     }
 }

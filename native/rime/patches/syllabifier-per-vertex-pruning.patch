@@ -1,0 +1,29 @@
+diff --git a/src/rime/algo/syllabifier.cc b/src/rime/algo/syllabifier.cc
+index f1b1497b..8d3e2c4a 100644
+--- a/src/rime/algo/syllabifier.cc
++++ b/src/rime/algo/syllabifier.cc
+@@ -187,6 +187,15 @@
+         graph->edges[i].erase(j++);
+         continue;
+       }
++      // Prune against each destination vertex's own best type rather than
++      // globally relaxing the entire prefix when only the trailing key lands
++      // on an abbreviation (e.g. T9 strings ending in 4/5/7/8/9).
++      const SpellingType dest_limit =
++          (std::max)(graph->vertices[j->first], kFuzzySpelling);
++      if (graph->vertices[i] > dest_limit) {
++        graph->edges[i].erase(j++);
++        continue;
++      }
+       // remove disqualified syllables (eg. matching abbreviated spellings)
+       // when there is a path of more favored type
+       SpellingType edge_type = kInvalidSpelling;
+@@ -195,7 +204,7 @@
+           ++k;
+           continue;  // Don't care correction edges
+         }
+-        if (k->second.type > last_type) {
++        if (k->second.type > dest_limit) {
+           j->second.erase(k++);
+         } else {
+           if (k->second.type < edge_type)

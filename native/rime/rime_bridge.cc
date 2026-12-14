@@ -137,11 +137,21 @@ void SetOption(uint64_t session, const std::string& option, bool value) {
 bool SetInput(uint64_t session, const std::string& input) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_state != Lifecycle::kStarted || session == 0) return false;
-    api()->clear_composition(session);
+    rime::an<rime::Session> s = rime::Service::instance().GetSession(session);
+    if (!s) return false;
+    // Keep librime's incremental prefix segmentation cache whenever there is
+    // no confirmed prefix from a prior selection. Clearing unconditionally
+    // discards cached segments and forces a full re-parse on every keystroke.
+    rime::Context* ctx = s->context();
+    if (ctx && !ctx->composition().empty() &&
+        ctx->composition().GetConfirmedPosition() > 0) {
+        api()->clear_composition(session);
+    }
     return api()->set_input(session, input.c_str());
 }
 
 bool GetMenu(uint64_t session, size_t limit, Menu* menu, bool include_comments) {
+    static constexpr size_t kMaxMenuComments = 8;
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!menu) return false;
     menu->start = 0;
@@ -171,9 +181,10 @@ bool GetMenu(uint64_t session, size_t limit, Menu* menu, bool include_comments) 
     }
     const size_t count = segment.menu->Prepare(limit);
     const size_t n = std::min(count, limit);
+    const size_t comment_limit = include_comments ? std::min(n, kMaxMenuComments) : 0;
     menu->texts.reserve(n);
     menu->ends.reserve(n);
-    if (include_comments) menu->comments.reserve(n);
+    if (comment_limit > 0) menu->comments.reserve(comment_limit);
     for (size_t i = 0; i < n; ++i) {
         rime::an<rime::Candidate> cand = segment.menu->GetCandidateAt(i);
         if (!cand) break;
@@ -182,7 +193,7 @@ bool GetMenu(uint64_t session, size_t limit, Menu* menu, bool include_comments) 
         } else {
             menu->texts.push_back(guessed + cand->text());
         }
-        if (include_comments) {
+        if (i < comment_limit) {
             menu->comments.push_back(cand->comment());
         }
         menu->ends.push_back(static_cast<int32_t>(cand->end()));

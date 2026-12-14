@@ -256,6 +256,12 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             handler = handler,
             appVersionName = ::appVersionName,
             isActive = { !destroyed },
+            onAsyncStateUpdated = { state ->
+                if (!destroyed && keyboardShown && inputMode.isChinese && chineseInput.isComposing) {
+                    chineseInput.onAsyncComposingUpdated(state)
+                    suggestions.refresh(refreshAutoCaps = false)
+                }
+            },
             onReady = { engine ->
                 val buffered = inputSession?.chineseComposing
                 val schemaOk = engine.setSchema(inputMode.chineseSchema)
@@ -589,7 +595,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             suggestions.refresh()
             return true
         }
-        if (chineseInput.delete()) {
+        if (chineseInput.delete(isRepeat = isRepeat)) {
             suggestions.refresh()
             return true
         }
@@ -597,6 +603,12 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         val deleted = inputController.delete(editorInfo, isRepeat = isRepeat)
         suggestions.refresh()
         return deleted
+    }
+
+    override fun onDeleteRepeatEnded() {
+        if (destroyed || !keyboardShown) return
+        chineseInput.finishDeleteRepeat()
+        suggestions.refresh()
     }
 
     override fun onSpace() {
@@ -736,6 +748,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onTrackpadEnded() {
+        if (destroyed || !keyboardShown) return
         suggestions.refresh()
     }
 

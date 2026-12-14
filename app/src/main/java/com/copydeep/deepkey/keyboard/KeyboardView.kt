@@ -72,6 +72,8 @@ class KeyboardView @JvmOverloads constructor(
          * distinguish initial presses from repeat ticks.
          */
         fun onDelete(isRepeat: Boolean): Boolean = onDelete()
+        /** Called once when a press-and-hold delete repeat finishes or cancels. */
+        fun onDeleteRepeatEnded() {}
         fun onSpace()
         fun onReturn()
         fun onLanguageSwitch()
@@ -151,6 +153,7 @@ class KeyboardView @JvmOverloads constructor(
         PLANE_SWITCH,
         CANDIDATE_PANEL,
         T9_CROSS_POPUP,
+        DELETE_REPEAT,
     }
 
     internal sealed interface SwitchPage {
@@ -274,6 +277,7 @@ class KeyboardView @JvmOverloads constructor(
     val shiftState: ShiftState get() = shift.state
     val isKaomojiActive: Boolean get() = strip.kaomojiActive
     val isTrackpadActive: Boolean get() = trackpad.isActive
+    val isDeleteRepeating: Boolean get() = deleteRepeat.isRepeating
     val isEmojiPageActive: Boolean get() = activePage == KeyboardPage.EMOJI
     val isClipboardPageActive: Boolean get() = activePage == KeyboardPage.CLIPBOARD
     internal val isFullPageActive: Boolean get() = activePage != null

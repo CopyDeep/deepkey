@@ -29,6 +29,7 @@ class ChineseInputController(
     private var currentFieldKey: EditorFieldKey? = null
     private var pendingComposition: ComposingState? = null
     private var pendingFieldKey: EditorFieldKey? = null
+    private var lastComposingText: String? = null
     private var configurationChangeInProgress = false
 
     private val clearConfigurationChange = Runnable {
@@ -100,11 +101,20 @@ class ChineseInputController(
     }
 
     /** Returns true when the backspace was consumed by the pinyin buffer. */
-    fun delete(): Boolean {
+    fun delete(isRepeat: Boolean = false): Boolean {
         if (!isChineseMode()) return false
         val session = sessionProvider() ?: return false
         if (session.chineseComposing == null) return false
-        updateComposing(session.deleteChinese())
+        updateComposing(session.deleteChinese(deferQuery = isRepeat))
+        return true
+    }
+
+    /** Triggers the deferred post-repeat candidate refresh on Delete release. */
+    fun finishDeleteRepeat(): Boolean {
+        if (!isChineseMode()) return false
+        val session = sessionProvider() ?: return false
+        if (session.chineseComposing == null) return false
+        updateComposing(session.flushChineseDelete())
         return true
     }
 
@@ -124,6 +134,7 @@ class ChineseInputController(
         // finishComposingText keeps the marked pinyin in the editor and ends
         // the composition; resetting the engine drops its unused candidates.
         onComposingSpanEnded()
+        lastComposingText = null
         editor.finishComposing()
         session.resetChinese()
         clearPending()
@@ -145,7 +156,8 @@ class ChineseInputController(
                 editor.commit(selection.committed)
                 editor.setComposingText(state!!.text)
             }
-            remember(state!!)
+            lastComposingText = state!!.text
+            remember(state)
             notifyCommitted(selection.committed)
         } else {
             if (selection.committed.isNotEmpty()) {
@@ -154,10 +166,12 @@ class ChineseInputController(
             }
             if (hasRemaining) {
                 editor.setComposingText(state!!.text)
+                lastComposingText = state.text
                 remember(state)
             } else {
                 // commit() already terminated the composing span; only clear if nothing was committed.
                 if (selection.committed.isEmpty()) editor.clearComposing()
+                lastComposingText = null
                 clearPending()
             }
         }
@@ -171,6 +185,7 @@ class ChineseInputController(
         if (session.chineseComposing == null) return false
         val text = session.commitChinese() ?: return false
         onComposingSpanEnded()
+        lastComposingText = null
         editor.commit(text)
         clearPending()
         notifyCommitted(text)
@@ -192,6 +207,7 @@ class ChineseInputController(
 
         if (!preserve) {
             session?.resetChinese()
+            lastComposingText = null
             clearPending()
         }
         currentFieldKey = fieldKey
@@ -217,6 +233,7 @@ class ChineseInputController(
         // next start can show the same candidates instead of committing pinyin.
         if (configurationChangeInProgress) return
         onComposingSpanEnded()
+        lastComposingText = null
         editor.finishComposing()
         sessionProvider()?.resetChinese()
         if (isChineseMode()) showCandidates(emptyList())
@@ -238,9 +255,24 @@ class ChineseInputController(
             val restored = session.restoreChinese(bufferedPinyin, lockedPinyin)
             if (restored != null && restored.text.isNotEmpty()) {
                 editor.setComposingText(restored.text)
+                lastComposingText = restored.text
                 remember(restored)
             }
         }
+    }
+
+    /**
+     * Syncs the editor composing span and rotation snapshot when an async Rime
+     * query completes on the main thread. Skips redundant `setComposingText`
+     * IPCs when the visible composing text is unchanged (the common QWERTY case).
+     */
+    fun onAsyncComposingUpdated(state: ComposingState) {
+        if (!isChineseMode() || !isComposing || state.text.isEmpty()) return
+        if (state.text != lastComposingText) {
+            editor.setComposingText(state.text)
+            lastComposingText = state.text
+        }
+        remember(state)
     }
 
     /** Language switch or a full keyboard reset. */
@@ -248,6 +280,7 @@ class ChineseInputController(
         configurationChangeInProgress = false
         handler.removeCallbacks(clearConfigurationChange)
         sessionProvider()?.resetChinese()
+        lastComposingText = null
         clearPending()
     }
 
@@ -260,10 +293,14 @@ class ChineseInputController(
     private fun updateComposing(state: ComposingState?) {
         if (state == null || state.text.isEmpty()) {
             onComposingSpanEnded()
+            lastComposingText = null
             editor.clearComposing()
             clearPending()
         } else {
-            editor.setComposingText(state.text)
+            if (state.text != lastComposingText) {
+                editor.setComposingText(state.text)
+                lastComposingText = state.text
+            }
             remember(state)
         }
     }
@@ -316,6 +353,7 @@ class ChineseInputController(
             return
         }
         editor.replaceWithComposing(state.text)
+        lastComposingText = state.text
         pendingComposition = state
         pendingFieldKey = fieldKey
         configurationChangeInProgress = true
