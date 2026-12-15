@@ -25,13 +25,25 @@ class InputController internal constructor(
 
     private var trackedSelectionStart = -1
     private var trackedSelectionEnd = -1
+    /** Absolute offset of the marked text reported by the editor, or -1. */
+    private var composingStart = -1
 
-    fun onSelectionChanged(start: Int, end: Int) {
+    fun onSelectionChanged(
+        start: Int,
+        end: Int,
+        candidatesStart: Int = -1,
+        candidatesEnd: Int = -1,
+    ) {
         if (start >= 0 && end >= 0) {
             trackedSelectionStart = start
             trackedSelectionEnd = end
         } else {
             resetSelection()
+        }
+        if (candidatesStart >= 0 && candidatesEnd >= candidatesStart) {
+            composingStart = candidatesStart
+        } else {
+            composingStart = -1
         }
     }
 
@@ -40,7 +52,61 @@ class InputController internal constructor(
         trackedSelectionEnd = -1
     }
 
+    /**
+     * Puts the editor caret [offset] characters into the marked text. Standard
+     * editors keep the composing span when only the selection moves, which lets
+     * the user edit the pinyin with the real caret instead of a drawn marker.
+     * Returns false when the editor has not reported a composing span yet.
+     */
+    fun selectInComposing(offset: Int, composingLength: Int): Boolean {
+        val start = composingStart
+        if (start < 0 || composingLength <= 0) return false
+        val connection = ic ?: return false
+        val target = (start + offset).coerceIn(start, start + composingLength)
+        // Always send the selection: setComposingText has just moved the editor
+        // caret to the end of the buffer, so the locally tracked position is
+        // stale even when it happens to equal the target.
+        if (!connection.setSelection(target, target)) return false
+        trackedSelectionStart = target
+        trackedSelectionEnd = target
+        return true
+    }
+
+    /**
+     * Re-marks [start, end) as composing text without changing the characters.
+     * Used to rescue the pinyin when an editor ended the composition just
+     * because the caret was moved inside it.
+     */
+    fun markComposingRange(start: Int, end: Int, text: String): Boolean {
+        if (start < 0 || end < start || text.isEmpty()) return false
+        val connection = ic ?: return false
+        connection.beginBatchEdit()
+        try {
+            connection.setSelection(start, end)
+            connection.setComposingText(text, 1)
+        } finally {
+            connection.endBatchEdit()
+        }
+        composingStart = start
+        return true
+    }
+
+    /**
+     * Text of `[start, end)` rebuilt from the current caret, or null when the
+     * caret is outside the range. Used to verify a range before re-marking it.
+     */
+    fun textAround(start: Int, end: Int): String? {
+        if (start < 0 || end < start) return null
+        val caret = trackedSelectionStart
+        if (caret < start || caret > end) return null
+        val connection = ic ?: return null
+        val before = connection.getTextBeforeCursor(caret - start, 0)?.toString() ?: return null
+        val after = connection.getTextAfterCursor(end - caret, 0)?.toString() ?: return null
+        return before + after
+    }
+
     fun commit(text: String) {
+        clearComposingBounds()
         val connection = ic ?: return
         if (text.length <= COMMIT_CHUNK_SIZE) {
             connection.commitText(text, 1)
@@ -108,6 +174,7 @@ class InputController internal constructor(
 
     /** Removes an empty composing span after the buffer has been cleared. */
     fun clearComposing() {
+        clearComposingBounds()
         val connection = ic ?: return
         connection.beginBatchEdit()
         try {
@@ -119,7 +186,12 @@ class InputController internal constructor(
     }
 
     fun finishComposing() {
+        clearComposingBounds()
         ic?.finishComposingText()
+    }
+
+    private fun clearComposingBounds() {
+        composingStart = -1
     }
 
     /**
