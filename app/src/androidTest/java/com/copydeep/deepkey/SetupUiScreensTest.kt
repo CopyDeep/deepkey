@@ -269,6 +269,7 @@ class SetupUiScreensTest {
                     val hapticRow = activity.findViewById<View>(R.id.setting_haptic_feedback_row)
                     val quickPasteRow = activity.findViewById<View>(R.id.setting_quick_paste_row)
                     val fuzzyPinyinRow = activity.findViewById<View>(R.id.setting_fuzzy_pinyin_row)
+                    val pinyinCorrectionRow = activity.findViewById<View>(R.id.setting_pinyin_correction_row)
                     val resetAllRow = activity.findViewById<View>(R.id.settings_reset_all_row)
 
                     soundRow.performClick()
@@ -280,12 +281,15 @@ class SetupUiScreensTest {
                     assertFalse(store.load().clipboardCapsuleEnabled)
                     fuzzyPinyinRow.performClick()
                     assertFalse(store.load().fuzzyPinyinEnabled)
+                    pinyinCorrectionRow.performClick()
+                    assertFalse(store.load().pinyinCorrectionEnabled)
 
                     // Restore feedback/feature toggles back to default before verifying slider reset clears resetAllRow.
                     soundRow.performClick()
                     hapticRow.performClick()
                     quickPasteRow.performClick()
                     fuzzyPinyinRow.performClick()
+                    pinyinCorrectionRow.performClick()
                     assertFalse(resetAllRow.isEnabled)
 
                     store.saveKeyFontScale(1.15f)
@@ -538,5 +542,6 @@ class SetupUiScreensTest {
         store.saveHapticFeedbackEnabled(snapshot.hapticFeedbackEnabled)
         store.saveClipboardCapsuleEnabled(snapshot.clipboardCapsuleEnabled)
         store.saveFuzzyPinyinEnabled(snapshot.fuzzyPinyinEnabled)
+        store.savePinyinCorrectionEnabled(snapshot.pinyinCorrectionEnabled)
     }
 }

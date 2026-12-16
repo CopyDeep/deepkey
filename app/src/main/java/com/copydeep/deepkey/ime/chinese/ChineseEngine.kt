@@ -13,14 +13,31 @@ data class CandidateSelection(
 enum class ChineseSchema(
     val schemaId: String,
     val exactSchemaId: String,
+    val noCorrectionSchemaId: String = schemaId,
+    val exactNoCorrectionSchemaId: String = exactSchemaId,
 ) {
-    QWERTY(schemaId = "rime_ice", exactSchemaId = "rime_ice_exact"),
-    T9(schemaId = "t9", exactSchemaId = "t9_exact"),
+    QWERTY(
+        schemaId = "rime_ice",
+        exactSchemaId = "rime_ice_exact",
+        noCorrectionSchemaId = "rime_ice_no_corr",
+        exactNoCorrectionSchemaId = "rime_ice_exact_no_corr",
+    ),
+    T9(
+        schemaId = "t9",
+        exactSchemaId = "t9_exact",
+    ),
     ;
 
-    /** Resolves the deployed librime schema id for fuzzy vs exact pinyin matching. */
-    fun resolveSchemaId(fuzzyPinyin: Boolean): String =
-        if (fuzzyPinyin) schemaId else exactSchemaId
+    /** Resolves the deployed librime schema id for fuzzy pinyin and 26-key correction modes. */
+    fun resolveSchemaId(
+        fuzzyPinyin: Boolean,
+        pinyinCorrection: Boolean = true,
+    ): String = when {
+        fuzzyPinyin && pinyinCorrection -> schemaId
+        !fuzzyPinyin && pinyinCorrection -> exactSchemaId
+        fuzzyPinyin -> noCorrectionSchemaId
+        else -> exactNoCorrectionSchemaId
+    }
 }
 
 /**
@@ -51,12 +68,27 @@ interface ChineseEngine {
     /** Toggles fuzzy pinyin matching (switching between fuzzy and exact compiled prisms). */
     fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean = true
 
-    /** Applies schema and fuzzy-pinyin mode together in a single switch when supported. */
-    fun configure(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean =
-        setFuzzyPinyinEnabled(fuzzyPinyin) && setSchema(schema)
+    /** Toggles QWERTY 26-key pinyin correction (Rime transposition algebra + Kotlin fallback; no-op in T9). */
+    fun setPinyinCorrectionEnabled(enabled: Boolean): Boolean = true
+
+    /** Applies schema, fuzzy-pinyin, and 26-key correction mode together in a single switch when supported. */
+    fun configure(
+        schema: ChineseSchema,
+        fuzzyPinyin: Boolean,
+        pinyinCorrection: Boolean = true,
+    ): Boolean =
+        setFuzzyPinyinEnabled(fuzzyPinyin) &&
+            setPinyinCorrectionEnabled(pinyinCorrection) &&
+            setSchema(schema)
 
     /** Appends an input character (QWERTY: `a`–`z`; T9: `2`–`9`, `a`–`z`, `'`). */
     fun input(letter: Char): ComposingState?
+
+    /**
+     * Appends an input character with optional spatial [tapHint] from a QWERTY
+     * keystroke. Defaults to [input] for engines that do not consume touch hints.
+     */
+    fun input(letter: Char, tapHint: PinyinTapHint?): ComposingState? = input(letter)
 
     /** Removes the last input token; returns null when the buffer is empty. */
     fun backspace(): ComposingState?

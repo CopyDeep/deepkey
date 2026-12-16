@@ -73,6 +73,8 @@
     <string name="setting_quick_paste_sub">复制后在键盘上方显示胶囊，密码框隐藏</string>
     <string name="setting_fuzzy_pinyin_title">模糊拼音</string>
     <string name="setting_fuzzy_pinyin_sub">支持 zh/z、ch/c、sh/s 与 en/eng、in/ing</string>
+    <string name="setting_pinyin_correction_title">拼音纠错</string>
+    <string name="setting_pinyin_correction_sub">26 键全拼顺序打反、邻键按偏与连按纠错</string>
     <string name="settings_section_layout">底部留白</string>
     <string name="bottom_spacing_title">竖屏</string>
     <string name="landscape_bottom_spacing_title">横屏</string>

@@ -410,4 +410,45 @@ class EnglishPredictorTest {
         // Must not predict "there" (the continuation of "hello") across a comma.
         assertTrue(predictor.suggest("hello, ").none { it.label == "there" })
     }
+
+    @Test
+    fun fallbackCorrectionsFillEmptySlotsWithoutOverridingExactCompletionsOrValidWords() {
+        val lexicon = AssetLexicon.fromEntries(
+            words = listOf(
+                WordEntry("the", 50_000L),
+                WordEntry("hello", 15_000L),
+                WordEntry("hellos", 1_000L),
+                WordEntry("help", 12_000L),
+                WordEntry("you", 40_000L),
+                WordEntry("toy", 45_000L),
+                WordEntry("see", 10_000L),
+            ),
+            bigrams = mapOf(
+                "see" to listOf(WordEntry("you", 9_000L)),
+            ),
+        )
+        val predictor = EnglishPredictor(lexicon, prior = { 1.0 })
+
+        // Typo with 0 exact completions: literal stays Slot 0, correction fills Slot 1 with preserved case.
+        val teh = predictor.suggest("Teh")
+        assertEquals("“Teh”", teh[0].label)
+        assertEquals(SuggestionKind.LITERAL, teh[0].kind)
+        assertEquals("The", teh[1].label)
+        assertEquals(SuggestionKind.COMPLETION, teh[1].kind)
+        assertEquals(3, teh[1].replacePrefix)
+
+        // ALL CAPS preserves casing.
+        assertEquals("THE", predictor.suggest("TEH")[1].label)
+
+        // Exact known word ("hello") does NOT pull in 1-edit neighbors like "help" to fill Slot 2.
+        val hello = predictor.suggest("hello")
+        assertEquals(listOf("“hello”", "hellos"), hello.map { it.label })
+
+        // Static bigram context ("see yoy") boosts "you" ahead of higher-unigram "toy".
+        val seeYoy = predictor.suggest("see yoy")
+        assertEquals("you", seeYoy[1].label)
+
+        // Digit-bearing tokens never trigger spelling corrections.
+        assertEquals(listOf("“th3”"), predictor.suggest("th3").map { it.label })
+    }
 }

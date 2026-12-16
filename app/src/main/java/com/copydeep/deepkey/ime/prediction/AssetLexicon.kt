@@ -2,6 +2,7 @@ package com.copydeep.deepkey.ime.prediction
 
 import android.content.Context
 import android.util.Log
+import com.copydeep.deepkey.ime.QwertyNeighbors
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
@@ -26,6 +27,9 @@ class AssetLexicon private constructor(
     private val contractionLookup: Map<String, Array<WordEntry>>,
     private val singleLetterTop: Array<Array<WordEntry>>,
 ) : Lexicon {
+
+    private val firstLetterBounds: IntArray = buildFirstLetterBounds(sortedWords)
+    private val maxContractionStrippedLength: Int = contractionLookup.keys.maxOfOrNull { it.length } ?: 0
 
     val isEmpty: Boolean
         get() = sortedWords.isEmpty()
@@ -66,13 +70,194 @@ class AssetLexicon private constructor(
         return if (items.size <= limit) items.asList() else items.asList().subList(0, limit)
     }
 
+    override fun containsWord(word: String): Boolean {
+        if (word.isEmpty() || sortedWords.isEmpty()) return false
+        return binarySearchExact(asciiLower(word)) != null
+    }
+
+    override fun corrections(token: String, limit: Int): List<CorrectionEntry> {
+        if (limit <= 0 || sortedWords.isEmpty()) return emptyList()
+        val lower = asciiLower(token)
+        val len = lower.length
+        if (len < MIN_CORRECTION_LENGTH || len > MAX_CORRECTION_LENGTH) return emptyList()
+        if (lower[0] == '\'' || lower[len - 1] == '\'') return emptyList()
+        for (i in 0 until len) {
+            val ch = lower[i]
+            if (ch !in 'a'..'z' && ch != '\'') return emptyList()
+        }
+        if (binarySearchExact(lower) != null) return emptyList()
+
+        val found = HashMap<String, CorrectionEntry>(16)
+
+        fun recordEntry(entry: WordEntry, penalty: Double) {
+            val existing = found[entry.word]
+            if (existing == null || penalty > existing.penalty) {
+                found[entry.word] = CorrectionEntry(entry, penalty)
+            }
+        }
+
+        fun recordContractions(contractions: Array<WordEntry>, penalty: Double) {
+            val contractionPenalty = penalty * CONTRACTION_PENALTY_FACTOR
+            for (entry in contractions) {
+                recordEntry(entry, contractionPenalty)
+            }
+        }
+
+        fun record(candidate: String, penalty: Double) {
+            if (candidate == lower) return
+            binarySearchExact(candidate)?.let { recordEntry(it, penalty) }
+            if (candidate.length <= maxContractionStrippedLength && '\'' !in candidate) {
+                contractionLookup[candidate]?.let { recordContractions(it, penalty) }
+            }
+        }
+
+        val chars = lower.toCharArray()
+
+        // 1. Adjacent transpositions (e.g. teh -> the, becuase -> because, dnot -> don't).
+        for (i in 0 until len - 1) {
+            if (chars[i] == chars[i + 1]) continue
+            val tmp = chars[i]
+            chars[i] = chars[i + 1]
+            chars[i + 1] = tmp
+            record(String(chars), PENALTY_TRANSPOSITION)
+            chars[i + 1] = chars[i]
+            chars[i] = tmp
+        }
+
+        // 2. Single-character deletions (double-tap dedup weighted higher than stray deletion).
+        if (len >= 3) {
+            val sb = StringBuilder(len - 1)
+            for (i in 0 until len) {
+                // Deleting any copy inside a run of identical letters yields the same word.
+                if (i > 0 && lower[i] == lower[i - 1]) continue
+                sb.setLength(0)
+                sb.append(lower, 0, i).append(lower, i + 1, len)
+                val isDuplicate = i + 1 < len && lower[i] == lower[i + 1]
+                val penalty = if (isDuplicate) PENALTY_DUPLICATE_DELETION else PENALTY_DELETION
+                record(sb.toString(), penalty)
+            }
+        }
+
+        // 3. QWERTY adjacent-key substitutions (same-row weighted higher than cross-row).
+        for (i in 0 until len) {
+            val orig = chars[i]
+            if (orig !in 'a'..'z') continue
+            for (neighbor in QwertyNeighbors.of(orig)) {
+                chars[i] = neighbor.ch
+                val penalty = if (neighbor.sameRow) PENALTY_SAME_ROW_SUB else PENALTY_CROSS_ROW_SUB
+                record(String(chars), penalty)
+            }
+            chars[i] = orig
+        }
+
+        // 4. Cognitive vowel substitutions on longer words (e.g. definately -> definitely, seperate -> separate).
+        if (len >= MIN_VOWEL_SUB_LENGTH) {
+            for (i in 0 until len) {
+                val orig = chars[i]
+                if (!isVowel(orig)) continue
+                for (vowel in VOWELS) {
+                    if (vowel == orig || QwertyNeighbors.areNeighbors(orig, vowel)) continue
+                    chars[i] = vowel
+                    record(String(chars), PENALTY_VOWEL_SUB)
+                }
+                chars[i] = orig
+            }
+        }
+
+        // 5. Single-character insertions: double-letter insertion first (helo -> hello, tomorow -> tomorrow),
+        //    then prefix-pruned general a-z insertion for words up to 14 chars (becuse -> because, ths -> this).
+        val insBuf = CharArray(len + 1)
+        for (i in 0 until len) {
+            val ch = lower[i]
+            if (ch !in 'a'..'z' || (i > 0 && ch == lower[i - 1])) continue
+            for (j in 0..i) insBuf[j] = lower[j]
+            insBuf[i + 1] = ch
+            for (j in i + 1 until len) insBuf[j + 1] = lower[j]
+            record(String(insBuf), PENALTY_DOUBLE_INSERTION)
+        }
+        if (len <= MAX_GENERAL_INSERTION_LENGTH) {
+            // pos == 0 changes the first letter; skip duplicate of lower[0] (handled above).
+            for (j in 0 until len) insBuf[j + 1] = lower[j]
+            for (ch in 'a'..'z') {
+                if (ch == lower[0]) continue
+                insBuf[0] = ch
+                binarySearchExact(String(insBuf))?.let { recordEntry(it, PENALTY_GENERAL_INSERTION) }
+            }
+
+            // pos >= 1 fixes prefix lower[0 until pos]: narrow the sorted range once per pos
+            // and advance monotonically across 'a'..'z', skipping unreachable letters with zero allocs.
+            val firstIdx = lower[0] - 'a'
+            if (firstIdx in 0 until ALPHABET_SIZE) {
+                val bucketLo = firstLetterBounds[firstIdx]
+                val bucketHi = firstLetterBounds[firstIdx + 1]
+                for (pos in 1..len) {
+                    val prefix = lower.substring(0, pos)
+                    var cursor = lowerBoundInRange(prefix, bucketLo, bucketHi)
+                    if (cursor >= bucketHi || !sortedWords[cursor].word.startsWith(prefix)) {
+                        // Extending prefix further cannot match any word either.
+                        break
+                    }
+                    for (j in 0 until pos) insBuf[j] = lower[j]
+                    for (j in pos until len) insBuf[j + 1] = lower[j]
+                    val prevCh = lower[pos - 1]
+                    val nextCh = if (pos < len) lower[pos] else '\u0000'
+                    for (ch in 'a'..'z') {
+                        if (ch == prevCh || ch == nextCh) continue
+                        val curWord = sortedWords[cursor].word
+                        if (!curWord.startsWith(prefix)) break
+                        if (curWord.length > pos && curWord[pos] > ch) continue
+                        insBuf[pos] = ch
+                        val candidate = String(insBuf)
+                        cursor = lowerBoundInRange(candidate, cursor, bucketHi)
+                        if (cursor < bucketHi && sortedWords[cursor].word == candidate) {
+                            recordEntry(sortedWords[cursor], PENALTY_GENERAL_INSERTION)
+                        }
+                        if (cursor >= bucketHi) break
+                    }
+                }
+            }
+
+            // Zero-allocation contraction scan for 1-character insertions (e.g. dnt -> don't, theyr -> they're).
+            if (len + 1 <= maxContractionStrippedLength && '\'' !in lower) {
+                for ((stripped, contractions) in contractionLookup) {
+                    if (isSingleInsertionMatch(lower, stripped)) {
+                        recordContractions(contractions, PENALTY_GENERAL_INSERTION)
+                    }
+                }
+            }
+        }
+
+        if (found.isEmpty()) return emptyList()
+        val ranked = ArrayList(found.values)
+        ranked.sortByDescending { it.entry.count.toDouble() * it.penalty }
+        return if (ranked.size <= limit) ranked else ranked.subList(0, limit)
+    }
+
+    private fun binarySearchExact(lowerWord: String): WordEntry? {
+        val idx = lowerBound(lowerWord)
+        if (idx < sortedWords.size && sortedWords[idx].word == lowerWord) {
+            return sortedWords[idx]
+        }
+        return null
+    }
+
     /** First index whose word is >= [prefix] in lexicographical order. */
     private fun lowerBound(prefix: String): Int {
-        var lo = 0
-        var hi = sortedWords.size
+        if (prefix.isNotEmpty()) {
+            val firstIdx = prefix[0] - 'a'
+            if (firstIdx in 0 until ALPHABET_SIZE) {
+                return lowerBoundInRange(prefix, firstLetterBounds[firstIdx], firstLetterBounds[firstIdx + 1])
+            }
+        }
+        return lowerBoundInRange(prefix, 0, sortedWords.size)
+    }
+
+    private fun lowerBoundInRange(target: String, loStart: Int, hiEnd: Int): Int {
+        var lo = loStart
+        var hi = hiEnd
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
-            if (sortedWords[mid].word < prefix) {
+            if (sortedWords[mid].word < target) {
                 lo = mid + 1
             } else {
                 hi = mid
@@ -106,6 +291,58 @@ class AssetLexicon private constructor(
         private const val EXPECTED_WORDS = 32_000
         private const val EXPECTED_BIGRAM_MAP_CAPACITY = 16_384
         private const val READER_BUFFER_CHARS = 32 * 1024
+        private const val MIN_CORRECTION_LENGTH = 2
+        private const val MAX_CORRECTION_LENGTH = 20
+        private const val MIN_VOWEL_SUB_LENGTH = 5
+        private const val MAX_GENERAL_INSERTION_LENGTH = 14
+
+        private const val PENALTY_TRANSPOSITION = 0.85
+        private const val PENALTY_DUPLICATE_DELETION = 0.85
+        private const val PENALTY_SAME_ROW_SUB = 0.80
+        private const val PENALTY_DOUBLE_INSERTION = 0.78
+        private const val PENALTY_CROSS_ROW_SUB = 0.60
+        private const val PENALTY_DELETION = 0.55
+        private const val PENALTY_GENERAL_INSERTION = 0.45
+        private const val PENALTY_VOWEL_SUB = 0.35
+        private const val CONTRACTION_PENALTY_FACTOR = 0.95
+
+        private val VOWELS = charArrayOf('a', 'e', 'i', 'o', 'u')
+
+        private fun isVowel(ch: Char): Boolean =
+            ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u'
+
+        private fun isSingleInsertionMatch(shorter: String, longer: String): Boolean {
+            if (longer.length != shorter.length + 1) return false
+            var i = 0
+            var j = 0
+            var skipped = false
+            while (i < shorter.length) {
+                if (shorter[i] == longer[j]) {
+                    i++
+                    j++
+                } else if (!skipped) {
+                    skipped = true
+                    j++
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private fun buildFirstLetterBounds(sortedWords: Array<WordEntry>): IntArray {
+            val bounds = IntArray(ALPHABET_SIZE + 1)
+            var i = 0
+            val n = sortedWords.size
+            for (c in 0 until ALPHABET_SIZE) {
+                val target = ('a'.code + c).toChar()
+                while (i < n && sortedWords[i].word[0] < target) i++
+                bounds[c] = i
+            }
+            while (i < n && sortedWords[i].word[0] <= 'z') i++
+            bounds[ALPHABET_SIZE] = i
+            return bounds
+        }
 
         private val S_CONTRACTIONS = setOf(
             "it's", "that's", "what's", "there's", "here's", "who's", "where's",

@@ -44,6 +44,7 @@ class RimeChineseEngine internal constructor(
     private val session: Long,
     initialSchema: ChineseSchema = ChineseSchema.QWERTY,
     initialFuzzyPinyin: Boolean = true,
+    initialPinyinCorrection: Boolean = true,
     private val queryExecutor: Executor? = null,
     private val mainExecutor: Executor? = null,
     private val onAsyncStateUpdated: ((ComposingState) -> Unit)? = null,
@@ -91,6 +92,8 @@ class RimeChineseEngine internal constructor(
         val ends: IntArray,
         val firstComment: String?,
         val firstEnd: Int,
+        val correctionQuery: String? = null,
+        val isCorrectionFlags: BooleanArray? = null,
     )
 
     private sealed interface EditHint {
@@ -104,12 +107,16 @@ class RimeChineseEngine internal constructor(
     // Main-thread confined state.
     private var activeSchema: ChineseSchema = initialSchema
     private var fuzzyPinyinEnabled: Boolean = initialFuzzyPinyin
+    private var pinyinCorrectionEnabled: Boolean = initialPinyinCorrection
     private var qwertyBuffer = ""
+    private val qwertyTapHints = ArrayList<PinyinTapHint>()
     private val t9Buffer = T9InputBuffer()
     private var state: ComposingState? = null
     private var lastTexts: List<String> = emptyList()
     private var lastEnds = IntArray(0)
     private var lastOriginalIndices = IntArray(0)
+    private var lastCorrectionQuery: String? = null
+    private var lastIsCorrectionFlags: BooleanArray? = null
     private var learningEnabled = true
     private var syncedSeq = 0L
     private var displayedSeq = 0L
@@ -128,6 +135,7 @@ class RimeChineseEngine internal constructor(
     private val nativeMenuComments = arrayOfNulls<String>(MENU_COMMENT_LIMIT)
     private var lastCompletedSeq = 0L
     private var lastCompletedResult: QueryResult? = null
+    private var nativeSessionQuery: String? = null
 
     private val isAsync: Boolean
         get() = queryExecutor != null && mainExecutor != null
@@ -152,30 +160,51 @@ class RimeChineseEngine internal constructor(
         get() = activeSchema == ChineseSchema.T9
 
     override fun setSchema(schema: ChineseSchema): Boolean =
-        configure(schema, fuzzyPinyinEnabled)
+        configure(schema, fuzzyPinyinEnabled, pinyinCorrectionEnabled)
 
     override fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean =
-        configure(activeSchema, enabled)
+        configure(activeSchema, enabled, pinyinCorrectionEnabled)
 
-    override fun configure(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean {
+    override fun setPinyinCorrectionEnabled(enabled: Boolean): Boolean =
+        configure(activeSchema, fuzzyPinyinEnabled, enabled)
+
+    override fun configure(
+        schema: ChineseSchema,
+        fuzzyPinyin: Boolean,
+        pinyinCorrection: Boolean,
+    ): Boolean {
         if (closing.get() || session == 0L) return false
-        if (activeSchema == schema && fuzzyPinyinEnabled == fuzzyPinyin) return true
-        val ok = selectCompiledSchema(schema, fuzzyPinyin)
+        if (activeSchema == schema &&
+            fuzzyPinyinEnabled == fuzzyPinyin &&
+            pinyinCorrectionEnabled == pinyinCorrection
+        ) {
+            return true
+        }
+        val prevSchemaId = activeSchema.resolveSchemaId(fuzzyPinyinEnabled, pinyinCorrectionEnabled)
+        val nextSchemaId = schema.resolveSchemaId(fuzzyPinyin, pinyinCorrection)
+        if (prevSchemaId == nextSchemaId) {
+            activeSchema = schema
+            fuzzyPinyinEnabled = fuzzyPinyin
+            pinyinCorrectionEnabled = pinyinCorrection
+            return true
+        }
+        val ok = selectCompiledSchema(nextSchemaId)
         if (ok) {
             activeSchema = schema
             fuzzyPinyinEnabled = fuzzyPinyin
+            pinyinCorrectionEnabled = pinyinCorrection
         }
         return ok
     }
 
-    private fun selectCompiledSchema(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean {
+    private fun selectCompiledSchema(schemaId: String): Boolean {
         val seq = querySeq.incrementAndGet()
         resetEpochSeq.set(seq)
         clearLocalState()
         return synchronized(nativeLock) {
             invalidateNativeCacheLocked()
             bridge.clear(session)
-            if (!bridge.selectSchema(session, schema.resolveSchemaId(fuzzyPinyin))) return false
+            if (!bridge.selectSchema(session, schemaId)) return false
             bridge.setOption(session, "ascii_mode", false)
             true
         }
@@ -185,7 +214,9 @@ class RimeChineseEngine internal constructor(
         learningEnabled = enabled
     }
 
-    override fun input(letter: Char): ComposingState? {
+    override fun input(letter: Char): ComposingState? = input(letter, tapHint = null)
+
+    override fun input(letter: Char, tapHint: PinyinTapHint?): ComposingState? {
         if (closing.get()) return null
         deferredQueryPending = false
         if (isT9) {
@@ -195,6 +226,9 @@ class RimeChineseEngine internal constructor(
         val lower = letter.lowercaseChar()
         if (lower !in 'a'..'z' || qwertyBuffer.length >= ChineseEngine.MAX_BUFFER) return state
         qwertyBuffer += lower
+        qwertyTapHints.add(
+            tapHint?.takeIf { it.primaryChar == lower } ?: PinyinTapHint(lower),
+        )
         return refreshAfterEdit(EditHint.Input(lower))
     }
 
@@ -210,6 +244,7 @@ class RimeChineseEngine internal constructor(
         } else {
             if (qwertyBuffer.isEmpty()) return null
             qwertyBuffer = qwertyBuffer.dropLast(1)
+            if (qwertyTapHints.isNotEmpty()) qwertyTapHints.removeAt(qwertyTapHints.lastIndex)
             rawShrank = true
         }
         val hint = EditHint.Backspace(rawShrank)
@@ -269,8 +304,12 @@ class RimeChineseEngine internal constructor(
         // session between the barrier query and bridge.select().
         val targetSeq = querySeq.get()
         val needsSync = syncedSeq != targetSeq || deferredQueryPending
+        val hintsSnapshot = snapshotTapHints()
+        val correctionEnabled = pinyinCorrectionEnabled
+        val fuzzyEnabled = fuzzyPinyinEnabled
         val selected: String
         val consumed: Int
+        val selectedWasCorrection: Boolean
         var syncResult: QueryResult? = null
         var syncSeq = targetSeq
         synchronized(nativeLock) {
@@ -282,17 +321,27 @@ class RimeChineseEngine internal constructor(
                     syncSeq = targetSeq
                 } else {
                     syncSeq = querySeq.incrementAndGet()
+                    val correctionPlan = computeCorrectionPlan(
+                        query = query,
+                        t9 = isT9,
+                        tapHints = hintsSnapshot,
+                        correctionEnabled = correctionEnabled,
+                        fuzzyEnabled = fuzzyEnabled,
+                    )
                     syncResult = runNativeQueryLocked(
                         seq = syncSeq,
                         query = query,
                         t9 = isT9,
                         reuseSession = pendingReuseSession && !deferredQueryPending,
+                        correctionPlan = correctionPlan,
                     )
                 }
             }
             val texts = syncResult?.texts ?: lastTexts
             val origIndices = syncResult?.originalIndices ?: lastOriginalIndices
             val ends = syncResult?.ends ?: lastEnds
+            val isCorrectionFlags = syncResult?.isCorrectionFlags ?: lastIsCorrectionFlags
+            val correctionQuery = syncResult?.correctionQuery ?: lastCorrectionQuery
             selected = texts.getOrNull(index) ?: run {
                 syncResult?.let { applyExactQueryResult(syncSeq, it) }
                 deferredQueryPending = false
@@ -301,12 +350,19 @@ class RimeChineseEngine internal constructor(
             }
             val originalIndex = origIndices[index]
             val rawEnd = ends[index]
+            selectedWasCorrection = isCorrectionFlags?.getOrNull(index) == true && correctionQuery != null
             consumed = if (rawEnd <= 0) query.length else rawEnd.coerceAtMost(query.length)
             if (learningEnabled) {
                 // Rime's own commit text is not used: the keyboard writes the chosen
                 // candidate itself, so a later whole-phrase commit cannot duplicate
                 // the prefix that was already written. Private/incognito fields skip
                 // nativeSelect -> CommitComposition so userdb is never touched.
+                val targetQuery = if (selectedWasCorrection) correctionQuery!! else query
+                if (nativeSessionQuery != targetQuery) {
+                    bridge.setInput(session, targetQuery)
+                    bridge.menu(session, (originalIndex + 1).coerceAtMost(MENU_LIMIT), nativeMenuSpans, null)
+                    nativeSessionQuery = targetQuery
+                }
                 invalidateNativeCacheLocked()
                 if (bridge.select(session, originalIndex) == null) {
                     syncResult?.let { applyExactQueryResult(syncSeq, it) }
@@ -323,6 +379,8 @@ class RimeChineseEngine internal constructor(
             t9Buffer.consumeRimePrefix(consumed)
         } else {
             qwertyBuffer = qwertyBuffer.substring(consumed)
+            val dropHints = consumed.coerceAtMost(qwertyTapHints.size)
+            if (dropHints > 0) qwertyTapHints.subList(0, dropHints).clear()
         }
         val remaining = currentQuery()
         if (remaining.isEmpty()) {
@@ -337,7 +395,10 @@ class RimeChineseEngine internal constructor(
         // In T9 mode, only reuse the session tail when it still matches the
         // buffer's remaining query verbatim (stripping a delimiter `'` or
         // dropping a partial pinyin lock alters the tail and requires set_input).
-        val canReuseSession = learningEnabled && (!isT9 || query.substring(consumed) == remaining)
+        // Never reuse a shadow-corrected session for remaining raw input.
+        val canReuseSession = learningEnabled &&
+            !selectedWasCorrection &&
+            (!isT9 || query.substring(consumed) == remaining)
         val next = if (allowAsyncRemaining) {
             refreshAsync(
                 reuseSession = canReuseSession,
@@ -386,6 +447,8 @@ class RimeChineseEngine internal constructor(
             return null
         }
         qwertyBuffer = sanitized
+        qwertyTapHints.clear()
+        for (ch in sanitized) qwertyTapHints.add(PinyinTapHint(ch))
         return refreshSync(reuseSession = false, bumpResetEpoch = true)
     }
 
@@ -470,16 +533,35 @@ class RimeChineseEngine internal constructor(
         val worker = queryExecutor ?: return refreshSync(reuseSession, bumpResetEpoch)
         val main = mainExecutor ?: return refreshSync(reuseSession, bumpResetEpoch)
         val t9 = isT9
+        val hintsSnapshot = snapshotTapHints()
+        val correctionEnabled = pinyinCorrectionEnabled
+        val fuzzyEnabled = fuzzyPinyinEnabled
         pendingQueryCount.incrementAndGet()
         try {
             worker.execute {
                 try {
+                    if (closing.get() || seq != querySeq.get()) return@execute
+                    // Compute pure-Kotlin correction plan outside nativeLock so
+                    // main-thread select/commit barriers never wait on planner DP.
+                    val correctionPlan = computeCorrectionPlan(
+                        query = query,
+                        t9 = t9,
+                        tapHints = hintsSnapshot,
+                        correctionEnabled = correctionEnabled,
+                        fuzzyEnabled = fuzzyEnabled,
+                    )
                     // Coalesce while queued and re-verify inside nativeLock so a
                     // superseded task can never overwrite the session after a
                     // main-thread sync barrier or schema switch.
                     val result = synchronized(nativeLock) {
                         if (closing.get() || seq != querySeq.get()) return@synchronized null
-                        runNativeQueryLocked(seq, query, t9, reuseSession)
+                        runNativeQueryLocked(
+                            seq = seq,
+                            query = query,
+                            t9 = t9,
+                            reuseSession = reuseSession,
+                            correctionPlan = correctionPlan,
+                        )
                     } ?: return@execute
                     // Do not drop already-completed work on newer edits so continuous
                     // mashing still gets progressive updates; only drop on close/reset.
@@ -601,24 +683,55 @@ class RimeChineseEngine internal constructor(
             }
             return null
         }
-        val result = runNativeQuery(seq, query, isT9, reuseSession)
+        val correctionPlan = computeCorrectionPlan(
+            query = query,
+            t9 = isT9,
+            tapHints = snapshotTapHints(),
+            correctionEnabled = pinyinCorrectionEnabled,
+            fuzzyEnabled = fuzzyPinyinEnabled,
+        )
+        val result = synchronized(nativeLock) {
+            runNativeQueryLocked(
+                seq = seq,
+                query = query,
+                t9 = isT9,
+                reuseSession = reuseSession,
+                correctionPlan = correctionPlan,
+            )
+        }
         return applyExactQueryResult(seq, result)
     }
 
-    private fun runNativeQuery(
-        seq: Long,
+    private fun snapshotTapHints(): List<PinyinTapHint> =
+        if (!isT9 && pinyinCorrectionEnabled && qwertyTapHints.isNotEmpty()) {
+            ArrayList(qwertyTapHints)
+        } else {
+            emptyList()
+        }
+
+    private fun computeCorrectionPlan(
         query: String,
         t9: Boolean,
-        reuseSession: Boolean,
-    ): QueryResult = synchronized(nativeLock) {
-        runNativeQueryLocked(seq, query, t9, reuseSession)
-    }
+        tapHints: List<PinyinTapHint>,
+        correctionEnabled: Boolean,
+        fuzzyEnabled: Boolean,
+    ): PinyinCorrectionPlanner.Plan? =
+        if (!t9 && correctionEnabled) {
+            PinyinCorrectionPlanner.plan(
+                raw = query,
+                tapHints = tapHints,
+                fuzzyPinyin = fuzzyEnabled,
+            )
+        } else {
+            null
+        }
 
     private fun runNativeQueryLocked(
         seq: Long,
         query: String,
         t9: Boolean,
         reuseSession: Boolean,
+        correctionPlan: PinyinCorrectionPlanner.Plan?,
     ): QueryResult {
         val commentsArg = if (t9) nativeMenuComments else null
         if (!reuseSession) bridge.setInput(session, query)
@@ -629,6 +742,7 @@ class RimeChineseEngine internal constructor(
             bridge.setInput(session, query)
             texts = bridge.menu(session, MENU_LIMIT, nativeMenuSpans, commentsArg)
         }
+        nativeSessionQuery = query
         val raw = texts ?: emptyArray()
         if (t9 && raw.size < nativeMenuComments.size) {
             nativeMenuComments.fill(null, raw.size, nativeMenuComments.size)
@@ -659,27 +773,141 @@ class RimeChineseEngine internal constructor(
                 outIndex++
             }
         }
-        val result = QueryResult(
+        val rawResult = QueryResult(
             texts = items,
             originalIndices = if (outIndex == originalIndices.size) originalIndices else originalIndices.copyOf(outIndex),
             ends = if (outIndex == ends.size) ends else ends.copyOf(outIndex),
             firstComment = firstComment,
             firstEnd = firstEnd,
         )
+        val finalResult = if (correctionPlan != null) {
+            runShadowCorrectionLocked(query, rawResult, correctionPlan)
+        } else {
+            rawResult
+        }
         lastCompletedSeq = seq
-        lastCompletedResult = result
-        return result
+        lastCompletedResult = finalResult
+        return finalResult
+    }
+
+    private fun runShadowCorrectionLocked(
+        rawQuery: String,
+        rawResult: QueryResult,
+        plan: PinyinCorrectionPlanner.Plan,
+    ): QueryResult {
+        val tailLength = plan.correctedQuery.length - plan.fullPrefixLength
+        // When preserving a multi-char incomplete trailing prefix (e.g.
+        // wusonhzhon -> wusong + zhon), query only the complete syllable prefix
+        // so Rime cannot split the unfinished tail into noisy abbrev gibberish
+        // (e.g. zh+o+n) ahead of the clean prefix phrase. Keep 1-char tails
+        // (e.g. nihaom -> 你好吗) intact so single-initial completions still rank.
+        val shadowQuery = if (tailLength >= 2) {
+            plan.correctedQuery.substring(0, plan.fullPrefixLength)
+        } else {
+            plan.correctedQuery
+        }
+        bridge.setInput(session, shadowQuery)
+        nativeSessionQuery = shadowQuery
+        val shadowRaw = bridge.menu(session, SHADOW_MENU_LIMIT, nativeMenuSpans, null) ?: return rawResult
+        if (shadowRaw.isEmpty()) return rawResult
+
+        val shadowStart = nativeMenuSpans[0]
+        val maxShadows = when (plan.placement) {
+            PinyinCorrectionPlanner.Placement.TOP -> MAX_TOP_CORRECTIONS
+            PinyinCorrectionPlanner.Placement.SECOND -> MAX_SECOND_CORRECTIONS
+        }
+        val shadowTexts = ArrayList<String>(maxShadows)
+        val shadowOrigIndices = IntArray(maxShadows)
+        val shadowEnds = IntArray(maxShadows)
+        var shadowCount = 0
+        fun collectShadowMatches(minEnd: Int) {
+            for (i in shadowRaw.indices) {
+                if (shadowCount >= maxShadows) break
+                val candidate = shadowRaw[i]
+                if (isEnglishCandidate(candidate)) continue
+                val endOffset = (nativeMenuSpans[i + 1] - shadowStart).coerceAtLeast(0)
+                if (endOffset < minEnd) continue
+                if (candidate in shadowTexts) continue
+                shadowTexts.add(candidate)
+                shadowOrigIndices[shadowCount] = i
+                shadowEnds[shadowCount] = plan.mapConsumedToRaw(endOffset, rawQuery.length)
+                shadowCount++
+            }
+        }
+        // Prefer candidates covering the full shadow query; when keeping a
+        // 1-char trailing initial (e.g. nihsom -> nihaom), also accept
+        // candidates covering the complete corrected syllable prefix.
+        collectShadowMatches(shadowQuery.length)
+        if (shadowCount < maxShadows && plan.fullPrefixLength < shadowQuery.length) {
+            collectShadowMatches(plan.fullPrefixLength)
+        }
+        if (shadowCount == 0) return rawResult
+
+        val capacity = (rawResult.texts.size + shadowCount).coerceAtMost(MENU_LIMIT)
+        val mergedTexts = ArrayList<String>(capacity)
+        val mergedOrig = IntArray(capacity)
+        val mergedEnds = IntArray(capacity)
+        val mergedFlags = BooleanArray(capacity)
+        val seen = HashSet<String>(capacity * 2)
+        var out = 0
+
+        fun addRaw(rawIdx: Int) {
+            if (out >= capacity) return
+            val text = rawResult.texts[rawIdx]
+            if (!seen.add(text)) return
+            mergedTexts.add(text)
+            mergedOrig[out] = rawResult.originalIndices[rawIdx]
+            mergedEnds[out] = rawResult.ends[rawIdx]
+            mergedFlags[out] = false
+            out++
+        }
+
+        fun addShadow(sIdx: Int) {
+            if (out >= capacity) return
+            val text = shadowTexts[sIdx]
+            if (!seen.add(text)) return
+            mergedTexts.add(text)
+            mergedOrig[out] = shadowOrigIndices[sIdx]
+            mergedEnds[out] = shadowEnds[sIdx]
+            mergedFlags[out] = true
+            out++
+        }
+
+        when (plan.placement) {
+            PinyinCorrectionPlanner.Placement.TOP -> {
+                for (s in 0 until shadowCount) addShadow(s)
+                for (r in rawResult.texts.indices) addRaw(r)
+            }
+            PinyinCorrectionPlanner.Placement.SECOND -> {
+                if (rawResult.texts.isNotEmpty()) addRaw(0)
+                for (s in 0 until shadowCount) addShadow(s)
+                for (r in 1 until rawResult.texts.size) addRaw(r)
+            }
+        }
+
+        return QueryResult(
+            texts = mergedTexts,
+            originalIndices = if (out == mergedOrig.size) mergedOrig else mergedOrig.copyOf(out),
+            ends = if (out == mergedEnds.size) mergedEnds else mergedEnds.copyOf(out),
+            firstComment = null,
+            firstEnd = 0,
+            correctionQuery = shadowQuery,
+            isCorrectionFlags = if (out == mergedFlags.size) mergedFlags else mergedFlags.copyOf(out),
+        )
     }
 
     private fun invalidateNativeCacheLocked() {
         lastCompletedSeq = 0L
         lastCompletedResult = null
+        nativeSessionQuery = null
     }
 
     private fun applyExactQueryResult(seq: Long, result: QueryResult): ComposingState {
         lastTexts = result.texts
         lastOriginalIndices = result.originalIndices
         lastEnds = result.ends
+        lastCorrectionQuery = result.correctionQuery
+        lastIsCorrectionFlags = result.isCorrectionFlags
         syncedSeq = seq
         displayedSeq = seq
         pendingReuseSession = false
@@ -724,11 +952,14 @@ class RimeChineseEngine internal constructor(
 
     private fun clearLocalState() {
         qwertyBuffer = ""
+        qwertyTapHints.clear()
         t9Buffer.clear()
         state = null
         lastTexts = emptyList()
         lastEnds = IntArray(0)
         lastOriginalIndices = IntArray(0)
+        lastCorrectionQuery = null
+        lastIsCorrectionFlags = null
         syncedSeq = 0L
         displayedSeq = 0L
         deferredQueryPending = false
@@ -740,6 +971,9 @@ class RimeChineseEngine internal constructor(
         private const val TAG = "RimeChineseEngine"
         private const val MENU_LIMIT = 100
         private const val MENU_COMMENT_LIMIT = 8
+        private const val SHADOW_MENU_LIMIT = 8
+        private const val MAX_TOP_CORRECTIONS = 3
+        private const val MAX_SECOND_CORRECTIONS = 1
         private const val MAX_COMMIT_STEPS = 16
 
         /**
@@ -771,6 +1005,7 @@ class RimeChineseEngine internal constructor(
             mainExecutor: Executor? = null,
             initialSchema: ChineseSchema = ChineseSchema.QWERTY,
             initialFuzzyPinyin: Boolean = true,
+            initialPinyinCorrection: Boolean = true,
             shouldContinue: () -> Boolean = { true },
             onAsyncStateUpdated: ((ComposingState) -> Unit)? = null,
             onReady: (RimeChineseEngine) -> Unit,
@@ -805,7 +1040,7 @@ class RimeChineseEngine internal constructor(
                                 }
                                 if (!RimeNative.nativeSelectSchema(
                                         session,
-                                        initialSchema.resolveSchemaId(initialFuzzyPinyin),
+                                        initialSchema.resolveSchemaId(initialFuzzyPinyin, initialPinyinCorrection),
                                     )
                                 ) {
                                     RimeNative.nativeDestroySession(session)
@@ -819,6 +1054,7 @@ class RimeChineseEngine internal constructor(
                                         session = session,
                                         initialSchema = initialSchema,
                                         initialFuzzyPinyin = initialFuzzyPinyin,
+                                        initialPinyinCorrection = initialPinyinCorrection,
                                         queryExecutor = if (mainExecutor != null) executor else null,
                                         mainExecutor = mainExecutor,
                                         onAsyncStateUpdated = onAsyncStateUpdated,

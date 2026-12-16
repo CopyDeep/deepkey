@@ -94,6 +94,8 @@
     <string name="setting_quick_paste_sub">Show paste capsule above keyboard; hidden in passwords</string>
     <string name="setting_fuzzy_pinyin_title">Fuzzy Pinyin</string>
     <string name="setting_fuzzy_pinyin_sub">Match zh/z, ch/c, sh/s, and en/eng, in/ing</string>
+    <string name="setting_pinyin_correction_title">Pinyin Correction</string>
+    <string name="setting_pinyin_correction_sub">Correct transposition, adjacent-key, and double-tap typos in 26-key Pinyin</string>
     <string name="settings_section_layout">Bottom Spacing</string>
     <string name="bottom_spacing_title">Portrait</string>
     <string name="landscape_bottom_spacing_title">Landscape</string>

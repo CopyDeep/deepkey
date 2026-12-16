@@ -138,6 +138,7 @@ class ClipboardCapsuleStateTest {
         val defaults = KeyboardSettings.Default
         assertTrue(defaults.clipboardCapsuleEnabled)
         assertTrue(defaults.fuzzyPinyinEnabled)
+        assertTrue(defaults.pinyinCorrectionEnabled)
         assertFalse(defaults.hasCustomizedFeatures())
         assertFalse(defaults.hasCustomizedInteraction())
         assertFalse(defaults.hasCustomizedSettings(isButtonNavigation = false))
@@ -154,7 +155,14 @@ class ClipboardCapsuleStateTest {
         assertTrue(fuzzyOff.hasCustomizedInteraction())
         assertTrue(fuzzyOff.hasCustomizedSettings(isButtonNavigation = false))
 
+        val correctionOff = defaults.copy(pinyinCorrectionEnabled = false)
+        assertTrue(defaults.hasSameAppearance(correctionOff))
+        assertTrue(correctionOff.hasCustomizedFeatures())
+        assertTrue(correctionOff.hasCustomizedInteraction())
+        assertTrue(correctionOff.hasCustomizedSettings(isButtonNavigation = false))
+
         assertTrue(KeyboardSettingsStore.isSettingsKey(KeyboardSettingsStore.KEY_CLIPBOARD_CAPSULE_ENABLED))
         assertTrue(KeyboardSettingsStore.isSettingsKey(KeyboardSettingsStore.KEY_FUZZY_PINYIN_ENABLED))
+        assertTrue(KeyboardSettingsStore.isSettingsKey(KeyboardSettingsStore.KEY_PINYIN_CORRECTION_ENABLED))
     }
 }

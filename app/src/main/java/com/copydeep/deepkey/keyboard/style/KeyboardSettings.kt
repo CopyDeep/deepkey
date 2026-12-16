@@ -65,6 +65,8 @@ data class KeyboardSettings(
     val clipboardCapsuleEnabled: Boolean = DEFAULT_CLIPBOARD_CAPSULE_ENABLED,
     /** Whether bidirectional Chinese fuzzy pinyin matching is enabled (default on). */
     val fuzzyPinyinEnabled: Boolean = DEFAULT_FUZZY_PINYIN_ENABLED,
+    /** Whether 26-key Chinese fallback pinyin typo correction is enabled (default on). */
+    val pinyinCorrectionEnabled: Boolean = DEFAULT_PINYIN_CORRECTION_ENABLED,
 ) {
     /** English QWERTY is always enabled so passwords, URLs, and Latin input stay reliable. */
     val englishEnabled: Boolean
@@ -129,10 +131,11 @@ data class KeyboardSettings(
         keySoundEnabled != FeedbackSettings.DEFAULT_KEY_SOUND_ENABLED ||
             hapticFeedbackEnabled != FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED
 
-    /** True when any feature toggle (quick paste, fuzzy pinyin) differs from its default. */
+    /** True when any feature toggle (quick paste, fuzzy pinyin, pinyin correction) differs from its default. */
     fun hasCustomizedFeatures(): Boolean =
         clipboardCapsuleEnabled != DEFAULT_CLIPBOARD_CAPSULE_ENABLED ||
-            fuzzyPinyinEnabled != DEFAULT_FUZZY_PINYIN_ENABLED
+            fuzzyPinyinEnabled != DEFAULT_FUZZY_PINYIN_ENABLED ||
+            pinyinCorrectionEnabled != DEFAULT_PINYIN_CORRECTION_ENABLED
 
     /** True when any feedback or feature toggle differs from its default. */
     fun hasCustomizedInteraction(): Boolean =
@@ -174,6 +177,7 @@ data class KeyboardSettings(
     companion object {
         const val DEFAULT_CLIPBOARD_CAPSULE_ENABLED = true
         const val DEFAULT_FUZZY_PINYIN_ENABLED = true
+        const val DEFAULT_PINYIN_CORRECTION_ENABLED = true
 
         val Default = KeyboardSettings()
 

@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.ime.AutoCaps
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
 import com.copydeep.deepkey.ime.emoji.EmojiData
@@ -59,6 +60,13 @@ class KeyboardView @JvmOverloads constructor(
 
     interface Listener {
         fun onChar(text: String)
+        /**
+         * Character tap with optional QWERTY Chinese spatial [tapHint].
+         * Defaults to [onChar] for listeners that do not consume touch hints.
+         */
+        fun onChar(text: String, tapHint: PinyinTapHint?) {
+            onChar(text)
+        }
         /**
          * An accent selected from a long-press menu. Chinese mode uses this to
          * keep the typed pinyin instead of committing the first candidate.
@@ -832,11 +840,17 @@ class KeyboardView @JvmOverloads constructor(
     internal fun labelOf(key: KeySpec): String =
         KeyLabels.labelOf(key, plane, shiftState)
 
-    internal fun performKey(item: KeyRect, pendingChar: String? = null) =
-        touch.performKey(item, pendingChar)
+    internal fun performKey(
+        item: KeyRect,
+        pendingChar: String? = null,
+        tapHint: PinyinTapHint? = null,
+    ) = touch.performKey(item, pendingChar, tapHint)
 
     internal fun findKey(x: Float, y: Float): KeyRect? =
         geometry.findKey(x, y)
+
+    internal fun findLetterTapHint(x: Float, y: Float, primary: KeyRect): PinyinTapHint? =
+        geometry.findLetterTapHint(x, y, primary)
 
     internal fun planeForSwitch(type: KeyType): Plane? =
         touch.planeForSwitch(type)

@@ -53,7 +53,16 @@ internal class UserDataServiceBridge internal constructor(
         clearClipboardAsync = clipboard::clearAllAsync,
         clearClipboardSync = clipboard::clearAllSync,
         onClipboardClearedMain = clipboard::onClearedAllOnMain,
-        resetRimeUserDb = rime::resetUserDb,
+        resetRimeUserDb = { dir, restart, schema, fuzzy, onComplete ->
+            rime.resetUserDb(
+                userDbDir = dir,
+                restartAfter = restart,
+                restartSchema = schema,
+                restartFuzzyPinyin = fuzzy,
+                restartPinyinCorrection = host.pinyinCorrectionEnabled,
+                onComplete = onComplete,
+            )
+        },
         host = host,
     )
 
@@ -62,6 +71,7 @@ internal class UserDataServiceBridge internal constructor(
         val isKeyboardShown: Boolean
         val inputMode: InputMode
         val fuzzyPinyinEnabled: Boolean
+        val pinyinCorrectionEnabled: Boolean get() = true
         fun prepareChineseEngineReset()
         fun refreshSuggestions()
         fun clearEmojiHistoryInView()

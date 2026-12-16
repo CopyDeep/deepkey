@@ -103,6 +103,13 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
             read = { it.fuzzyPinyinEnabled },
             save = { settingsStore.saveFuzzyPinyinEnabled(it) },
         )
+        bindToggleRow(
+            rowId = R.id.setting_pinyin_correction_row,
+            titleId = R.id.setting_pinyin_correction_title,
+            checkId = R.id.setting_pinyin_correction_check,
+            read = { it.pinyinCorrectionEnabled },
+            save = { settingsStore.savePinyinCorrectionEnabled(it) },
+        )
     }
 
     private fun bindToggleRow(

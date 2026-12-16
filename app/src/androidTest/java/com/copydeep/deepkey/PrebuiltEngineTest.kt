@@ -474,8 +474,9 @@ class PrebuiltEngineTest {
         session = RimeNative.nativeCreateSession()
         assertTrue(session != 0L)
 
-        // QWERTY exact schema: exact pinyin and upstream 26-key typo tolerance stay,
-        // while the 6 fuzzy pinyin rules (z/zh, c/ch, s/sh, en/eng, in/ing) are off.
+        // 1. QWERTY exact + correction (`rime_ice_exact`):
+        //    fuzzy pinyin (including upstream `([tl])eng->en` leak) is OFF, while
+        //    transposition correction (`zih` -> 知) stays ON.
         assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.QWERTY.exactSchemaId))
         assertCandidates("nihao", "你好")
         assertCandidates("zhongguo", "中国")
@@ -483,6 +484,25 @@ class PrebuiltEngineTest {
         assertCandidatesAbsent("zongguo", "中国", limit = 20)
         assertCandidatesAbsent("penyou", "朋友", limit = 20)
         assertCandidatesAbsent("mintian", "明天", limit = 20)
+        assertCandidatesAbsent("len", "冷", limit = 20)
+
+        // 2. QWERTY fuzzy + no correction (`rime_ice_no_corr`):
+        //    fuzzy pinyin (`zongguo` -> 中国, `len` -> 冷) stays ON, while
+        //    transposition correction (`zih` -> 知, `wusogn` -> 雾凇) is OFF.
+        assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.QWERTY.noCorrectionSchemaId))
+        assertCandidates("zongguo", "中国")
+        assertCandidates("len", "冷", limit = 20)
+        assertCandidatesAbsent("zih", "知", limit = 20)
+        assertCandidatesAbsent("wusogn", "雾凇", limit = 20)
+
+        // 3. QWERTY exact + no correction (`rime_ice_exact_no_corr`):
+        //    both fuzzy pinyin and transposition correction are OFF; canonical pinyin + u<->v stay ON.
+        assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.QWERTY.exactNoCorrectionSchemaId))
+        assertCandidates("nihao", "你好")
+        assertCandidates("qvzi", "曲子", limit = 20)
+        assertCandidatesAbsent("zongguo", "中国", limit = 20)
+        assertCandidatesAbsent("len", "冷", limit = 20)
+        assertCandidatesAbsent("zih", "知", limit = 20)
 
         // T9 exact schema: exact T9 matches stay, while fuzzy T9 combinations do not.
         assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.T9.exactSchemaId))
@@ -490,17 +510,55 @@ class PrebuiltEngineTest {
         assertCandidates("94664486", "中国")
         assertCandidatesAbsent("9664486", "中国", limit = 20) // zongguo on T9
 
-        // Switching back to fuzzy schemas via RimeChineseEngine restores fuzzy candidates.
+        // Switching across the 2x2 QWERTY matrix via RimeChineseEngine keeps toggles orthogonal.
         val engine = RimeChineseEngine(
             session = session,
             initialSchema = ChineseSchema.QWERTY,
             initialFuzzyPinyin = false,
+            initialPinyinCorrection = true,
         )
         assertTrue(engine.setSchema(ChineseSchema.QWERTY))
         assertTrue(engine.setFuzzyPinyinEnabled(true))
         assertCandidates("zongguo", "中国")
+
+        // Real rime-ice QWERTY correction regressions:
+        // 1. Multi-char unfinished tail (`wusonhzhon`) queries clean prefix `wusong` -> `雾凇` at Slot 0.
+        engine.reset()
+        val wusonhzhon = typeAll(engine, "wusonhzhon")
+        assertNotNull(wusonhzhon)
+        assertTrue(
+            "wusonhzhon top candidates should promote 雾凇/武松: ${wusonhzhon!!.candidates.take(5)}",
+            wusonhzhon.candidates.take(3).any { it == "雾凇" || it == "武松" },
+        )
+        // 2. 4-char mixed abbreviation (`msde` = 陌生的/没事的) must stay a 3-char phrase, not `made` (妈的).
+        engine.reset()
+        val msde = typeAll(engine, "msde")
+        assertNotNull(msde)
+        val msdeTop = msde!!.candidates.firstOrNull()
+        assertTrue(
+            "msde Slot 0 should stay a 3-char m-s-de phrase, got: ${msde.candidates.take(5)}",
+            msdeTop != null && msdeTop.length == 3 && msdeTop.endsWith("的"),
+        )
+        assertTrue("msde must not promote 妈的 to Slot 0", msdeTop != "妈的")
+
+        // 3. Disabling Pinyin Correction turns off BOTH Rime transposition (`zih`) and Kotlin fallback (`nihso`),
+        //    while preserving fuzzy pinyin (`zongguo`).
+        engine.reset()
+        assertTrue(engine.setPinyinCorrectionEnabled(false))
+        assertCandidates("zongguo", "中国")
+        assertCandidatesAbsent("zih", "知", limit = 20)
+        val nihsoNoCorr = typeAll(engine, "nihso")
+        assertNotNull(nihsoNoCorr)
+        assertFalse(
+            "nihso must not promote 你好 when pinyinCorrection=false: ${nihsoNoCorr!!.candidates.take(5)}",
+            nihsoNoCorr.candidates.take(3).contains("你好"),
+        )
+
+        engine.reset()
+        assertTrue(engine.setPinyinCorrectionEnabled(true))
         assertTrue(engine.setFuzzyPinyinEnabled(false))
         assertCandidatesAbsent("zongguo", "中国", limit = 20)
+        assertCandidates("zih", "知")
         // Engine shares our test session; clear session ref after tearDown destroys it.
         engine.markClosedLocally()
     }

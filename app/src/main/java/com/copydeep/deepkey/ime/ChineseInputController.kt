@@ -2,6 +2,7 @@ package com.copydeep.deepkey.ime
 
 import android.os.Handler
 import com.copydeep.deepkey.ime.chinese.ComposingState
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.prediction.ChineseLearningTracker
 import com.copydeep.deepkey.ime.prediction.ChinesePredictor
 import com.copydeep.deepkey.keyboard.KeyboardView
@@ -48,12 +49,12 @@ class ChineseInputController(
      * Handles a lowercase letter while composing; returns false for uppercase
      * letters, punctuation, and numbers.
      */
-    fun inputChar(text: String): Boolean {
+    fun inputChar(text: String, tapHint: PinyinTapHint? = null): Boolean {
         if (!isChineseMode() || !canCompose()) return false
         val session = sessionProvider() ?: return false
         return when (classifyInput(text)) {
             InputAction.PINYIN_LETTER -> {
-                updateComposing(session.inputChinese(text[0]))
+                updateComposing(session.inputChinese(text[0], tapHint))
                 true
             }
             InputAction.UPPERCASE_LITERAL -> {

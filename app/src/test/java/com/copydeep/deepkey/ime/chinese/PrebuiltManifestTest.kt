@@ -86,6 +86,10 @@ class PrebuiltManifestTest {
             "build/rime_ice.table.bin",
             "build/rime_ice_exact.schema.yaml",
             "build/rime_ice_exact.prism.bin",
+            "build/rime_ice_no_corr.schema.yaml",
+            "build/rime_ice_no_corr.prism.bin",
+            "build/rime_ice_exact_no_corr.schema.yaml",
+            "build/rime_ice_exact_no_corr.prism.bin",
             "build/t9.schema.yaml",
             "build/t9.prism.bin",
             "build/t9_exact.schema.yaml",
@@ -142,6 +146,17 @@ class PrebuiltManifestTest {
                 "build/rime_ice_exact.schema.yaml",
                 excludeFuzz = true,
             )
+            val compiledRimeIceNoCorr = assertPatchApplied(
+                zip,
+                patch,
+                "build/rime_ice_no_corr.schema.yaml",
+            )
+            val compiledRimeIceExactNoCorr = assertPatchApplied(
+                zip,
+                patch,
+                "build/rime_ice_exact_no_corr.schema.yaml",
+                excludeFuzz = true,
+            )
             val compiledT9 = assertPatchApplied(zip, t9Patch, "build/t9.schema.yaml")
             val compiledT9Exact = assertPatchApplied(
                 zip,
@@ -149,14 +164,37 @@ class PrebuiltManifestTest {
                 "build/t9_exact.schema.yaml",
                 excludeFuzz = true,
             )
-            assertFalse(
-                "prebuilt build/rime_ice_exact.schema.yaml must not contain fuzz/ rules",
-                compiledRimeIceExact.contains("fuzz/"),
+            val leakedFuzzyRule = "derive/([tl])eng$/$1en/"
+            for ((label, text) in listOf(
+                "build/rime_ice.schema.yaml" to compiledRimeIce,
+                "build/rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+                "build/rime_ice_no_corr.schema.yaml" to compiledRimeIceNoCorr,
+                "build/rime_ice_exact_no_corr.schema.yaml" to compiledRimeIceExactNoCorr,
+            )) {
+                assertFalse(
+                    "prebuilt $label must not contain leaked fuzzy rule $leakedFuzzyRule",
+                    text.contains(leakedFuzzyRule),
+                )
+            }
+            for ((label, text) in listOf(
+                "build/rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+                "build/rime_ice_exact_no_corr.schema.yaml" to compiledRimeIceExactNoCorr,
+                "build/t9_exact.schema.yaml" to compiledT9Exact,
+            )) {
+                assertFalse("prebuilt $label must not contain fuzz/ rules", text.contains("fuzz/"))
+            }
+            val correctionMarkers = listOf(
+                "derive/([zcs])h([aeiu])$/$1$2h/",
+                "derive/([rtypsdghklzcbnm])ao$/$1oa/",
+                "derive/([rtysdghklzcn])ong$/$1ogn/",
+                "derive/(.+)ong$/$1on/",
             )
-            assertFalse(
-                "prebuilt build/t9_exact.schema.yaml must not contain fuzz/ rules",
-                compiledT9Exact.contains("fuzz/"),
-            )
+            for (marker in correctionMarkers) {
+                assertTrue("prebuilt rime_ice missing correction rule $marker", compiledRimeIce.contains(marker))
+                assertTrue("prebuilt rime_ice_exact missing correction rule $marker", compiledRimeIceExact.contains(marker))
+                assertFalse("prebuilt rime_ice_no_corr must not contain $marker", compiledRimeIceNoCorr.contains(marker))
+                assertFalse("prebuilt rime_ice_exact_no_corr must not contain $marker", compiledRimeIceExactNoCorr.contains(marker))
+            }
             assertFalse(
                 "prebuilt build/t9.schema.yaml still references unavailable t9_processor",
                 compiledT9.contains("t9_processor"),
@@ -169,6 +207,8 @@ class PrebuiltManifestTest {
                 for ((label, text) in listOf(
                     "build/rime_ice.schema.yaml" to compiledRimeIce,
                     "build/rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+                    "build/rime_ice_no_corr.schema.yaml" to compiledRimeIceNoCorr,
+                    "build/rime_ice_exact_no_corr.schema.yaml" to compiledRimeIceExactNoCorr,
                     "build/t9.schema.yaml" to compiledT9,
                     "build/t9_exact.schema.yaml" to compiledT9Exact,
                 )) {

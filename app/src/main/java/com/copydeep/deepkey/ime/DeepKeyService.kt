@@ -11,6 +11,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.ime.chinese.PendingChineseEngine
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.chinese.RimeAssets
 import com.copydeep.deepkey.ime.chinese.T9PunctSet
 import com.copydeep.deepkey.ime.chinese.T9PunctuationCycler
@@ -86,6 +87,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     private var destroyed = false
     private var keyboardShown = false
     private var appliedFuzzyPinyin: Boolean? = null
+    private var appliedPinyinCorrection: Boolean? = null
 
     private val inputMode: InputMode get() = modeManager.inputMode
     private val currentSettings: KeyboardSettings get() = modeManager.currentSettings
@@ -169,7 +171,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         if (currentSettings.chineseEnabled) {
             rime.ensureAssets()
             if (inputMode.isChinese) {
-                rime.prepare(inputMode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
+                rime.prepare(
+                    inputMode.chineseSchema,
+                    currentSettings.fuzzyPinyinEnabled,
+                    currentSettings.pinyinCorrectionEnabled,
+                )
                 ensureChinesePredictor()
             }
         }
@@ -286,7 +292,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             onReady = { engine ->
                 val buffered = inputSession?.chineseComposing
                 val targetSchema = if (inputMode.isChinese) inputMode.chineseSchema else engine.schema
-                val schemaOk = engine.configure(targetSchema, currentSettings.fuzzyPinyinEnabled)
+                val schemaOk = engine.configure(
+                    targetSchema,
+                    currentSettings.fuzzyPinyinEnabled,
+                    currentSettings.pinyinCorrectionEnabled,
+                )
                 inputSession?.replaceChineseEngine(engine)
                 if (schemaOk) {
                     chineseInput.onEngineReady(buffered?.rawBuffer, buffered?.lockedPinyin)
@@ -336,7 +346,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         ensurePredictor()
         keyboardView.setEmojiHistory(emojiHistory.sorted())
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
-            rime.prepare(inputMode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
+            rime.prepare(
+                inputMode.chineseSchema,
+                currentSettings.fuzzyPinyinEnabled,
+                currentSettings.pinyinCorrectionEnabled,
+            )
             ensureChinesePredictor()
         }
         return container
@@ -382,7 +396,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         ensurePredictor()
         // Retry an earlier failed install/start on the next field focus.
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
-            rime.prepare(inputMode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
+            rime.prepare(
+                inputMode.chineseSchema,
+                currentSettings.fuzzyPinyinEnabled,
+                currentSettings.pinyinCorrectionEnabled,
+            )
             ensureChinesePredictor()
         }
         // The rotation snapshot is applied after onEditorInfo() has reset the
@@ -568,9 +586,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         suggestions.refresh()
     }
 
-    override fun onChar(text: String) {
+    override fun onChar(text: String) = onChar(text, tapHint = null)
+
+    override fun onChar(text: String, tapHint: PinyinTapHint?) {
         finishTransientInput()
-        if (chineseInput.inputChar(text)) {
+        if (chineseInput.inputChar(text, tapHint)) {
             suggestions.refresh()
             return
         }
@@ -900,11 +920,22 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                 val fuzzyChanged = appliedFuzzyPinyin != null &&
                     appliedFuzzyPinyin != settings.fuzzyPinyinEnabled
                 appliedFuzzyPinyin = settings.fuzzyPinyinEnabled
-                if (fuzzyChanged && ::chineseInput.isInitialized && chineseInput.isComposing) {
+                val correctionChanged = appliedPinyinCorrection != null &&
+                    appliedPinyinCorrection != settings.pinyinCorrectionEnabled
+                appliedPinyinCorrection = settings.pinyinCorrectionEnabled
+                val activeSchemaAffected = fuzzyChanged || (correctionChanged && !inputMode.isT9)
+                if (activeSchemaAffected && ::chineseInput.isInitialized && chineseInput.isComposing) {
                     finishTransientInput(chineseCommit = ChineseCommit.TYPED_LETTERS)
                 }
-                inputSession?.setFuzzyPinyinEnabled(settings.fuzzyPinyinEnabled)
-                if (fuzzyChanged && keyboardShown && inputMode.isChinese) {
+                inputSession?.let { session ->
+                    val targetSchema = if (inputMode.isChinese) inputMode.chineseSchema else session.chineseSchema
+                    session.configureChinese(
+                        targetSchema,
+                        settings.fuzzyPinyinEnabled,
+                        settings.pinyinCorrectionEnabled,
+                    )
+                }
+                if (activeSchemaAffected && keyboardShown && inputMode.isChinese) {
                     suggestions.refresh(refreshAutoCaps = false)
                 }
                 if (::clipboard.isInitialized) {
@@ -944,10 +975,18 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                     keyboardView.setInputMode(mode)
                 }
                 if (mode.isChinese) {
-                    inputSession?.configureChinese(mode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
+                    inputSession?.configureChinese(
+                        mode.chineseSchema,
+                        currentSettings.fuzzyPinyinEnabled,
+                        currentSettings.pinyinCorrectionEnabled,
+                    )
                     if (::rime.isInitialized) {
                         rime.clearError()
-                        rime.prepare(mode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
+                        rime.prepare(
+                            mode.chineseSchema,
+                            currentSettings.fuzzyPinyinEnabled,
+                            currentSettings.pinyinCorrectionEnabled,
+                        )
                     }
                     ensureChinesePredictor()
                 }
@@ -963,6 +1002,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             override val isKeyboardShown: Boolean get() = keyboardShown
             override val inputMode: InputMode get() = this@DeepKeyService.inputMode
             override val fuzzyPinyinEnabled: Boolean get() = currentSettings.fuzzyPinyinEnabled
+            override val pinyinCorrectionEnabled: Boolean get() = currentSettings.pinyinCorrectionEnabled
 
             override fun prepareChineseEngineReset() {
                 chineseLearning.reset()

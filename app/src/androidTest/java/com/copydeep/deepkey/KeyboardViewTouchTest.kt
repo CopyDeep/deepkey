@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.InputSession
 import com.copydeep.deepkey.ime.SuggestionCoordinator
 import com.copydeep.deepkey.ime.chinese.PendingChineseEngine
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.prediction.AssetLexicon
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.keyboard.AccentRows
@@ -52,6 +53,7 @@ class KeyboardViewTouchTest {
     private lateinit var metrics: KeyboardMetrics
 
     private val committed = mutableListOf<String>()
+    private val committedHints = mutableListOf<PinyinTapHint?>()
     private val accentCommitted = mutableListOf<String>()
     private var spaceCount = 0
     private var deleteCount = 0
@@ -75,6 +77,11 @@ class KeyboardViewTouchTest {
     private val listener = object : KeyboardView.Listener {
         override fun onChar(text: String) {
             committed += text
+        }
+
+        override fun onChar(text: String, tapHint: PinyinTapHint?) {
+            committedHints += tapHint
+            onChar(text)
         }
 
         override fun onAccentChar(text: String) {
@@ -2612,6 +2619,56 @@ class KeyboardViewTouchTest {
         sendMulti(listOf(1 to s), MotionEvent.ACTION_UP, actionIndex = 0)
 
         assertEquals(listOf("a", "s"), committed)
+    }
+
+    @Test
+    fun chineseQwertyTapHintsCaptureEdgeBiasAndRespectSettingAndMode() {
+        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+
+        val sCenter = pointOf(keyOf("s", Plane.LETTERS, InputMode.CHINESE_PINYIN))
+        val aCenter = pointOf(keyOf("a", Plane.LETTERS, InputMode.CHINESE_PINYIN))
+        val sRect = onMain { view.findKeyForTest(sCenter.x, sCenter.y)!!.rect }
+        val aRect = onMain { view.findKeyForTest(aCenter.x, aCenter.y)!!.rect }
+
+        // 1. Left edge of 's' leans clearly toward 'a' (>= 0.50f weak threshold).
+        val sLeftEdge = Point(sRect.left + sRect.width() * 0.08f, sRect.centerY())
+        send(0, sLeftEdge, MotionEvent.ACTION_DOWN)
+        send(0, sLeftEdge, MotionEvent.ACTION_UP)
+        assertEquals("s", committed.last())
+        val leftHint = committedHints.last()
+        assertEquals('s', leftHint?.primaryChar)
+        assertEquals('a', leftHint?.secondaryChar)
+        assertTrue("expected strong edge bias >= 0.50f, got $leftHint", (leftHint?.edgeBias ?: 0f) >= 0.50f)
+
+        // 2. Dead center of 's' stays near-zero bias.
+        send(0, sCenter, MotionEvent.ACTION_DOWN)
+        send(0, sCenter, MotionEvent.ACTION_UP)
+        val centerHint = committedHints.last()
+        assertEquals('s', centerHint?.primaryChar)
+        assertTrue("expected low center bias < 0.25f, got $centerHint", (centerHint?.edgeBias ?: 1f) < 0.25f)
+
+        // 3. Outer left bezel of 'a' must not produce false strong bias toward any neighbor.
+        val aOuterLeft = Point(aRect.left + aRect.width() * 0.08f, aRect.centerY())
+        send(0, aOuterLeft, MotionEvent.ACTION_DOWN)
+        send(0, aOuterLeft, MotionEvent.ACTION_UP)
+        val bezelHint = committedHints.last()
+        assertEquals('a', bezelHint?.primaryChar)
+        assertTrue("expected outer bezel bias < 0.50f, got $bezelHint", (bezelHint?.edgeBias ?: 1f) < 0.50f)
+
+        // 4. Disabling pinyinCorrectionEnabled bypasses tapHint computation cleanly (returns null).
+        onMain { view.setSettings(KeyboardSettings.Default.copy(pinyinCorrectionEnabled = false)) }
+        send(0, sLeftEdge, MotionEvent.ACTION_DOWN)
+        send(0, sLeftEdge, MotionEvent.ACTION_UP)
+        assertEquals(null, committedHints.last())
+
+        // 5. Re-enabling in English mode still bypasses Chinese tapHint computation (returns null).
+        onMain {
+            view.setSettings(KeyboardSettings.Default.copy(pinyinCorrectionEnabled = true))
+            view.setInputMode(InputMode.ENGLISH)
+        }
+        send(0, sLeftEdge, MotionEvent.ACTION_DOWN)
+        send(0, sLeftEdge, MotionEvent.ACTION_UP)
+        assertEquals(null, committedHints.last())
     }
 
     @Test

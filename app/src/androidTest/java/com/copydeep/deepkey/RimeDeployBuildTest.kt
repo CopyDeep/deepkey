@@ -82,29 +82,52 @@ class RimeDeployBuildTest {
         )
         t9Patch.copyTo(File(user, "t9.custom.yaml"), overwrite = true)
 
-        // Derive non-fuzzy ("exact") schemas from the raw upstream schemas (not
-        // via __include of the already-deployed fuzzy rime_ice.schema.yaml,
-        // which librime resolves from user/build) and from the same SSOT
-        // patches with the 6 fuzz rules stripped. Dedicated prism files share
-        // rime_ice.table.bin and rime_ice.userdb.
-        writeExactSchemaFromUpstream(
-            source = File(shared, "rime_ice.schema.yaml"),
+        // Strip upstream partial-fuzzy `derive/([tl])eng$/$1en/` from the base
+        // QWERTY schema so turning off Fuzzy Pinyin never leaks ten/len -> teng/leng
+        // (while Fuzzy ON already handles eng->en via `fuzz/eng$/en/`).
+        val baseQwertySchema = File(shared, "rime_ice.schema.yaml")
+        stripAlgebraRule(baseQwertySchema, LEAKED_FUZZY_DERIVE_RULE)
+
+        // Derive the 2x2 QWERTY schema matrix (fuzzy x correction) plus exact T9
+        // from the raw upstream schemas (never via __include of deployed schemas).
+        // All 6 prisms share `rime_ice.table.bin` and `rime_ice.userdb`.
+        writeDerivedSchemaFromUpstream(
+            source = baseQwertySchema,
             target = File(shared, "rime_ice_exact.schema.yaml"),
             oldSchemaId = "rime_ice",
             newSchemaId = "rime_ice_exact",
         )
-        writeExactSchemaFromUpstream(
+        writeDerivedSchemaFromUpstream(
+            source = baseQwertySchema,
+            target = File(shared, "rime_ice_no_corr.schema.yaml"),
+            oldSchemaId = "rime_ice",
+            newSchemaId = "rime_ice_no_corr",
+        )
+        writeDerivedSchemaFromUpstream(
+            source = baseQwertySchema,
+            target = File(shared, "rime_ice_exact_no_corr.schema.yaml"),
+            oldSchemaId = "rime_ice",
+            newSchemaId = "rime_ice_exact_no_corr",
+        )
+        writeDerivedSchemaFromUpstream(
             source = File(shared, "t9.schema.yaml"),
             target = File(shared, "t9_exact.schema.yaml"),
             oldSchemaId = "t9",
             newSchemaId = "t9_exact",
             includeReplacement = "rime_ice.schema.yaml:/" to "rime_ice_exact.schema.yaml:/",
         )
+        val patchText = patch.readText()
         val exactPatch = File(user, "rime_ice_exact.custom.yaml").apply {
-            writeText(deriveExactPatch(patch.readText(), prismId = "rime_ice_exact"))
+            writeText(deriveSchemaPatch(patchText, prismId = "rime_ice_exact", includeFuzz = false, stripCorrectionAlgebra = false))
+        }
+        val noCorrPatch = File(user, "rime_ice_no_corr.custom.yaml").apply {
+            writeText(deriveSchemaPatch(patchText, prismId = "rime_ice_no_corr", includeFuzz = true, stripCorrectionAlgebra = true))
+        }
+        val exactNoCorrPatch = File(user, "rime_ice_exact_no_corr.custom.yaml").apply {
+            writeText(deriveSchemaPatch(patchText, prismId = "rime_ice_exact_no_corr", includeFuzz = false, stripCorrectionAlgebra = true))
         }
         val t9ExactPatch = File(user, "t9_exact.custom.yaml").apply {
-            writeText(deriveExactPatch(t9Patch.readText(), prismId = "t9_exact"))
+            writeText(deriveSchemaPatch(t9Patch.readText(), prismId = "t9_exact", includeFuzz = false, stripCorrectionAlgebra = false))
         }
 
         RimeNative.nativeBeginDeploy(shared.path, user.path, "prebuild")
@@ -115,6 +138,8 @@ class RimeDeployBuildTest {
         for (name in listOf(
             "rime_ice.schema.yaml",
             "rime_ice_exact.schema.yaml",
+            "rime_ice_no_corr.schema.yaml",
+            "rime_ice_exact_no_corr.schema.yaml",
             "t9.schema.yaml",
             "t9_exact.schema.yaml",
         )) {
@@ -125,34 +150,55 @@ class RimeDeployBuildTest {
                 RimeNative.nativeDeploySchema(schema.path),
             )
         }
-        assertTrue(
-            "deploy did not produce rime_ice.table.bin",
-            File(user, "build/rime_ice.table.bin").isFile,
-        )
-        assertTrue(
-            "deploy did not produce rime_ice_exact.prism.bin",
-            File(user, "build/rime_ice_exact.prism.bin").isFile,
-        )
-        assertTrue(
-            "deploy did not produce t9.prism.bin",
-            File(user, "build/t9.prism.bin").isFile,
-        )
-        assertTrue(
-            "deploy did not produce t9_exact.prism.bin",
-            File(user, "build/t9_exact.prism.bin").isFile,
-        )
+        for (artifact in listOf(
+            "build/rime_ice.table.bin",
+            "build/rime_ice.prism.bin",
+            "build/rime_ice_exact.prism.bin",
+            "build/rime_ice_no_corr.prism.bin",
+            "build/rime_ice_exact_no_corr.prism.bin",
+            "build/t9.prism.bin",
+            "build/t9_exact.prism.bin",
+        )) {
+            assertTrue("deploy did not produce $artifact", File(user, artifact).isFile)
+        }
         val compiledRimeIce = assertPatchApplied(patch, File(user, "build/rime_ice.schema.yaml"))
         val compiledRimeIceExact = assertPatchApplied(exactPatch, File(user, "build/rime_ice_exact.schema.yaml"))
+        val compiledRimeIceNoCorr = assertPatchApplied(noCorrPatch, File(user, "build/rime_ice_no_corr.schema.yaml"))
+        val compiledRimeIceExactNoCorr = assertPatchApplied(exactNoCorrPatch, File(user, "build/rime_ice_exact_no_corr.schema.yaml"))
         val compiledT9 = assertPatchApplied(t9Patch, File(user, "build/t9.schema.yaml"))
         val compiledT9Exact = assertPatchApplied(t9ExactPatch, File(user, "build/t9_exact.schema.yaml"))
-        assertFalse(
-            "deployed rime_ice_exact.schema.yaml must not contain fuzz rules",
-            compiledRimeIceExact.contains("fuzz/"),
-        )
-        assertFalse(
-            "deployed t9_exact.schema.yaml must not contain fuzz rules",
-            compiledT9Exact.contains("fuzz/"),
-        )
+
+        for ((label, text) in listOf(
+            "rime_ice.schema.yaml" to compiledRimeIce,
+            "rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+            "rime_ice_no_corr.schema.yaml" to compiledRimeIceNoCorr,
+            "rime_ice_exact_no_corr.schema.yaml" to compiledRimeIceExactNoCorr,
+        )) {
+            assertFalse(
+                "deployed $label must not contain leaked fuzzy rule $LEAKED_FUZZY_DERIVE_RULE",
+                text.contains(LEAKED_FUZZY_DERIVE_RULE),
+            )
+        }
+        for ((label, text) in listOf(
+            "rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+            "rime_ice_exact_no_corr.schema.yaml" to compiledRimeIceExactNoCorr,
+            "t9_exact.schema.yaml" to compiledT9Exact,
+        )) {
+            assertFalse("deployed $label must not contain fuzz rules", text.contains("fuzz/"))
+        }
+        for ((label, text) in listOf(
+            "rime_ice.schema.yaml" to compiledRimeIce,
+            "rime_ice_no_corr.schema.yaml" to compiledRimeIceNoCorr,
+            "t9.schema.yaml" to compiledT9,
+        )) {
+            assertTrue("deployed $label must contain fuzz rules", text.contains("fuzz/"))
+        }
+        for (rule in CORRECTION_ALGEBRA_MARKERS) {
+            assertTrue("deployed rime_ice.schema.yaml missing correction rule $rule", compiledRimeIce.contains(rule))
+            assertTrue("deployed rime_ice_exact.schema.yaml missing correction rule $rule", compiledRimeIceExact.contains(rule))
+            assertFalse("deployed rime_ice_no_corr.schema.yaml must not contain correction rule $rule", compiledRimeIceNoCorr.contains(rule))
+            assertFalse("deployed rime_ice_exact_no_corr.schema.yaml must not contain correction rule $rule", compiledRimeIceExactNoCorr.contains(rule))
+        }
         assertFalse(
             "deployed t9.schema.yaml still references unavailable t9_processor",
             compiledT9.contains("t9_processor"),
@@ -165,6 +211,8 @@ class RimeDeployBuildTest {
             for ((label, text) in listOf(
                 "rime_ice.schema.yaml" to compiledRimeIce,
                 "rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+                "rime_ice_no_corr.schema.yaml" to compiledRimeIceNoCorr,
+                "rime_ice_exact_no_corr.schema.yaml" to compiledRimeIceExactNoCorr,
                 "t9.schema.yaml" to compiledT9,
                 "t9_exact.schema.yaml" to compiledT9Exact,
             )) {
@@ -185,7 +233,17 @@ class RimeDeployBuildTest {
         // cache/rime-deploy/user/build is pulled by prebuild-rime-ice.py.
     }
 
-    private fun writeExactSchemaFromUpstream(
+    private fun stripAlgebraRule(schemaFile: File, rule: String) {
+        val originalLines = schemaFile.readLines()
+        val filtered = originalLines.filterNot { it.trim().startsWith("- $rule") }
+        assertTrue(
+            "expected to strip $rule from ${schemaFile.name}",
+            filtered.size < originalLines.size,
+        )
+        schemaFile.writeText(filtered.joinToString("\n") + "\n")
+    }
+
+    private fun writeDerivedSchemaFromUpstream(
         source: File,
         target: File,
         oldSchemaId: String,
@@ -205,13 +263,26 @@ class RimeDeployBuildTest {
         target.writeText(text)
     }
 
-    private fun deriveExactPatch(sourcePatch: String, prismId: String): String {
+    private fun deriveSchemaPatch(
+        sourcePatch: String,
+        prismId: String,
+        includeFuzz: Boolean,
+        stripCorrectionAlgebra: Boolean,
+    ): String {
+        val fuzzRules = ArrayList<String>()
         val out = ArrayList<String>()
         var insertedPrism = false
         for (line in sourcePatch.lines()) {
             val trimmed = line.trim()
-            if (trimmed.startsWith("speller/algebra/0+:")) continue
-            if (trimmed.startsWith("- fuzz/")) continue
+            if (trimmed.startsWith("speller/algebra/0+:")) {
+                if (includeFuzz && !stripCorrectionAlgebra) out += line
+                continue
+            }
+            if (trimmed.startsWith("- fuzz/")) {
+                fuzzRules += trimmed
+                if (includeFuzz && !stripCorrectionAlgebra) out += line
+                continue
+            }
             out += line
             if (!insertedPrism && trimmed == "patch:") {
                 out += "  translator/prism: $prismId"
@@ -219,7 +290,38 @@ class RimeDeployBuildTest {
             }
         }
         assertTrue("patch header not found while deriving $prismId", insertedPrism)
+        if (stripCorrectionAlgebra) {
+            out += "  speller/algebra:"
+            if (includeFuzz) {
+                for (rule in fuzzRules) out += "    $rule"
+            }
+            for (rule in CORE_QWERTY_ALGEBRA_RULES) {
+                out += "    - $rule"
+            }
+        }
         return out.joinToString("\n") + "\n"
+    }
+
+    private companion object {
+        const val LEAKED_FUZZY_DERIVE_RULE = "derive/([tl])eng$/$1en/"
+        val CORE_QWERTY_ALGEBRA_RULES = listOf(
+            "erase/^hm$/",
+            "erase/^m$/",
+            "erase/^n$/",
+            "erase/^ng$/",
+            "abbrev/^([a-z]).+$/$1/",
+            "abbrev/^([zcs]h).+$/$1/",
+            "derive/^([nl])ve$/$1ue/",
+            "derive/^([jqxy])u/$1v/",
+            "derive/^([nl])ue$/$1ve/",
+            "derive/^([jqxy])v/$1u/",
+        )
+        val CORRECTION_ALGEBRA_MARKERS = listOf(
+            "derive/([zcs])h([aeiu])$/$1$2h/",
+            "derive/([rtypsdghklzcbnm])ao$/$1oa/",
+            "derive/([rtysdghklzcn])ong$/$1ogn/",
+            "derive/(.+)ong$/$1on/",
+        )
     }
 
     private fun assertPatchApplied(patch: File, compiledSchemaFile: File): String {

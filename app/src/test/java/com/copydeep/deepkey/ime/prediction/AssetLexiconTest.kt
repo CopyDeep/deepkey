@@ -213,4 +213,105 @@ class AssetLexiconTest {
         assertTrue("expected interned word String instance", wordEntry.word === bigramEntry.word)
         assertTrue("expected interned display String instance", wordEntry.display === bigramEntry.display)
     }
+
+    @Test
+    fun correctionsCoverTranspositionDeletionSubstitutionInsertionAndContractions() {
+        val lexicon = AssetLexicon.fromEntries(
+            words = listOf(
+                WordEntry("the", 50_000L),
+                WordEntry("because", 20_000L),
+                WordEntry("hello", 15_000L),
+                WordEntry("help", 12_000L),
+                WordEntry("tomorrow", 10_000L),
+                WordEntry("definitely", 8_000L),
+                WordEntry("don't", 30_000L, "don't"),
+                WordEntry("thanks", 9_000L),
+                WordEntry("thinks", 8_000L),
+            ),
+        )
+
+        // Exact known words return no corrections.
+        assertTrue(lexicon.containsWord("thanks"))
+        assertTrue(lexicon.corrections("thanks", 5).isEmpty())
+
+        // Transposition: teh -> the, becuase -> because, dnot -> don't.
+        assertEquals("the", lexicon.corrections("teh", 3).first().entry.word)
+        assertEquals("because", lexicon.corrections("becuase", 3).first().entry.word)
+        assertEquals("don't", lexicon.corrections("dnot", 3).first().entry.display)
+
+        // Duplicate deletion: helllo -> hello.
+        assertEquals("hello", lexicon.corrections("helllo", 3).first().entry.word)
+
+        // Same-row QWERTY neighbor: tge -> the.
+        assertEquals("the", lexicon.corrections("tge", 3).first().entry.word)
+
+        // Double-letter insertion + neighbor: helo -> hello & help, tomorow -> tomorrow.
+        val helo = lexicon.corrections("helo", 3).map { it.entry.word }
+        assertTrue("expected hello in $helo", "hello" in helo)
+        assertTrue("expected help in $helo", "help" in helo)
+        assertEquals("tomorrow", lexicon.corrections("tomorow", 3).first().entry.word)
+
+        // General insertion: becuse -> because.
+        assertEquals("because", lexicon.corrections("becuse", 3).first().entry.word)
+
+        // Cognitive vowel substitution: definately -> definitely.
+        assertEquals("definitely", lexicon.corrections("definately", 3).first().entry.word)
+
+        // Prefix-pruned general insertions including pos=0 and contractions (`dnt -> don't`, `theyr -> they're`).
+        val contractionLexicon = AssetLexicon.fromEntries(
+            words = listOf(
+                WordEntry("the", 50_000L),
+                WordEntry("don't", 30_000L, "don't"),
+                WordEntry("they're", 25_000L, "they're"),
+                WordEntry("didn't", 22_000L, "didn't"),
+            ),
+        )
+        assertEquals("the", contractionLexicon.corrections("he", 3).first().entry.word)
+        assertEquals("don't", contractionLexicon.corrections("dnt", 3).first().entry.display)
+        assertEquals("they're", contractionLexicon.corrections("theyr", 3).first().entry.display)
+        assertEquals("didn't", contractionLexicon.corrections("didt", 3).first().entry.display)
+
+        // Leading or trailing apostrophes stay literal-only (never stripped by 1-edit deletion).
+        assertTrue(lexicon.corrections("the'", 3).isEmpty())
+        assertTrue(lexicon.corrections("'the", 3).isEmpty())
+        assertTrue(lexicon.corrections("hello'", 3).isEmpty())
+        val realPredictor = EnglishPredictor(lexicon)
+        assertEquals(listOf("“The’”"), realPredictor.suggest("The’").map { it.label })
+    }
+
+    @Test
+    fun shippedEnglishAssetsCorrectCommonTyposCleanly() {
+        val dir = listOf(
+            File("src/main/assets/prediction"),
+            File("app/src/main/assets/prediction"),
+        ).first { it.isDirectory }
+        val lexicon = File(dir, "en_words.tsv").bufferedReader(Charsets.UTF_8).use { wr ->
+            File(dir, "en_bigrams.tsv").bufferedReader(Charsets.UTF_8).use { br ->
+                AssetLexicon.parse(wr, br)
+            }
+        }
+        val predictor = EnglishPredictor(lexicon)
+
+        val cases = listOf(
+            "teh" to "the",
+            "becuase" to "because",
+            "freind" to "friend",
+            "helo" to "hello",
+            "realy" to "really",
+            "tomorow" to "tomorrow",
+            "helllo" to "hello",
+            "tge" to "the",
+            "yoy" to "you",
+            "gpod" to "good",
+            "thnaks" to "thanks",
+            "definately" to "definitely",
+            "dnot" to "don't",
+        )
+        for ((typo, expected) in cases) {
+            val suggestions = predictor.suggest(typo)
+            assertEquals("literal slot must stay unchanged for $typo", "“$typo”", suggestions.first().label)
+            val labels = suggestions.drop(1).map { it.label }
+            assertTrue("expected '$expected' in QuickType suggestions for '$typo', got $labels", expected in labels)
+        }
+    }
 }

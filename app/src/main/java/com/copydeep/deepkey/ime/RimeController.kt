@@ -66,6 +66,7 @@ internal class RimeController(
     fun prepare(
         initialSchema: ChineseSchema = ChineseSchema.QWERTY,
         initialFuzzyPinyin: Boolean = true,
+        initialPinyinCorrection: Boolean = true,
     ) {
         if (!isActive() || engine != null || preparing) return
         preparing = true
@@ -78,6 +79,7 @@ internal class RimeController(
             mainExecutor = handler::post,
             initialSchema = initialSchema,
             initialFuzzyPinyin = initialFuzzyPinyin,
+            initialPinyinCorrection = initialPinyinCorrection,
             shouldContinue = { token == generation.get() && isActive() },
             onAsyncStateUpdated = { state ->
                 if (token == generation.get() && isActive()) {
@@ -136,6 +138,7 @@ internal class RimeController(
         restartAfter: Boolean,
         restartSchema: ChineseSchema = ChineseSchema.QWERTY,
         restartFuzzyPinyin: Boolean = true,
+        restartPinyinCorrection: Boolean = true,
         onComplete: (Boolean) -> Unit,
     ) {
         val token = generation.incrementAndGet()
@@ -149,7 +152,7 @@ internal class RimeController(
                 onComplete = { deleted ->
                     onComplete(deleted)
                     if (token == generation.get() && restartAfter && isActive()) {
-                        prepare(restartSchema, restartFuzzyPinyin)
+                        prepare(restartSchema, restartFuzzyPinyin, restartPinyinCorrection)
                     }
                 },
             )
@@ -171,7 +174,7 @@ internal class RimeController(
                 UserDataManager.postMain {
                     onComplete(deleted)
                     if (token == generation.get() && restartAfter && isActive()) {
-                        prepare(restartSchema, restartFuzzyPinyin)
+                        prepare(restartSchema, restartFuzzyPinyin, restartPinyinCorrection)
                     }
                 }
             }

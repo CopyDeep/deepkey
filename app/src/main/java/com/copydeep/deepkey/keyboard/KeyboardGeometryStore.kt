@@ -2,7 +2,9 @@ package com.copydeep.deepkey.keyboard
 
 import android.content.res.Configuration
 import android.graphics.RectF
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardPageLayout
+import kotlin.math.sqrt
 import com.copydeep.deepkey.keyboard.emoji.EmojiPageLayout
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
@@ -355,5 +357,75 @@ internal class KeyboardGeometryStore(
             }
         }
         return best
+    }
+
+    /**
+     * Captures the closest adjacent lowercase letter key and directional
+     * off-center bias for a QWERTY Chinese letter keystroke. Returns null
+     * when pinyin correction is disabled, outside Chinese 26-key letters mode,
+     * or for non-lowercase keys.
+     */
+    fun findLetterTapHint(x: Float, y: Float, primary: KeyRect): PinyinTapHint? {
+        if (!settings.pinyinCorrectionEnabled ||
+            isT9Active ||
+            view.inputMode != InputMode.CHINESE_PINYIN ||
+            view.plane != Plane.LETTERS
+        ) {
+            return null
+        }
+        if (primary.key.type != KeyType.CHAR) return null
+        val label = view.labelOf(primary.key)
+        if (label.length != 1) return null
+        val primaryChar = label[0]
+        if (primaryChar !in 'a'..'z') return null
+
+        val invW = 1f / primary.rect.width().coerceAtLeast(1f)
+        val invH = 1f / primary.rect.height().coerceAtLeast(1f)
+        val cx1 = primary.rect.centerX()
+        val cy1 = primary.rect.centerY()
+        val dx1 = (x - cx1) * invW
+        val dy1 = (y - cy1) * invH
+        val d1Sq = dx1 * dx1 + dy1 * dy1
+
+        var bestChar: Char? = null
+        var bestD2Sq = Float.MAX_VALUE
+        for (item in keyRects) {
+            if (item.key.id == primary.key.id || item.key.type != KeyType.CHAR) continue
+            val itemLabel = view.labelOf(item.key)
+            if (itemLabel.length != 1) continue
+            val ch = itemLabel[0]
+            if (ch !in 'a'..'z' || ch == primaryChar) continue
+            val cx2 = item.rect.centerX()
+            val cy2 = item.rect.centerY()
+            val cdx = (cx2 - cx1) * invW
+            val cdy = (cy2 - cy1) * invH
+            val centerDistSq = cdx * cdx + cdy * cdy
+            if (centerDistSq > MAX_TAP_HINT_CENTER_DIST_SQ) continue
+            val dx2 = (x - cx2) * invW
+            val dy2 = (y - cy2) * invH
+            val d2Sq = dx2 * dx2 + dy2 * dy2
+            // Only treat a neighbor as approached when the touch moved toward it
+            // relative to the primary key center (avoids false bias on outer bezels).
+            if (d2Sq < centerDistSq && d2Sq < bestD2Sq) {
+                bestD2Sq = d2Sq
+                bestChar = ch
+            }
+        }
+        if (bestChar == null || bestD2Sq > MAX_TAP_HINT_NEIGHBOR_DIST_SQ) {
+            return PinyinTapHint(primaryChar)
+        }
+        val bias = when {
+            bestD2Sq > 0f -> sqrt(d1Sq / bestD2Sq).coerceIn(0f, 1f)
+            d1Sq > 0f -> 1f
+            else -> 0f
+        }
+        return PinyinTapHint(primaryChar, bestChar, bias)
+    }
+
+    private companion object {
+        const val MAX_TAP_HINT_CENTER_DIST = 1.75f
+        const val MAX_TAP_HINT_NEIGHBOR_DIST = 1.65f
+        const val MAX_TAP_HINT_CENTER_DIST_SQ = MAX_TAP_HINT_CENTER_DIST * MAX_TAP_HINT_CENTER_DIST
+        const val MAX_TAP_HINT_NEIGHBOR_DIST_SQ = MAX_TAP_HINT_NEIGHBOR_DIST * MAX_TAP_HINT_NEIGHBOR_DIST
     }
 }

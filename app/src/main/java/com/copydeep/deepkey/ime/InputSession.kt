@@ -5,6 +5,7 @@ import com.copydeep.deepkey.ime.chinese.CandidateSelection
 import com.copydeep.deepkey.ime.chinese.ChineseEngine
 import com.copydeep.deepkey.ime.chinese.ChineseSchema
 import com.copydeep.deepkey.ime.chinese.ComposingState
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.prediction.Capitalization
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.ime.prediction.Suggestion
@@ -85,10 +86,16 @@ class InputSession(
 
     fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean = chinese.setFuzzyPinyinEnabled(enabled)
 
-    fun configureChinese(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean =
-        chinese.configure(schema, fuzzyPinyin)
+    fun setPinyinCorrectionEnabled(enabled: Boolean): Boolean = chinese.setPinyinCorrectionEnabled(enabled)
 
-    fun inputChinese(letter: Char): ComposingState? = chinese.input(letter)
+    fun configureChinese(
+        schema: ChineseSchema,
+        fuzzyPinyin: Boolean,
+        pinyinCorrection: Boolean = true,
+    ): Boolean = chinese.configure(schema, fuzzyPinyin, pinyinCorrection)
+
+    fun inputChinese(letter: Char, tapHint: PinyinTapHint? = null): ComposingState? =
+        chinese.input(letter, tapHint)
 
     fun deleteChinese(deferQuery: Boolean = false): ComposingState? =
         chinese.backspace(deferQuery)

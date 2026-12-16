@@ -2,6 +2,7 @@ package com.copydeep.deepkey.keyboard
 
 import android.util.SparseArray
 import android.view.MotionEvent
+import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.keyboard.core.FeedbackEvent
 import com.copydeep.deepkey.keyboard.core.FeedbackPolicy
 import com.copydeep.deepkey.keyboard.gesture.DeleteRepeatController
@@ -438,7 +439,11 @@ internal class KeyboardTouchHost(
         return true
     }
 
-    fun performKey(item: KeyRect, pendingChar: String? = null) {
+    fun performKey(
+        item: KeyRect,
+        pendingChar: String? = null,
+        tapHint: PinyinTapHint? = null,
+    ) {
         val key = item.key
         when (key.type) {
             KeyType.CHAR -> {
@@ -447,7 +452,7 @@ internal class KeyboardTouchHost(
                 // Consume one-shot shift before onChar so synchronous setAutoCaps(true)
                 // is preserved and QuickType refreshes once with the final shift state.
                 view.shift.consumeOneShotBeforeCommit()
-                view.listener?.onChar(text)
+                view.listener?.onChar(text, tapHint)
                 if (shouldReturn) returnToLetters()
             }
             KeyType.T9_LETTER -> {

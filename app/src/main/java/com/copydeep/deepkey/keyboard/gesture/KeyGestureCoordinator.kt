@@ -342,7 +342,12 @@ class KeyGestureCoordinator(
             if (key.key.type == KeyType.RETURN) {
                 retainPressHighlightIfNeeded(key, downAt)
             }
-            view.performKey(key, pending)
+            val tapHint = if (key.key.type == KeyType.CHAR) {
+                view.findLetterTapHint(event.getX(index), event.getY(index), key)
+            } else {
+                null
+            }
+            view.performKey(key, pending, tapHint)
         }
         view.invalidate()
     }

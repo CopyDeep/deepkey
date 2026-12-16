@@ -95,6 +95,29 @@ class EnglishPredictor(
                 previousWord = context.previousWord,
             )
         }
+        // Fallback 1-edit spelling suggestions only when exact prefix
+        // completions leave empty slots and the token is not already a valid word.
+        if (out.size < limit && !containsDigit(token) && !lexicon.containsWord(lowerToken)) {
+            val corrections = rankCorrections(
+                raw = lexicon.corrections(lowerToken, limit * 6),
+                lowerPreviousWord = lowerPrevious,
+            )
+            for (entry in corrections) {
+                if (out.size >= limit) break
+                val display = displayCompletion(entry.display, token, capitalization)
+                if (display == token) continue
+                val key = asciiLower(entry.word)
+                if (!seen.add(key)) continue
+                out += Suggestion(
+                    label = display,
+                    commitText = display,
+                    kind = SuggestionKind.COMPLETION,
+                    replacePrefix = prefixLength,
+                    learnWord = asciiLower(display),
+                    previousWord = context.previousWord,
+                )
+            }
+        }
     }
 
     private fun addPredictions(
@@ -148,43 +171,78 @@ class EnglishPredictor(
     ): List<WordEntry> {
         val n = raw.size
         if (n <= 1) return raw
-        val scores = DoubleArray(n)
-        val hist = history
-        if (hist != null) {
-            val wordCounts = IntArray(n)
-            val bigramCounts = IntArray(n)
-            hist.batchCounts(lowerPreviousWord, raw, wordCounts, bigramCounts)
-            for (i in 0 until n) {
-                val entry = raw[i]
-                var s = entry.count.toDouble() * prior(entry.word)
-                val wc = wordCounts[i]
-                val bc = bigramCounts[i]
-                if (wc > 0 || bc > 0) {
-                    s *= 1.0 + 0.15 * ln(1.0 + wc + 2.0 * bc)
-                }
-                scores[i] = s
-            }
+        val scores = DoubleArray(n) { i ->
+            val entry = raw[i]
+            entry.count.toDouble() * prior(entry.word)
+        }
+        applyUserHistoryBoost(raw, lowerPreviousWord, scores)
+        val ordered = ArrayList<WordEntry>(raw)
+        sortByScoreDescending(ordered, scores)
+        return ordered
+    }
+
+    private fun rankCorrections(
+        raw: List<CorrectionEntry>,
+        lowerPreviousWord: String?,
+    ): List<WordEntry> {
+        val n = raw.size
+        if (n == 0) return emptyList()
+        if (n == 1) return listOf(raw[0].entry)
+
+        val entries = ArrayList<WordEntry>(n)
+        for (i in 0 until n) entries.add(raw[i].entry)
+
+        val nextWords = if (lowerPreviousWord != null) {
+            lexicon.nextWords(lowerPreviousWord, BIGRAM_BOOST_WINDOW)
         } else {
-            for (i in 0 until n) {
-                val entry = raw[i]
-                scores[i] = entry.count.toDouble() * prior(entry.word)
+            emptyList()
+        }
+        val scores = DoubleArray(n) { i ->
+            val item = raw[i]
+            var s = item.entry.count.toDouble() * item.penalty * prior(item.entry.word)
+            if (nextWords.any { it.word == item.entry.word }) {
+                s *= STATIC_BIGRAM_CORRECTION_BOOST
+            }
+            s
+        }
+        applyUserHistoryBoost(entries, lowerPreviousWord, scores)
+        sortByScoreDescending(entries, scores)
+        return entries
+    }
+
+    private fun applyUserHistoryBoost(
+        entries: List<WordEntry>,
+        lowerPreviousWord: String?,
+        scores: DoubleArray,
+    ) {
+        val hist = history ?: return
+        val n = entries.size
+        val wordCounts = IntArray(n)
+        val bigramCounts = IntArray(n)
+        hist.batchCounts(lowerPreviousWord, entries, wordCounts, bigramCounts)
+        for (i in 0 until n) {
+            val wc = wordCounts[i]
+            val bc = bigramCounts[i]
+            if (wc > 0 || bc > 0) {
+                scores[i] *= 1.0 + 0.15 * ln(1.0 + wc + 2.0 * bc)
             }
         }
-        // Small candidate pool (<= 18): insertion sort preserves stability with zero Pair boxing.
-        val ordered = ArrayList<WordEntry>(raw)
-        for (i in 1 until n) {
-            val keyEntry = ordered[i]
+    }
+
+    /** Small candidate pool (<= 18): insertion sort preserves stability with zero Pair boxing. */
+    private fun sortByScoreDescending(entries: ArrayList<WordEntry>, scores: DoubleArray) {
+        for (i in 1 until entries.size) {
+            val keyEntry = entries[i]
             val keyScore = scores[i]
             var j = i - 1
             while (j >= 0 && scores[j] < keyScore) {
-                ordered[j + 1] = ordered[j]
+                entries[j + 1] = entries[j]
                 scores[j + 1] = scores[j]
                 j--
             }
-            ordered[j + 1] = keyEntry
+            entries[j + 1] = keyEntry
             scores[j + 1] = keyScore
         }
-        return ordered
     }
 
     private data class Context(
@@ -346,5 +404,7 @@ class EnglishPredictor(
 
     private companion object {
         const val MAX_CONTEXT_CHARS = 160
+        const val BIGRAM_BOOST_WINDOW = 8
+        const val STATIC_BIGRAM_CORRECTION_BOOST = 1.6
     }
 }
