@@ -2,6 +2,8 @@ package com.copydeep.deepkey.ime
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -459,6 +461,106 @@ class InputControllerTest {
                 trackedSelEnd = 12,
                 isRepeat = true,
             ),
+        )
+    }
+
+    @Test
+    fun replaceWithComposingPreservesCommittedPrefixWhenComposingSpanIsStillActive() {
+        val buffer = StringBuilder("你好nihao")
+        var compStart = 2
+        var compEnd = 7
+
+        // Mirrors AOSP BaseInputConnection: deleteSurroundingText skips the active
+        // composing span while getTextBeforeCursor includes it.
+        val connection = Proxy.newProxyInstance(
+            InputConnection::class.java.classLoader,
+            arrayOf(InputConnection::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "beginBatchEdit", "endBatchEdit" -> true
+                "finishComposingText" -> {
+                    compStart = -1
+                    compEnd = -1
+                    true
+                }
+                "getTextBeforeCursor" -> {
+                    val n = args[0] as Int
+                    buffer.substring((buffer.length - n).coerceAtLeast(0), buffer.length)
+                }
+                "deleteSurroundingText" -> {
+                    val beforeLen = args[0] as Int
+                    val anchor = if (compStart in 0..buffer.length) compStart else buffer.length
+                    val deleteStart = (anchor - beforeLen).coerceAtLeast(0)
+                    buffer.delete(deleteStart, anchor)
+                    if (compStart >= 0) {
+                        val removed = anchor - deleteStart
+                        compStart -= removed
+                        compEnd -= removed
+                    }
+                    true
+                }
+                "setComposingText" -> {
+                    val text = (args[0] as CharSequence).toString()
+                    if (compStart >= 0 && compEnd >= compStart) {
+                        buffer.replace(compStart, compEnd, text)
+                        compEnd = compStart + text.length
+                    } else {
+                        compStart = buffer.length
+                        buffer.append(text)
+                        compEnd = buffer.length
+                    }
+                    true
+                }
+                else -> false
+            }
+        } as InputConnection
+
+        val controller = InputController(connectionProvider = { connection })
+        controller.replaceWithComposing("nihao")
+
+        assertEquals("你好nihao", buffer.toString())
+        assertEquals(2, compStart)
+        assertEquals(7, compEnd)
+    }
+
+    @Test
+    fun nextCommitChunkEndPreservesFlagEmojiPairsAcrossWindowBoundary() {
+        // 25 flags = 100 UTF-16 chars (4 chars per flag). With maxChunkSize = 70,
+        // limit - 64 lands inside the flag run; parity must remain even (4-char aligned).
+        val flag = "\uD83C\uDDE8\uD83C\uDDF3" // 🇨🇳
+        val text = flag.repeat(25)
+        var start = 0
+        while (start < text.length) {
+            val end = InputController.nextCommitChunkEnd(text, start, maxChunkSize = 70)
+            assertTrue(end > start)
+            assertEquals("chunk must align to full 4-char flag boundary", 0, (end - start) % 4)
+            start = end
+        }
+    }
+
+    @Test
+    fun extractSurroundingForDeleteHandlesSelectionCursorAndInvalidBounds() {
+        assertEquals(
+            InputController.DeleteContext(selected = null, before = "hello"),
+            InputController.extractSurroundingForDelete("hello", selectionStart = 5, selectionEnd = 5),
+        )
+        assertEquals(
+            InputController.DeleteContext(selected = "llo", before = null),
+            InputController.extractSurroundingForDelete("hello", selectionStart = 2, selectionEnd = 5),
+        )
+        // Reversed selection (end < start) still extracts the selected range.
+        assertEquals(
+            InputController.DeleteContext(selected = "llo", before = null),
+            InputController.extractSurroundingForDelete("hello", selectionStart = 5, selectionEnd = 2),
+        )
+        assertEquals(
+            InputController.DeleteContext(selected = null, before = ""),
+            InputController.extractSurroundingForDelete("", selectionStart = 0, selectionEnd = 0),
+        )
+        // Unknown / negative bounds fall back to null so legacy IPC path runs.
+        assertEquals(
+            null,
+            InputController.extractSurroundingForDelete("hello", selectionStart = -1, selectionEnd = 2),
         )
     }
 }

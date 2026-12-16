@@ -3,7 +3,7 @@ package com.copydeep.deepkey.ime
 import android.content.Context
 import android.os.Handler
 import android.util.Log
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 
 /**
@@ -17,18 +17,41 @@ import java.util.concurrent.RejectedExecutionException
  * [shouldCache] so transient load failures remain retryable.
  */
 internal class AsyncResourceLoader<T : Any>(
-    context: Context,
-    private val handler: Handler,
-    private val executor: () -> ExecutorService,
+    private val postMain: (Runnable) -> Unit,
+    private val executor: () -> Executor,
     private val isActive: () -> Boolean,
     private val logTag: String,
     private val cacheResult: Boolean = false,
     private val shouldCache: (T) -> Boolean = { true },
     private val onDiscard: (T) -> Unit = {},
-    private val load: (Context) -> T,
+    private val onError: (String, Throwable) -> Unit = { tag, error ->
+        Log.w(tag, "failed to load async resource", error)
+    },
+    private val load: () -> T,
 ) {
+    constructor(
+        context: Context,
+        handler: Handler,
+        executor: () -> Executor,
+        isActive: () -> Boolean,
+        logTag: String,
+        cacheResult: Boolean = false,
+        shouldCache: (T) -> Boolean = { true },
+        onDiscard: (T) -> Unit = {},
+        load: (Context) -> T,
+    ) : this(
+        postMain = handler::post,
+        executor = executor,
+        isActive = isActive,
+        logTag = logTag,
+        cacheResult = cacheResult,
+        shouldCache = shouldCache,
+        onDiscard = onDiscard,
+        load = context.applicationContext.let { appContext ->
+            { load(appContext) }
+        },
+    )
 
-    private val appContext = context.applicationContext
     private var loading = false
     private var cached: T? = null
 
@@ -46,29 +69,29 @@ internal class AsyncResourceLoader<T : Any>(
                 var value: T? = null
                 try {
                     if (isActive()) {
-                        value = load(appContext)
+                        value = load()
                     }
                 } catch (error: Throwable) {
-                    Log.w(logTag, "failed to load async resource", error)
+                    onError(logTag, error)
                 }
                 val loaded = value
                 if (loaded != null && !isActive()) {
                     onDiscard(loaded)
-                    handler.post { loading = false }
+                    postMain(Runnable { loading = false })
                     return@execute
                 }
-                handler.post {
+                postMain(Runnable {
                     loading = false
-                    if (loaded == null) return@post
+                    if (loaded == null) return@Runnable
                     if (!isActive()) {
                         onDiscard(loaded)
-                        return@post
+                        return@Runnable
                     }
                     if (cacheResult && shouldCache(loaded)) {
                         cached = loaded
                     }
                     onReady(loaded)
-                }
+                })
             }
         } catch (_: RejectedExecutionException) {
             loading = false

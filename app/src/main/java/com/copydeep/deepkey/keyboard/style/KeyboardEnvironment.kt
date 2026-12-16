@@ -132,6 +132,21 @@ data class KeyboardEnvironment(
                 if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
                     return bounds.width() to bounds.height()
                 }
+            } else {
+                // On API 28–29, DisplayMetrics excludes navigation bars and
+                // cutouts while getLocationOnScreen() reports physical screen
+                // coordinates; query real metrics so landscape centering matches.
+                @Suppress("DEPRECATION")
+                val real = runCatching {
+                    android.util.DisplayMetrics().also { dm ->
+                        context.getSystemService(WindowManager::class.java)
+                            ?.defaultDisplay
+                            ?.getRealMetrics(dm)
+                    }
+                }.getOrNull()
+                if (real != null && real.widthPixels > 0 && real.heightPixels > 0) {
+                    return real.widthPixels to real.heightPixels
+                }
             }
             return max(fallback.widthPixels, 1) to max(fallback.heightPixels, 1)
         }
@@ -141,25 +156,35 @@ data class KeyboardEnvironment(
          * (0 = 3-button, 1 = 2-button, 2 = gesture) and the framework integer
          * resource `config_navBarInteractionMode`. Reading either works inside
          * an IME window even when the OEM places the IME above the nav bar.
+         * Android 9 (API 28) predates edge-to-edge gesture navigation and
+         * always uses a button/pill navigation bar beneath the IME.
          */
-        internal fun isButtonNavigation(context: Context): Boolean {
-            val secureMode = runCatching {
-                Settings.Secure.getInt(context.contentResolver, "navigation_mode", -1)
-            }.getOrDefault(-1)
+        internal fun isButtonNavigation(context: Context): Boolean =
+            resolveButtonNavigation(
+                sdkInt = Build.VERSION.SDK_INT,
+                secureMode = runCatching {
+                    Settings.Secure.getInt(context.contentResolver, "navigation_mode", -1)
+                }.getOrDefault(-1),
+                resourceMode = runCatching {
+                    val resId = context.resources.getIdentifier(
+                        "config_navBarInteractionMode",
+                        "integer",
+                        "android",
+                    )
+                    if (resId != 0) context.resources.getInteger(resId) else -1
+                }.getOrDefault(-1),
+            )
+
+        internal fun resolveButtonNavigation(
+            sdkInt: Int,
+            secureMode: Int,
+            resourceMode: Int,
+        ): Boolean {
             if (secureMode == 0 || secureMode == 1) return true
             if (secureMode == 2) return false
-
-            val resId = context.resources.getIdentifier(
-                "config_navBarInteractionMode",
-                "integer",
-                "android",
-            )
-            if (resId != 0) {
-                val resMode = runCatching { context.resources.getInteger(resId) }.getOrDefault(-1)
-                if (resMode == 0 || resMode == 1) return true
-                if (resMode == 2) return false
-            }
-            return false
+            if (resourceMode == 0 || resourceMode == 1) return true
+            if (resourceMode == 2) return false
+            return sdkInt < Build.VERSION_CODES.Q
         }
 
         private fun sanitizeDensity(density: Float): Float =

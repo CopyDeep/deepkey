@@ -72,6 +72,7 @@ object KeyboardGlyphs {
         maxMultiCharWidth: Float = 0f,
         sharedBaseline: Float = Float.NaN,
     ) {
+        if (label.isEmpty()) return
         if (isPipe(label)) {
             drawPipe(
                 canvas = canvas,
@@ -96,7 +97,7 @@ object KeyboardGlyphs {
         textPaint.color = color
         textPaint.alpha = alpha
 
-        if (label.length > 1 && maxMultiCharWidth > 0f) {
+        if (maxMultiCharWidth > 0f) {
             targetSize = KeyboardText.fitTextSize(
                 paint = textPaint,
                 text = label,

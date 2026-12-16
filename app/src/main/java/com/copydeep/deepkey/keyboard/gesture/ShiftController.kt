@@ -27,6 +27,9 @@ class ShiftController(
     var manual: Boolean = false
         private set
 
+    /** True after the user manually tapped Shift OFF, preventing stale AutoCaps from flipping it back on. */
+    private var autoCapsSuppressed: Boolean = false
+
     private var holdPointer = -1
     private var holdPrevious = ShiftState.OFF
     private var holdPreviousManual = false
@@ -49,6 +52,7 @@ class ShiftController(
         clearSlide()
         lastTapAt = NO_TAP
         manual = false
+        autoCapsSuppressed = false
         setState(if (capitalize) ShiftState.SHIFT else ShiftState.OFF)
         host.invalidate()
     }
@@ -59,6 +63,7 @@ class ShiftController(
         clearSlide()
         lastTapAt = NO_TAP
         this.manual = manual
+        autoCapsSuppressed = false
         setState(state)
         host.invalidate()
     }
@@ -69,6 +74,7 @@ class ShiftController(
         clearSlide()
         lastTapAt = NO_TAP
         manual = false
+        autoCapsSuppressed = false
         setState(ShiftState.OFF)
         host.invalidate()
     }
@@ -107,6 +113,7 @@ class ShiftController(
             // Turning Caps Lock off must not arm an immediate re-lock on the next tap.
             lastTapAt = if (holdPrevious == ShiftState.CAPS || next == ShiftState.CAPS) NO_TAP else now
             manual = next == ShiftState.SHIFT
+            autoCapsSuppressed = next == ShiftState.OFF
         }
         clearHold()
         host.invalidate()
@@ -154,15 +161,36 @@ class ShiftController(
         slidePreviousManual = false
     }
 
+    /**
+     * Consumes one-shot Shift right before committing a character/accent,
+     * without emitting an intermediate [Host.onStateChanged] refresh: the
+     * commit listener runs `suggestions.refresh()` immediately afterward (so
+     * `CAP_CHARACTERS` / `CAP_WORDS` can re-enable AutoCaps without being
+     * overwritten, and manual Shift triggers only one refresh).
+     */
+    fun consumeOneShotBeforeCommit() {
+        manual = false
+        autoCapsSuppressed = false
+        lastTapAt = NO_TAP
+        if (!isHeld && !isSliding && state != ShiftState.CAPS) {
+            state = ShiftState.OFF
+        }
+    }
+
     /** A character or accent was committed: one-shot Shift turns off. */
     fun onCharCommitted() {
         manual = false
+        autoCapsSuppressed = false
         lastTapAt = NO_TAP
-        if (!isHeld && state != ShiftState.CAPS) setState(ShiftState.OFF)
+        if (!isHeld && !isSliding && state != ShiftState.CAPS) setState(ShiftState.OFF)
     }
 
     fun setAutoCaps(shouldCapitalize: Boolean) {
+        if (!shouldCapitalize) {
+            autoCapsSuppressed = false
+        }
         if (state == ShiftState.CAPS || isHeld || isSliding || manual) return
+        if (shouldCapitalize && autoCapsSuppressed) return
         setState(if (shouldCapitalize) ShiftState.SHIFT else ShiftState.OFF)
     }
 

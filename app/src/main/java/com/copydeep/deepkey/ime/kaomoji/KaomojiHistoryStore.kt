@@ -17,7 +17,7 @@ class KaomojiHistoryStore private constructor(
     fun orderCatalog(catalog: List<String>): List<String> = delegate.orderCatalog(catalog)
     fun snapshot(): List<Pair<String, Int>> = delegate.snapshot()
     fun clear(): Boolean = delegate.clear()
-    fun close() = delegate.close()
+    fun close(async: Boolean = false) = delegate.close(async = async)
 
     companion object {
         const val MAX_ENTRIES = StoragePaths.KAOMOJI_HISTORY_MAX_ENTRIES

@@ -10,9 +10,17 @@ data class CandidateSelection(
 )
 
 /** Active Chinese librime schema backing [ChineseEngine]. */
-enum class ChineseSchema(val schemaId: String) {
-    QWERTY("rime_ice"),
-    T9("t9"),
+enum class ChineseSchema(
+    val schemaId: String,
+    val exactSchemaId: String,
+) {
+    QWERTY(schemaId = "rime_ice", exactSchemaId = "rime_ice_exact"),
+    T9(schemaId = "t9", exactSchemaId = "t9_exact"),
+    ;
+
+    /** Resolves the deployed librime schema id for fuzzy vs exact pinyin matching. */
+    fun resolveSchemaId(fuzzyPinyin: Boolean): String =
+        if (fuzzyPinyin) schemaId else exactSchemaId
 }
 
 /**
@@ -29,8 +37,23 @@ interface ChineseEngine {
     /** Current composing state, or null when not composing. */
     val composing: ComposingState?
 
+    /**
+     * Full literal reading to keep in the editor when the user ends composing
+     * without choosing a candidate (Return/确认, language switch, uppercase).
+     * Defaults to [composing]?.text; async T9 overrides this to include any
+     * buffered keystroke not yet echoed into the provisional display text.
+     */
+    fun literalText(): String? = composing?.text
+
     /** Switches the active schema and resets any in-progress composition. */
     fun setSchema(schema: ChineseSchema): Boolean = schema == ChineseSchema.QWERTY
+
+    /** Toggles fuzzy pinyin matching (switching between fuzzy and exact compiled prisms). */
+    fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean = true
+
+    /** Applies schema and fuzzy-pinyin mode together in a single switch when supported. */
+    fun configure(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean =
+        setFuzzyPinyinEnabled(fuzzyPinyin) && setSchema(schema)
 
     /** Appends an input character (QWERTY: `a`–`z`; T9: `2`–`9`, `a`–`z`, `'`). */
     fun input(letter: Char): ComposingState?

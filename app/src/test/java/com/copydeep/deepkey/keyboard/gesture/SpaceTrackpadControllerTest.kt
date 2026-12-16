@@ -153,4 +153,27 @@ class SpaceTrackpadControllerTest {
         assertTrue(controller.isActive)
         assertEquals(2, controller.activePointerId)
     }
+
+    @Test
+    fun nonFiniteCoordinatesAndSilentCancelAreSafe() {
+        val host = FakeHost()
+        val controller = SpaceTrackpadController(host)
+
+        controller.start(1, Float.NaN)
+        assertEquals(-1, controller.activePointerId)
+
+        controller.start(2, 0f)
+        host.advance(GestureTuning().longPressMs)
+        assertTrue(controller.isActive)
+        controller.move(Float.POSITIVE_INFINITY)
+        controller.move(Float.NEGATIVE_INFINITY)
+        controller.move(Float.NaN)
+        assertTrue(host.cursorMoves.isEmpty())
+
+        // Silent cancel (used when detaching/hiding) skips triggering fade-out callback.
+        val before = host.activeChanges.size
+        controller.cancel(notifyDeactivated = false)
+        assertFalse(controller.isActive)
+        assertEquals(before, host.activeChanges.size)
+    }
 }

@@ -227,7 +227,7 @@ class ClipboardPageLayout(
          * space in one bounded pass so very long clips (up to 65K chars) never
          * run regex or allocate full-text copies just to render a 256-char preview.
          */
-        private fun formatSingleLine(text: String): String {
+        internal fun formatSingleLine(text: String): String {
             val stopLength = MAX_DISPLAY_CHARS + CLUSTER_LOOKAHEAD
             val out = StringBuilder(min(text.length, stopLength))
             var pendingSpace = false
@@ -245,7 +245,14 @@ class ClipboardPageLayout(
                 }
             }
             return if (out.length > MAX_DISPLAY_CHARS) {
-                val end = GraphemeText.floorClusterBoundary(out, MAX_DISPLAY_CHARS)
+                val boundary = GraphemeText.floorClusterBoundary(out, MAX_DISPLAY_CHARS)
+                val end = if (boundary > 0) {
+                    boundary
+                } else if (Character.isHighSurrogate(out[MAX_DISPLAY_CHARS - 1])) {
+                    MAX_DISPLAY_CHARS - 1
+                } else {
+                    MAX_DISPLAY_CHARS
+                }
                 out.substring(0, end)
             } else {
                 out.toString()

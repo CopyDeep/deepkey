@@ -263,4 +263,12 @@ class ClipboardPageLayoutTest {
         assertEquals(4, layout.favoriteItems.size)
         assertNull(layout.cellBounds(ClipboardTab.FAVORITES, 4))
     }
+
+    @Test
+    fun formatSingleLineNeverReturnsBlankForPathologicalLongGraphemeCluster() {
+        val monster = "a" + "\u0301".repeat(300)
+        val formatted = ClipboardPageLayout.formatSingleLine(monster)
+        assertTrue("preview must remain non-empty", formatted.isNotEmpty())
+        assertTrue(formatted.length <= 256)
+    }
 }

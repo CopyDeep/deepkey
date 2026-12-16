@@ -135,4 +135,57 @@ class FileChineseUserHistoryTest {
         assertEquals("今天", ChineseLearningTracker.stripCommittedSuffix("今天加班", "加班")?.toString())
         assertNull(ChineseLearningTracker.stripCommittedSuffix("今天", "加班"))
     }
+
+    @Test
+    fun chineseHistorySaturatesCountsAtIntMax() {
+        val file = File.createTempFile("zh-history", ".tsv").apply { delete() }
+        try {
+            file.writeText(
+                "v1\nS\t你好\t${Int.MAX_VALUE}\t100\nB\t你好\t世界\t${Int.MAX_VALUE}\t100\n",
+                Charsets.UTF_8,
+            )
+            val history = FileChineseUserHistory.load(file, clockSeconds = { 200L })
+            history.recordStarter("你好")
+            history.recordPair("你好", "世界")
+            assertEquals(Int.MAX_VALUE, history.starters(1).single().count)
+            assertEquals(Int.MAX_VALUE, history.continuations("你好", 1).single().count)
+            history.close()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun hasContinuationsAndTopKOrderingMatchFullSort() {
+        val file = File.createTempFile("zh-history-topk", ".tsv").apply { delete() }
+        try {
+            var now = 100L
+            val history = FileChineseUserHistory.load(file, clockSeconds = { now })
+            val words = listOf(
+                "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+                "甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸",
+                "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉",
+            )
+            // Record varying counts and recencies across 30 entries (> limit 5).
+            for ((index, word) in words.withIndex()) {
+                val repeats = (index % 7) + 1
+                repeat(repeats) {
+                    now += 5
+                    history.recordStarter(word)
+                    history.recordPair("今天", word)
+                }
+            }
+
+            assertTrue(history.hasContinuations("今天"))
+            assertFalse(history.hasContinuations("未知"))
+
+            val top5 = history.starters(5)
+            val all30 = history.starters(30)
+            assertEquals(all30.take(5), top5)
+            assertEquals(history.continuations("今天", 30).take(5), history.continuations("今天", 5))
+            history.close()
+        } finally {
+            file.delete()
+        }
+    }
 }

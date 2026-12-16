@@ -6,7 +6,6 @@ import android.graphics.RectF
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.theme.KeyShapePaths
 import com.copydeep.deepkey.keyboard.theme.KeyboardPaints
-import com.copydeep.deepkey.keyboard.theme.KeyboardText
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import kotlin.math.max
 import kotlin.math.min
@@ -81,13 +80,7 @@ class T9PinyinBarPainter(private val paints: KeyboardPaints) {
             val label = layout.options[i]
             canvas.save()
             canvas.clipRect(max(contentLeft, left), 0f, min(contentRight, right), barHeight - divider)
-            val x = KeyboardText.inkCenteredX(
-                paints.text,
-                label,
-                left + width / 2f,
-                paints.textBounds,
-                paints.text.measureText(label),
-            )
+            val x = left + width * 0.5f + layout.inkOffsetX(i)
             canvas.drawText(label, x, baseline, paints.text)
             canvas.restore()
         }

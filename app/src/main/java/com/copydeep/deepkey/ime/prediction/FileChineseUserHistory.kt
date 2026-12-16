@@ -2,6 +2,7 @@ package com.copydeep.deepkey.ime.prediction
 
 import com.copydeep.deepkey.ime.DebouncedSaveController
 import com.copydeep.deepkey.ime.StoragePaths
+import com.copydeep.deepkey.ime.saturatingAdd
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
@@ -38,33 +39,67 @@ class FileChineseUserHistory private constructor(
         val lastUsedSec: Long,
     )
 
+    private data class DiskSnapshot(
+        val starters: List<Pair<String, Record>>,
+        val bigrams: List<PairEntry>,
+    )
+
     private val startersMap = HashMap<String, Record>()
     private val bigramsMap = HashMap<String, MutableMap<String, Record>>()
     private var clearedBeforeHydrate = false
     private val saveController = DebouncedSaveController(
         lock = this,
         delaySeconds = SAVE_DELAY_SECONDS,
-        saveLocked = ::saveLocked,
+        snapshotLocked = ::snapshotForDiskLocked,
+        writeSnapshot = ::writeDiskSnapshot,
         initiallyHydrated = initiallyHydrated,
     )
 
     @Synchronized
     override fun starters(limit: Int): List<ChineseHistoryEntry> {
         if (limit <= 0 || startersMap.isEmpty()) return emptyList()
-        return startersMap.entries
-            .sortedWith(ENTRY_COMPARATOR)
-            .take(limit)
-            .map { ChineseHistoryEntry(it.key, it.value.count) }
+        return topKEntries(startersMap, limit)
     }
 
     @Synchronized
     override fun continuations(head: String, limit: Int): List<ChineseHistoryEntry> {
         if (limit <= 0 || head.isEmpty()) return emptyList()
         val nexts = bigramsMap[head] ?: return emptyList()
-        return nexts.entries
-            .sortedWith(ENTRY_COMPARATOR)
-            .take(limit)
-            .map { ChineseHistoryEntry(it.key, it.value.count) }
+        return topKEntries(nexts, limit)
+    }
+
+    @Synchronized
+    override fun hasContinuations(head: String): Boolean =
+        head.isNotEmpty() && !bigramsMap[head].isNullOrEmpty()
+
+    /** Selects the top-[limit] entries in [ENTRY_COMPARATOR] order without sorting the full map. */
+    private fun topKEntries(
+        map: Map<String, Record>,
+        limit: Int,
+    ): List<ChineseHistoryEntry> {
+        val cap = minOf(limit, map.size)
+        val top = ArrayList<Map.Entry<String, Record>>(cap)
+        for (entry in map.entries) {
+            if (top.size == cap && ENTRY_COMPARATOR.compare(entry, top[cap - 1]) >= 0) {
+                continue
+            }
+            var pos = top.size
+            while (pos > 0 && ENTRY_COMPARATOR.compare(entry, top[pos - 1]) < 0) {
+                pos--
+            }
+            if (top.size < cap) {
+                top.add(pos, entry)
+            } else {
+                top.removeAt(cap - 1)
+                top.add(pos, entry)
+            }
+        }
+        return ArrayList<ChineseHistoryEntry>(top.size).apply {
+            for (i in 0 until top.size) {
+                val e = top[i]
+                add(ChineseHistoryEntry(e.key, e.value.count))
+            }
+        }
     }
 
     @Synchronized
@@ -73,7 +108,7 @@ class FileChineseUserHistory private constructor(
         if (!isLearnableWord(word)) return
         val now = clockSeconds()
         val prev = startersMap[word]
-        startersMap[word] = Record((prev?.count ?: 0) + 1, now)
+        startersMap[word] = Record(saturatingAdd(prev?.count ?: 0, 1), now)
         saveController.markDirtyLocked()
     }
 
@@ -84,45 +119,60 @@ class FileChineseUserHistory private constructor(
         val now = clockSeconds()
         val bucket = bigramsMap.getOrPut(previous) { HashMap() }
         val prev = bucket[next]
-        bucket[next] = Record((prev?.count ?: 0) + 1, now)
+        bucket[next] = Record(saturatingAdd(prev?.count ?: 0, 1), now)
         saveController.markDirtyLocked()
     }
 
-    @Synchronized
     fun clearAndConfirm(): Boolean {
-        startersMap.clear()
-        bigramsMap.clear()
-        clearedBeforeHydrate = true
-        return saveController.clearAndSaveLocked()
+        val prepared = synchronized(this) {
+            startersMap.clear()
+            bigramsMap.clear()
+            clearedBeforeHydrate = true
+            saveController.prepareClearLocked()
+        }
+        return saveController.commitPrepared(prepared)
     }
 
     @Synchronized
     fun snapshot(): ChineseHistorySnapshot = snapshotOf(startersMap, bigramsMap)
 
     /** Cancels any pending debounce timer and flushes once if dirty. */
-    @Synchronized
-    fun close() {
-        saveController.closeLocked()
+    fun close(async: Boolean = false) {
+        val prepared = synchronized(this) { saveController.prepareCloseLocked() }
+        saveController.flushPrepared(prepared, async = async)
     }
 
-    private fun saveLocked(): Boolean {
+    private fun snapshotForDiskLocked(): DiskSnapshot {
         prune()
         if (startersMap.isEmpty() && bigramsMap.isEmpty()) {
+            return DiskSnapshot(emptyList(), emptyList())
+        }
+        val starterList = ArrayList<Pair<String, Record>>(startersMap.size)
+        startersMap.forEach { (word, rec) ->
+            if (rec.count > 0) starterList += word to rec
+        }
+        val bigramList = ArrayList<PairEntry>()
+        bigramsMap.forEach { (previous, nexts) ->
+            nexts.forEach { (next, rec) ->
+                if (rec.count > 0) bigramList += PairEntry(previous, next, rec)
+            }
+        }
+        return DiskSnapshot(starterList, bigramList)
+    }
+
+    private fun writeDiskSnapshot(snapshot: DiskSnapshot): Boolean {
+        if (snapshot.starters.isEmpty() && snapshot.bigrams.isEmpty()) {
             return StoragePaths.deleteFileAndTemp(file)
         }
         return StoragePaths.writeAtomically(file) { writer ->
             writer.appendLine("v$SAVE_VERSION")
-            startersMap.forEach { (word, rec) ->
-                if (rec.count > 0) {
-                    writer.appendLine("S\t$word\t${rec.count}\t${rec.lastUsedSec}")
-                }
+            for ((word, rec) in snapshot.starters) {
+                writer.appendLine("S\t$word\t${rec.count}\t${rec.lastUsedSec}")
             }
-            bigramsMap.forEach { (previous, nexts) ->
-                nexts.forEach { (next, rec) ->
-                    if (rec.count > 0) {
-                        writer.appendLine("B\t$previous\t$next\t${rec.count}\t${rec.lastUsedSec}")
-                    }
-                }
+            for (entry in snapshot.bigrams) {
+                writer.appendLine(
+                    "B\t${entry.previous}\t${entry.next}\t${entry.record.count}\t${entry.record.lastUsedSec}",
+                )
             }
         }
     }
@@ -163,36 +213,38 @@ class FileChineseUserHistory private constructor(
         }
     }
 
-    @Synchronized
     private fun mergeLoaded(
         loadedStarters: Map<String, Record>,
         loadedBigrams: Map<String, Map<String, Record>>,
     ) {
-        if (!clearedBeforeHydrate && (loadedStarters.isNotEmpty() || loadedBigrams.isNotEmpty())) {
-            for ((word, rec) in loadedStarters) {
-                if (rec.count <= 0) continue
-                val existing = startersMap[word]
-                startersMap[word] = if (existing == null) {
-                    rec
-                } else {
-                    Record(existing.count + rec.count, maxOf(existing.lastUsedSec, rec.lastUsedSec))
-                }
-            }
-            for ((previous, nexts) in loadedBigrams) {
-                val target = bigramsMap.getOrPut(previous) { HashMap() }
-                for ((next, rec) in nexts) {
+        val prepared = synchronized(this) {
+            if (!clearedBeforeHydrate && (loadedStarters.isNotEmpty() || loadedBigrams.isNotEmpty())) {
+                for ((word, rec) in loadedStarters) {
                     if (rec.count <= 0) continue
-                    val existing = target[next]
-                    target[next] = if (existing == null) {
+                    val existing = startersMap[word]
+                    startersMap[word] = if (existing == null) {
                         rec
                     } else {
-                        Record(existing.count + rec.count, maxOf(existing.lastUsedSec, rec.lastUsedSec))
+                        Record(saturatingAdd(existing.count, rec.count), maxOf(existing.lastUsedSec, rec.lastUsedSec))
                     }
                 }
+                for ((previous, nexts) in loadedBigrams) {
+                    val target = bigramsMap.getOrPut(previous) { HashMap() }
+                    for ((next, rec) in nexts) {
+                        if (rec.count <= 0) continue
+                        val existing = target[next]
+                        target[next] = if (existing == null) {
+                            rec
+                        } else {
+                            Record(saturatingAdd(existing.count, rec.count), maxOf(existing.lastUsedSec, rec.lastUsedSec))
+                        }
+                    }
+                }
+                prune()
             }
-            prune()
+            saveController.markHydratedLocked()
         }
-        saveController.markHydratedLocked()
+        saveController.commitPrepared(prepared)
     }
 
     private data class PairEntry(
@@ -219,10 +271,14 @@ class FileChineseUserHistory private constructor(
             .thenBy { it.next }
 
         internal fun isLearnableWord(text: String): Boolean =
-            text.length in 1..MAX_WORD_LEN && ChinesePredictor.isPureCjk(text)
+            text.isNotEmpty() &&
+                text.codePointCount(0, text.length) in 1..MAX_WORD_LEN &&
+                ChinesePredictor.isPureCjk(text)
 
         internal fun isLearnableHead(text: String): Boolean =
-            text.length in 1..MAX_HEAD_LEN && ChinesePredictor.isPureCjk(text)
+            text.isNotEmpty() &&
+                text.codePointCount(0, text.length) in 1..MAX_HEAD_LEN &&
+                ChinesePredictor.isPureCjk(text)
 
         fun load(
             file: File,

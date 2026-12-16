@@ -46,6 +46,7 @@ internal class KeyboardStripState(
         chineseComposingActive = false
         stripOwner = StripOwner.NONE
         t9ActivePunctKeyId = null
+        preserveExpandedPanelOnNextUpdate = false
         view.t9PinyinBar.setOptions(emptyList(), -1, null)
         suggestions = emptyList()
         stripMode = if (view.inputMode.isChinese) {
@@ -62,9 +63,16 @@ internal class KeyboardStripState(
         chineseComposingActive = false
         stripOwner = StripOwner.NONE
         t9ActivePunctKeyId = null
+        preserveExpandedPanelOnNextUpdate = false
         view.t9PinyinBar.setOptions(emptyList(), -1, null)
         resetReturnKey()
         suggestions = emptyList()
+        stripMode = if (view.inputMode.isChinese) {
+            KeyboardView.StripMode.CHINESE
+        } else {
+            KeyboardView.StripMode.QUICKTYPE
+        }
+        view.candidateLayouts.invalidate()
         view.candidates.onItemsChanged(selectFirst = false, changed = true)
         view.t9LandscapePanel.onCandidatesChanged()
     }
@@ -141,6 +149,9 @@ internal class KeyboardStripState(
     }
 
     fun onCandidatePanelExpandedChanged(expanded: Boolean) {
+        if (!expanded) {
+            preserveExpandedPanelOnNextUpdate = false
+        }
         if (t9PunctuationStripActive) {
             view.listener?.onT9PunctuationPanelExpandedChanged(expanded)
         }
@@ -159,12 +170,13 @@ internal class KeyboardStripState(
             view.candidates.cancelTouch()
             view.t9PinyinBar.cancel()
             view.quickTypeFade.reset()
-            view.candidates.collapsePanel()
+            view.candidates.collapsePanel(syncStripScroll = false)
         }
         suggestionBarVisible = visible
         if (view.isLandscapeT9) {
             // Landscape T9 has no top suggestion strip; eligibility only toggles
             // left-panel content without resizing the constant 521px frame.
+            if (!visible) view.t9LandscapePanel.cancel()
             view.t9LandscapePanel.onCandidatesChanged()
             view.invalidate()
             return
@@ -212,15 +224,17 @@ internal class KeyboardStripState(
         if (stripOwner == StripOwner.KAOMOJI && mode != KeyboardView.StripMode.KAOMOJI) return
         if (stripOwner == StripOwner.T9_PUNCTUATION && mode != KeyboardView.StripMode.T9_PUNCTUATION) return
         if (mode == KeyboardView.StripMode.KAOMOJI) stripOwner = StripOwner.KAOMOJI
-        val keepPanel = preserveExpandedPanelOnNextUpdate && mode == KeyboardView.StripMode.CHINESE
-        preserveExpandedPanelOnNextUpdate = false
         val changed = stripMode != mode || suggestions != list
+        val keepPanel = preserveExpandedPanelOnNextUpdate && mode == KeyboardView.StripMode.CHINESE
+        if (changed || mode != KeyboardView.StripMode.CHINESE) {
+            preserveExpandedPanelOnNextUpdate = false
+        }
         if (changed) {
             val previousMode = stripMode
             val previousList = suggestions
             // Collapse against the old list before replacing it (unless updating
             // candidates live from a portrait T9 pinyin-bar selection).
-            if (!keepPanel) view.candidates.collapsePanel()
+            if (!keepPanel) view.candidates.collapsePanel(syncStripScroll = false)
             stripMode = mode
             suggestions = list
             view.candidateLayouts.invalidate()
@@ -233,9 +247,11 @@ internal class KeyboardStripState(
             } else {
                 view.quickTypeFade.reset()
             }
-        } else if (mode == KeyboardView.StripMode.QUICKTYPE && suggestionBarVisible) {
-            view.quickTypeFade.consumeSuppression()
+        } else {
             view.quickTypeFade.clearArm()
+            if (mode == KeyboardView.StripMode.QUICKTYPE && suggestionBarVisible) {
+                view.quickTypeFade.consumeSuppression()
+            }
         }
         view.candidates.onItemsChanged(
             selectFirst = mode == KeyboardView.StripMode.CHINESE,

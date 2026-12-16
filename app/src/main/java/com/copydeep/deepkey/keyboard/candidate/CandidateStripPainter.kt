@@ -214,7 +214,6 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             )
         }
 
-        val doubleCellPadding = 2f * metrics.strip.cellPaddingPx
         for (i in suggestions.indices) {
             val left = layout.cellLeft(i, scrollPx)
             if (left >= contentRight) break
@@ -226,13 +225,7 @@ class CandidateStripPainter(private val paints: KeyboardPaints) {
             canvas.clipRect(max(contentLeft, left), 0f, min(contentRight, right), barHeight)
             paints.text.color = theme.text
             paints.text.alpha = textAlpha
-            val x = KeyboardText.inkCenteredX(
-                paints.text,
-                label,
-                left + cellWidth / 2f,
-                paints.textBounds,
-                max(0f, cellWidth - doubleCellPadding),
-            )
+            val x = left + cellWidth * 0.5f + layout.inkOffsetX(i)
             canvas.drawText(label, x, baseline, paints.text)
             canvas.restore()
         }

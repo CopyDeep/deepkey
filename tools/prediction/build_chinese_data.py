@@ -334,11 +334,13 @@ def build_table(
 
 def write_output(entries: list[tuple[str, list[str]]]) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    with OUT_PATH.open("w", encoding="utf-8", newline="\n") as out:
+    tmp_path = OUT_PATH.with_suffix(OUT_PATH.suffix + ".tmp")
+    with tmp_path.open("w", encoding="utf-8", newline="\n") as out:
         out.write("@START\t" + "\t".join(STARTERS) + "\n")
         out.write("@COMMA\t" + "\t".join(COMMA_CONTINUATIONS) + "\n")
         for head, conts in entries:
             out.write(head + "\t" + "\t".join(conts) + "\n")
+    tmp_path.replace(OUT_PATH)
 
 
 def write_license(license_text: str) -> None:
@@ -355,7 +357,9 @@ def write_license(license_text: str) -> None:
         "The filtered derivative table in app/src/main/assets/prediction/zh_predict.tsv\n"
         "is distributed under the GNU General Public License v3.0 below.\n\n"
     )
-    LICENSE_PATH.write_text(header + license_text.lstrip(), encoding="utf-8", newline="\n")
+    tmp_path = LICENSE_PATH.with_suffix(LICENSE_PATH.suffix + ".tmp")
+    tmp_path.write_text(header + license_text.lstrip(), encoding="utf-8", newline="\n")
+    tmp_path.replace(LICENSE_PATH)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

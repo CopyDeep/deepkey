@@ -137,16 +137,19 @@ internal class KeyboardGeometryStore(
             view.t9LandscapePanel.resetForEditor()
         }
         recomputeMetrics(rebuildKeys = true)
-        if (orientationChanged &&
-            isLandscapeT9Grid &&
-            view.t9PinyinBar.selectedIndex in view.t9PinyinBar.options.indices
-        ) {
-            view.t9LandscapePanel.onPinyinOptionsChanged(
-                optionsChanged = false,
-                selectedIndex = view.t9PinyinBar.selectedIndex,
-                optionCount = view.t9PinyinBar.options.size,
-                panel = t9Metrics?.landscapePanel,
-            )
+        if (orientationChanged) {
+            if (isPortraitT9Grid) {
+                view.t9PinyinBar.onMetricsChanged(t9Metrics, resetScroll = true)
+            } else if (isLandscapeT9Grid &&
+                view.t9PinyinBar.selectedIndex in view.t9PinyinBar.options.indices
+            ) {
+                view.t9LandscapePanel.onPinyinOptionsChanged(
+                    optionsChanged = false,
+                    selectedIndex = view.t9PinyinBar.selectedIndex,
+                    optionCount = view.t9PinyinBar.options.size,
+                    panel = t9Metrics?.landscapePanel,
+                )
+            }
         }
         refreshFullPageLayouts()
         if (emojiAnchor != null) view.emojiPage.onLayoutChanged(emojiAnchor)
@@ -161,8 +164,11 @@ internal class KeyboardGeometryStore(
             isLandscapeT9 -> T9Metrics.computeLandscape(environment, metrics)
             else -> null
         }
-        view.t9PinyinBar.invalidateLayout()
-        view.t9LandscapePanel.invalidateLayout()
+        view.t9PinyinBar.onMetricsChanged(t9Metrics)
+        view.t9LandscapePanel.onMetricsChanged(
+            panel = t9Metrics?.landscapePanel,
+            pinyinOptionCount = view.t9PinyinBar.options.size,
+        )
         view.candidateLayouts.invalidate()
         view.candidates.onMetricsChanged()
         if (rebuildKeys) rebuildKeys()
@@ -272,16 +278,6 @@ internal class KeyboardGeometryStore(
         val rawDensity = res.displayMetrics.density
         val currentDensity = if (rawDensity.isFinite() && rawDensity > 0f) rawDensity else 1f
         if (currentDensity != environment.density) return false
-        val (displayWidth, displayHeight) = KeyboardEnvironment.readDisplaySize(
-            view.context,
-            res.displayMetrics,
-        )
-        if (displayWidth != environment.displayWidthPx || displayHeight != environment.displayHeightPx) {
-            return false
-        }
-        if (KeyboardEnvironment.isButtonNavigation(view.context) != environment.isButtonNavigation) {
-            return false
-        }
         return when (res.configuration.orientation) {
             Configuration.ORIENTATION_LANDSCAPE -> environment.isLandscape
             Configuration.ORIENTATION_PORTRAIT -> !environment.isLandscape

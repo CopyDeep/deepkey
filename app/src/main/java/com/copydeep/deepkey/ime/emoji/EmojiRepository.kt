@@ -52,8 +52,8 @@ data class EmojiSection(
 data class EmojiData(
     val sections: List<EmojiSection>,
 ) {
-    val emoji: List<String> = sections.flatMap { it.emoji }
-    val size: Int get() = emoji.size
+    val emoji: List<String> by lazy(LazyThreadSafetyMode.NONE) { sections.flatMap { it.emoji } }
+    val size: Int get() = sections.sumOf { it.emoji.size }
 
     companion object {
         val Empty = EmojiData(emptyList())
@@ -102,10 +102,10 @@ object EmojiRepository {
             textSize = 64f
         }
         val wholeSequence = all.filter { (_, glyph) -> paint.hasGlyph(glyph) }
-        // A ZWJ/flag sequence can be reported as unsupported even though the
-        // font renders its parts. Keep the full list unless the filter is
-        // clearly rejecting the whole asset.
-        val usable = if (wholeSequence.size >= all.size * 0.85f) {
+        // Keep exact whole-sequence filtering even on older Android fonts (API 28–30
+        // typically cover ~65–80% of Unicode 17.0); only fall back to lead-codepoint
+        // probing when the font appears broken and rejects almost the entire catalog.
+        val usable = if (wholeSequence.size >= all.size * 0.25f) {
             wholeSequence
         } else {
             all.filter { (_, glyph) ->

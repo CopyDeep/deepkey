@@ -37,6 +37,10 @@ internal class KeyboardCanvasRenderer(
     fun clipboardViewerMaxScrollPx(text: String, layout: ClipboardPageLayout): Float =
         clipboardPainter.viewerMaxScrollPx(text, view.metrics.emojiPage, layout)
 
+    fun clearClipboardCaches() {
+        clipboardPainter.clearCaches()
+    }
+
     fun draw(canvas: Canvas) {
         when (view.activePage) {
             KeyboardPage.EMOJI -> {

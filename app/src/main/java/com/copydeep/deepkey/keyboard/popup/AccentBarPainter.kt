@@ -35,12 +35,18 @@ internal class AccentBarPainter(
         textAlign = Paint.Align.RIGHT
     }
 
-    private val path = Path()
+    private val keyShadowPath = Path()
+    private val ambientPath = Path()
+    private val fullPath = Path()
     private val pillPath = Path()
     private val textBounds = Rect()
     private val fontMetrics = Paint.FontMetrics()
     private val typefaceRegular: Typeface = SystemTypefaces.regular
     private val typefaceMedium: Typeface = SystemTypefaces.medium
+    private var cachedGeometry: AccentGeometry? = null
+    private var cachedCapCornerExtent = -1f
+    private var cachedCapShadowOffset = -1f
+    private var cachedAmbientCutoff = -1f
 
     fun draw(
         canvas: Canvas,
@@ -58,20 +64,27 @@ internal class AccentBarPainter(
         val keyLeft = (geometry.keyCenterInBar - geometry.keyWidth / 2f).coerceIn(0f, geometry.barWidth)
         val keyRight = (geometry.keyCenterInBar + geometry.keyWidth / 2f).coerceIn(keyLeft, geometry.barWidth)
 
-        shadows.drawAnchoredSurface(
-            canvas = canvas,
-            keyLeft = keyLeft,
-            keyTop = keyTop,
-            keyRight = keyRight,
-            keyBottom = keyBottom,
-            cap = cap,
-            elevation = appearance.elevation,
-            theme = theme,
-            path = path,
-            fillPaint = fillPaint,
-        ) { targetPath, bottomOverride ->
+        val ambientCutoff = shadows.ambientCutoffY(keyTop, keyBottom, appearance.elevation)
+        if (cachedGeometry != geometry ||
+            cachedCapCornerExtent != cap.cornerExtentPx ||
+            cachedCapShadowOffset != cap.shadowOffsetPx ||
+            cachedAmbientCutoff != ambientCutoff
+        ) {
+            cachedGeometry = geometry
+            cachedCapCornerExtent = cap.cornerExtentPx
+            cachedCapShadowOffset = cap.shadowOffsetPx
+            cachedAmbientCutoff = ambientCutoff
+            KeyShapePaths.buildSquircleRect(
+                path = keyShadowPath,
+                left = keyLeft,
+                top = keyTop + cap.shadowOffsetPx,
+                right = keyRight,
+                bottom = keyBottom + cap.shadowOffsetPx,
+                cornerExtent = cap.cornerExtentPx,
+                control = cap.cornerControl,
+            )
             KeyShapePaths.buildAccentBarPath(
-                path = targetPath,
+                path = ambientPath,
                 width = geometry.barWidth,
                 bodyHeight = geometry.bodyHeight,
                 taperHeight = geometry.taperHeight,
@@ -82,9 +95,29 @@ internal class AccentBarPainter(
                 flatRight = geometry.flatRight,
                 cap = cap,
                 accent = accent,
-                bottomOverride = bottomOverride,
+                bottomOverride = ambientCutoff,
+            )
+            KeyShapePaths.buildAccentBarPath(
+                path = fullPath,
+                width = geometry.barWidth,
+                bodyHeight = geometry.bodyHeight,
+                taperHeight = geometry.taperHeight,
+                keyHeight = geometry.keyHeight,
+                keyLeft = keyLeft,
+                keyRight = keyRight,
+                flatLeft = geometry.flatLeft,
+                flatRight = geometry.flatRight,
+                cap = cap,
+                accent = accent,
+                bottomOverride = null,
             )
         }
+        shadows.ensure(theme, appearance.elevation)
+        fillPaint.color = theme.popupKeyShadow
+        fillPaint.alpha = 255
+        canvas.drawPath(keyShadowPath, fillPaint)
+        shadows.drawAmbient(canvas, ambientPath)
+        shadows.drawContact(canvas, fullPath)
 
         // Highlight pill and shared-baseline candidate glyphs.
         val hlTop = accent.highlightTopInsetPx.coerceIn(0f, geometry.bodyHeight)

@@ -46,8 +46,14 @@ class KeyPainter(
         theme: KeyboardTheme,
         state: KeyRenderState,
     ) {
-        for (item in keys) {
-            drawKey(canvas, item, metrics, theme, state)
+        val t9 = if (state.isT9Grid) state.t9Metrics else null
+        val charBaseSize = t9?.digitFontSizePx ?: metrics.fontSizePx
+        paints.text.typeface = paints.typefaceRegular
+        paints.text.textSize = charBaseSize
+        paints.text.getFontMetrics(paints.fontMetrics)
+        val charBaselineOffset = -(paints.fontMetrics.ascent + paints.fontMetrics.descent) * 0.5f
+        for (i in keys.indices) {
+            drawKey(canvas, keys[i], metrics, theme, state, charBaselineOffset)
         }
     }
 
@@ -57,6 +63,7 @@ class KeyPainter(
         metrics: KeyboardMetrics,
         theme: KeyboardTheme,
         state: KeyRenderState,
+        charBaselineOffset: Float,
     ) {
         val key = item.key
         val modifier = key.modifierCap ?: KeyLabels.isModifier(key.type)
@@ -103,7 +110,7 @@ class KeyPainter(
             shadowAlpha = shadowAlpha,
         )
 
-        drawKeyContent(canvas, item, activeShift, pressedNow, drawColor, metrics, theme, state)
+        drawKeyContent(canvas, item, activeShift, pressedNow, drawColor, metrics, theme, state, charBaselineOffset)
     }
 
     private fun drawKeyContent(
@@ -115,6 +122,7 @@ class KeyPainter(
         metrics: KeyboardMetrics,
         theme: KeyboardTheme,
         state: KeyRenderState,
+        charBaselineOffset: Float,
     ) {
         val key = item.key
         if (state.t9BlankKeyId == key.id) return
@@ -153,6 +161,7 @@ class KeyPainter(
                     fontMetrics = paints.fontMetrics,
                     verticalAlignment = KeyboardGlyphs.VerticalAlignment.INK_FOR_SCALED,
                     maxMultiCharWidth = max(0f, rect.width() - metrics.appearance.cap.labelInsetPx * 2f),
+                    sharedBaseline = rect.centerY() + charBaselineOffset,
                 )
             }
 

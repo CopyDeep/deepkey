@@ -17,6 +17,13 @@ import kotlin.math.sin
  */
 object EmojiCategoryIcons {
 
+    private val PENTAGON_COS = FloatArray(5) { i ->
+        cos(-PI / 2.0 + i * 2.0 * PI / 5.0).toFloat()
+    }
+    private val PENTAGON_SIN = FloatArray(5) { i ->
+        sin(-PI / 2.0 + i * 2.0 * PI / 5.0).toFloat()
+    }
+
     fun draw(
         canvas: Canvas,
         category: EmojiCategory,
@@ -215,18 +222,16 @@ object EmojiCategoryIcons {
 
         path.reset()
         for (i in 0 until 5) {
-            val angle = -PI / 2.0 + i * 2.0 * PI / 5.0
-            val px = cx + (innerR * cos(angle)).toFloat()
-            val py = cy + (innerR * sin(angle)).toFloat()
+            val px = cx + innerR * PENTAGON_COS[i]
+            val py = cy + innerR * PENTAGON_SIN[i]
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
         path.close()
         canvas.drawPath(path, paint)
 
         for (i in 0 until 5) {
-            val angle = -PI / 2.0 + i * 2.0 * PI / 5.0
-            val cosA = cos(angle).toFloat()
-            val sinA = sin(angle).toFloat()
+            val cosA = PENTAGON_COS[i]
+            val sinA = PENTAGON_SIN[i]
             canvas.drawLine(
                 cx + innerR * cosA,
                 cy + innerR * sinA,

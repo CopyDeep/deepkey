@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.StatFs
 import android.util.Log
 import com.copydeep.deepkey.ime.StoragePaths
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -37,15 +38,21 @@ internal object RimeAssets {
     private const val STAGING_NAME = "shared.new"
     private const val MARKER_PREFIX = "shared-"
     private const val LEGACY_MARKER_PREFIX = "deployed-"
-    private val REQUIRED_FILES = listOf(
-        "build/rime_ice.table.bin",
-        "build/rime_ice.schema.yaml",
-        "build/t9.prism.bin",
-        "build/t9.schema.yaml",
-        "build/default.yaml",
-        "opencc/emoji.json",
-        "en_dicts/cn_en.txt",
-    )
+    private val REQUIRED_FILES = buildList {
+        add("build/rime_ice.table.bin")
+        add("build/rime_ice.reverse.bin")
+        add("build/default.yaml")
+        for (schema in ChineseSchema.entries) {
+            for (fuzzy in listOf(true, false)) {
+                val id = schema.resolveSchemaId(fuzzy)
+                add("build/$id.prism.bin")
+                add("build/$id.schema.yaml")
+            }
+        }
+        add("opencc/emoji.json")
+        add("opencc/emoji.txt")
+        add("en_dicts/cn_en.txt")
+    }
     private val ASSET_VERSION_REGEX = Regex("[A-Za-z0-9._-]+")
     private val SHA256_REGEX = Regex("[0-9a-f]{64}")
     private const val SPACE_MARGIN_BYTES = 16L * 1024 * 1024
@@ -153,6 +160,8 @@ internal object RimeAssets {
             return Error.VERSION_MISMATCH
         }
         if (isInstalled(app, manifest)) {
+            val root = rootDir(app)
+            cleanupLeftovers(root)
             verifiedInProcess = true
             return null
         }
@@ -243,7 +252,9 @@ internal object RimeAssets {
                     runCatching { if (!shared.exists() && backup.exists()) move(backup, shared) }
                     throw error
                 }
-                backup.deleteRecursively()
+                if (!backup.deleteRecursively() && backup.exists()) {
+                    Log.w(TAG, "could not remove previous rime backup ${backup.path}")
+                }
             } else {
                 move(staging, shared)
             }
@@ -287,7 +298,7 @@ internal object RimeAssets {
                         output.mkdirs()
                     } else {
                         output.parentFile?.mkdirs()
-                        FileOutputStream(output).use { stream ->
+                        BufferedOutputStream(FileOutputStream(output), BUFFER_SIZE).use { stream ->
                             while (true) {
                                 val count = zip.read(buffer)
                                 if (count < 0) break
@@ -332,6 +343,17 @@ internal object RimeAssets {
             if (name.startsWith(MARKER_PREFIX) || name.startsWith(LEGACY_MARKER_PREFIX)) {
                 file.delete()
             }
+        }
+    }
+
+    private fun cleanupLeftovers(root: File) {
+        val backup = File(root, BACKUP_NAME)
+        if (backup.exists() && !backup.deleteRecursively()) {
+            Log.w(TAG, "could not remove leftover rime backup ${backup.path}")
+        }
+        val staging = File(root, STAGING_NAME)
+        if (staging.exists()) {
+            staging.deleteRecursively()
         }
     }
 

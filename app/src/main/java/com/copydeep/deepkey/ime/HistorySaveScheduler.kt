@@ -40,19 +40,31 @@ internal object HistorySaveScheduler {
 
 /**
  * Shared debounced-save state machine for local history stores
- * ([FrequencyHistoryStore], [ClipboardHistoryStore], [FileUserHistory]).
+ * ([FrequencyHistoryStore], [ClipboardHistoryStore], [FileUserHistory],
+ * [FileChineseUserHistory]).
  *
- * All `*Locked` methods must be called while holding [lock]; the scheduled
- * flush callback acquires [lock] before invoking [saveLocked].
+ * Snapshots are captured under [lock] in microseconds and serialized/written
+ * outside [lock] under an internal I/O lock so background disk writes never
+ * block main-thread typing or lookups. A monotonic generation counter drops
+ * any stale snapshot that loses a race against a newer write (e.g. clear).
  */
-internal class DebouncedSaveController(
+internal class DebouncedSaveController<S>(
     private val lock: Any,
     private val delaySeconds: Long,
-    private val saveLocked: () -> Boolean,
+    private val snapshotLocked: () -> S,
+    private val writeSnapshot: (S) -> Boolean,
     initiallyHydrated: Boolean = true,
 ) {
+    internal class PreparedWrite<S>(
+        val snapshot: S,
+        val generation: Long,
+    )
+
+    private val ioLock = Any()
     private var pendingSave: ScheduledFuture<*>? = null
     private var dirty = false
+    private var enqueuedGeneration = 0L
+    private var lastWrittenGeneration = 0L
 
     var isHydrated: Boolean = initiallyHydrated
         private set
@@ -69,39 +81,80 @@ internal class DebouncedSaveController(
     }
 
     /**
-     * Marks async hydration complete. If mutations arrived before hydration
-     * finished, flushes immediately when already closed (on the loader thread)
+     * Marks async hydration complete. Returns a [PreparedWrite] to flush
+     * outside [lock] if the store was already closed with pending mutations,
      * or schedules the normal debounced write while open.
      */
-    fun markHydratedLocked() {
-        if (isHydrated) return
+    fun markHydratedLocked(): PreparedWrite<S>? {
+        if (isHydrated) return null
         isHydrated = true
-        if (!dirty) return
+        if (!dirty) return null
         if (isClosed) {
-            dirty = false
-            saveLocked()
-        } else if (pendingSave == null) {
+            return takeSnapshotLocked()
+        }
+        if (pendingSave == null) {
             pendingSave = HistorySaveScheduler.schedule(delaySeconds) {
                 flushIfDirty()
             }
         }
+        return null
     }
 
-    fun clearAndSaveLocked(): Boolean {
+    /** Prepares an immediate write after clearing the in-memory store; call [commitPrepared] outside [lock]. */
+    fun prepareClearLocked(): PreparedWrite<S> {
         isHydrated = true
         cancelPendingLocked()
-        dirty = false
-        return saveLocked()
+        return takeSnapshotLocked()
     }
 
-    fun closeLocked() {
-        if (isClosed) return
+    /** Marks the store closed and returns any dirty snapshot to flush outside [lock]. */
+    fun prepareCloseLocked(): PreparedWrite<S>? {
+        if (isClosed) return null
         isClosed = true
         cancelPendingLocked()
-        if (dirty && isHydrated) {
-            dirty = false
-            saveLocked()
+        return if (dirty && isHydrated) takeSnapshotLocked() else null
+    }
+
+    /**
+     * Executes a [PreparedWrite] outside [lock]. Safe to call from any thread;
+     * stale snapshots superseded by a newer generation are skipped cleanly.
+     */
+    fun commitPrepared(prepared: PreparedWrite<S>?): Boolean {
+        if (prepared == null) return true
+        val saved = synchronized(ioLock) {
+            if (prepared.generation <= lastWrittenGeneration) {
+                return true
+            }
+            val ok = writeSnapshot(prepared.snapshot)
+            if (ok) {
+                lastWrittenGeneration = prepared.generation
+            }
+            ok
         }
+        if (!saved) {
+            synchronized(lock) {
+                if (enqueuedGeneration == prepared.generation) {
+                    dirty = true
+                }
+            }
+        }
+        return saved
+    }
+
+    /** Flushes a [PreparedWrite] either on [HistorySaveScheduler] or synchronously on the caller thread. */
+    fun flushPrepared(prepared: PreparedWrite<S>?, async: Boolean) {
+        if (prepared == null) return
+        if (async) {
+            HistorySaveScheduler.execute { commitPrepared(prepared) }
+        } else {
+            commitPrepared(prepared)
+        }
+    }
+
+    private fun takeSnapshotLocked(): PreparedWrite<S> {
+        dirty = false
+        val gen = ++enqueuedGeneration
+        return PreparedWrite(snapshotLocked(), gen)
     }
 
     private fun cancelPendingLocked() {
@@ -110,11 +163,17 @@ internal class DebouncedSaveController(
     }
 
     private fun flushIfDirty() {
-        synchronized(lock) {
+        val prepared = synchronized(lock) {
             pendingSave = null
             if (!dirty || !isHydrated) return
-            dirty = false
-            saveLocked()
+            takeSnapshotLocked()
         }
+        commitPrepared(prepared)
     }
+}
+
+/** Adds positive [delta] to [current] without overflowing past [Int.MAX_VALUE]. */
+internal fun saturatingAdd(current: Int, delta: Int): Int {
+    if (delta <= 0) return current
+    return if (current > Int.MAX_VALUE - delta) Int.MAX_VALUE else current + delta
 }

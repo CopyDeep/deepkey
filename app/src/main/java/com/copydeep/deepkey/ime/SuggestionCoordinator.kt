@@ -8,7 +8,6 @@ import com.copydeep.deepkey.ime.prediction.ChinesePredictor
 import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeyboardView
-import com.copydeep.deepkey.keyboard.Plane
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
 import com.copydeep.deepkey.keyboard.tuning.InputTuning
 
@@ -17,24 +16,102 @@ import com.copydeep.deepkey.keyboard.tuning.InputTuning
  * auto-capitalization in sync with the editor. The service forwards lifecycle
  * and input events; this coordinator owns the field/suggestion rules.
  */
-class SuggestionCoordinator(
-    private val viewProvider: () -> KeyboardView?,
+class SuggestionCoordinator private constructor(
+    private val targetProvider: () -> Target?,
     private val sessionProvider: () -> InputSession?,
     private val editorInfoProvider: () -> EditorInfo?,
     private val inputModeProvider: () -> InputMode,
     private val connectionProvider: () -> InputConnection?,
-    private val inputTuning: InputTuning = InputTuning(),
-    private val chinesePredictorProvider: () -> ChinesePredictor? = { null },
+    private val inputTuning: InputTuning,
+    private val chinesePredictorProvider: () -> ChinesePredictor?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) {
+
+    internal interface Target {
+        val isEmojiPageActive: Boolean
+        val isClipboardPageActive: Boolean
+        val isTrackpadActive: Boolean
+        val isDeleteRepeating: Boolean
+        val shiftState: ShiftState
+        fun isChineseInputState(): Boolean
+        fun showsChinesePredictions(): Boolean
+        fun setSuggestionBarVisible(visible: Boolean)
+        fun setAutoCaps(on: Boolean)
+        fun setChineseComposing(active: Boolean)
+        fun setReturnKey(label: String, active: Boolean)
+        fun setT9PinyinOptions(options: List<String>, selectedIndex: Int)
+        fun setChineseCandidates(list: List<String>)
+        fun setChinesePredictions(list: List<String>)
+        fun setSuggestions(list: List<String>)
+    }
+
+    private class KeyboardViewTarget(private val view: KeyboardView) : Target {
+        override val isEmojiPageActive: Boolean get() = view.isEmojiPageActive
+        override val isClipboardPageActive: Boolean get() = view.isClipboardPageActive
+        override val isTrackpadActive: Boolean get() = view.isTrackpadActive
+        override val isDeleteRepeating: Boolean get() = view.isDeleteRepeating
+        override val shiftState: ShiftState get() = view.shiftState
+        override fun isChineseInputState(): Boolean = view.isChineseInputState()
+        override fun showsChinesePredictions(): Boolean = view.showsChinesePredictions()
+        override fun setSuggestionBarVisible(visible: Boolean) = view.setSuggestionBarVisible(visible)
+        override fun setAutoCaps(on: Boolean) = view.setAutoCaps(on)
+        override fun setChineseComposing(active: Boolean) = view.setChineseComposing(active)
+        override fun setReturnKey(label: String, active: Boolean) = view.setReturnKey(label, active)
+        override fun setT9PinyinOptions(options: List<String>, selectedIndex: Int) =
+            view.setT9PinyinOptions(options, selectedIndex)
+        override fun setChineseCandidates(list: List<String>) = view.setChineseCandidates(list)
+        override fun setChinesePredictions(list: List<String>) = view.setChinesePredictions(list)
+        override fun setSuggestions(list: List<String>) = view.setSuggestions(list)
+    }
+
+    constructor(
+        viewProvider: () -> KeyboardView?,
+        sessionProvider: () -> InputSession?,
+        editorInfoProvider: () -> EditorInfo?,
+        inputModeProvider: () -> InputMode,
+        connectionProvider: () -> InputConnection?,
+        inputTuning: InputTuning = InputTuning(),
+        chinesePredictorProvider: () -> ChinesePredictor? = { null },
+    ) : this(
+        targetProvider = { viewProvider()?.let(::KeyboardViewTarget) },
+        sessionProvider = sessionProvider,
+        editorInfoProvider = editorInfoProvider,
+        inputModeProvider = inputModeProvider,
+        connectionProvider = connectionProvider,
+        inputTuning = inputTuning,
+        chinesePredictorProvider = chinesePredictorProvider,
+        marker = Unit,
+    )
+
+    internal companion object {
+        fun forTarget(
+            targetProvider: () -> Target?,
+            sessionProvider: () -> InputSession?,
+            editorInfoProvider: () -> EditorInfo?,
+            inputModeProvider: () -> InputMode,
+            connectionProvider: () -> InputConnection?,
+            inputTuning: InputTuning = InputTuning(),
+            chinesePredictorProvider: () -> ChinesePredictor? = { null },
+        ): SuggestionCoordinator = SuggestionCoordinator(
+            targetProvider = targetProvider,
+            sessionProvider = sessionProvider,
+            editorInfoProvider = editorInfoProvider,
+            inputModeProvider = inputModeProvider,
+            connectionProvider = connectionProvider,
+            inputTuning = inputTuning,
+            chinesePredictorProvider = chinesePredictorProvider,
+            marker = Unit,
+        )
+    }
 
     fun onEditorInfoChanged(info: EditorInfo) {
         sessionProvider()?.updateEditorPolicy(info)
-        val view = viewProvider() ?: return
+        val view = targetProvider() ?: return
         view.setSuggestionBarVisible(isSuggestionBarEligible(info))
     }
 
     fun refresh(refreshAutoCaps: Boolean = true) {
-        val view = viewProvider() ?: return
+        val view = targetProvider() ?: return
         // A full-page picker (emoji or clipboard) owns the whole keyboard;
         // update the strip/Return key again when the page closes.
         if (view.isEmojiPageActive || view.isClipboardPageActive) return
@@ -168,7 +245,7 @@ class SuggestionCoordinator(
         view.setSuggestions(session.suggestions.map { it.label })
     }
 
-    private fun updateReturnKey(info: EditorInfo?, view: KeyboardView) {
+    private fun updateReturnKey(info: EditorInfo?, view: Target) {
         val chinese = inputModeProvider().isChinese
         val state = ReturnKey.resolve(info, chinese = chinese)
         view.setReturnKey(state.label, state.active)

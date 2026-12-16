@@ -166,11 +166,13 @@ private class ClipboardMenuView(context: Context) : View(context) {
  * Non-touchable [OverlayPopupWindow] wrapper for the horizontal clipboard card
  * context menu; [ClipboardPageController] owns all touch routing and selection.
  */
-internal class ClipboardMenuPopup(host: View) {
+internal class ClipboardMenuPopup(private val host: View) {
 
     private val contentView = ClipboardMenuView(host.context)
     private val overlay = OverlayPopupWindow(host, contentView, TAG)
     private var placement: ClipboardMenuPlacement? = null
+
+    val isShowing: Boolean get() = overlay.isShowing
 
     fun show(
         cardBounds: CellBounds,
@@ -208,6 +210,9 @@ internal class ClipboardMenuPopup(host: View) {
             selected = -1,
         )
         overlay.show(frame)
+        if (host.isAttachedToWindow && !overlay.isShowing) {
+            placement = null
+        }
         return resolved
     }
 

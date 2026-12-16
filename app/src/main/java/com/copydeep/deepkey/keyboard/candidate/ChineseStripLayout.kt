@@ -18,8 +18,17 @@ class ChineseStripLayout(
     private val viewportWidthPx: Float,
     measurer: TextMeasurer,
 ) {
-    private val widths = FloatArray(labels.size) {
-        measurer.measure(labels[it]) + 2f * strip.cellPaddingPx
+    private val widths = FloatArray(labels.size)
+    private val inkOffsets = FloatArray(labels.size)
+
+    init {
+        val doublePad = 2f * strip.cellPaddingPx
+        for (i in labels.indices) {
+            val label = labels[i]
+            val measured = measurer.measure(label)
+            widths[i] = measured + doublePad
+            inkOffsets[i] = measurer.inkCenterOffsetX(label, measured)
+        }
     }
 
     private val gap = strip.gapPx
@@ -45,6 +54,8 @@ class ChineseStripLayout(
     val maxScrollPx: Float = max(0f, contentWidthPx - viewportWidthPx)
 
     fun cellWidth(index: Int): Float = widths[index]
+
+    fun inkOffsetX(index: Int): Float = inkOffsets[index]
 
     fun cellLeft(index: Int, scrollPx: Float): Float =
         contentLeftPx + leftInset + offsets[index] - scrollPx

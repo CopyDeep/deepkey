@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.copydeep.deepkey.R
+import com.copydeep.deepkey.ime.GraphemeText
 import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
 import com.copydeep.deepkey.ui.chrome.FlowChipLayout
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
@@ -27,6 +28,7 @@ internal fun Context.dpF(value: Float): Float = value * resources.displayMetrics
 internal object PersonalDataDetailViews {
 
     private const val EMOJI_GRID_COLUMNS = 5
+    private const val MAX_CLIPBOARD_CARD_PREVIEW_CHARS = 512
 
     fun addEmptyStateCard(
         container: LinearLayout,
@@ -344,7 +346,13 @@ internal object PersonalDataDetailViews {
 
         card.addView(headerRow)
 
-        val bodyText = entry.text.trim().ifEmpty { entry.text }
+        val rawBody = entry.text.trim().ifEmpty { entry.text }
+        val bodyText = if (rawBody.length > MAX_CLIPBOARD_CARD_PREVIEW_CHARS) {
+            val end = GraphemeText.floorClusterBoundary(rawBody, MAX_CLIPBOARD_CARD_PREVIEW_CHARS)
+            if (end > 0) "${rawBody.substring(0, end)}…" else "…"
+        } else {
+            rawBody
+        }
         card.addView(
             TextView(context).apply {
                 text = bodyText

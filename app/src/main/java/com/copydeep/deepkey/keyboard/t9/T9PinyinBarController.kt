@@ -56,8 +56,24 @@ internal class T9PinyinBarController(
         invalidate()
     }
 
-    fun invalidateLayout() {
+    fun onMetricsChanged(t9Metrics: T9Metrics?, resetScroll: Boolean = false) {
         cachedLayout = null
+        if (resetScroll) {
+            scrollPx = 0f
+            pointerId = -1
+            pressedIndex = -1
+            scrolled = false
+        }
+        if (t9Metrics == null || options.isEmpty()) {
+            scrollPx = 0f
+            return
+        }
+        val layout = layoutFor(t9Metrics)
+        scrollPx = if (resetScroll && selectedIndex in options.indices) {
+            layout.scrollToEnsureVisible(selectedIndex, 0f)
+        } else {
+            scrollPx.coerceIn(0f, layout.maxScrollPx)
+        }
     }
 
     fun cancel() {
@@ -81,6 +97,7 @@ internal class T9PinyinBarController(
             minCellWidthPx = t9Metrics.pinyinBarMinCellWidthPx,
             gapPx = t9Metrics.pinyinBarGapPx,
             measurer = { paints.text.measureText(it) },
+            inkOffsetMeasurer = paints.textMeasurer::inkCenterOffsetX,
         ).also { cachedLayout = it }
     }
 
@@ -94,7 +111,7 @@ internal class T9PinyinBarController(
         if (barHeight <= 0f) return false
         val idx = event.actionIndex
         val y = event.getY(idx)
-        if (y >= barHeight) return false
+        if (y < 0f || y >= barHeight) return false
         if (options.isEmpty() || pointerId >= 0) return true
         val x = event.getX(idx)
         val layout = layoutFor(t9Metrics)

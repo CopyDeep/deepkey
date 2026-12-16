@@ -349,4 +349,65 @@ class EnglishPredictorTest {
         assertEquals(listOf("“ok”", "OK"), lowerOk.map { it.label })
         assertEquals(listOf("“OK”"), predictor.suggest("OK").map { it.label })
     }
+
+    @Test
+    fun digitBearingPreviousWordIsDroppedFromBigramLearning() {
+        val recorded = mutableListOf<Pair<String?, String>>()
+        val predictor = predictor(recordingHistory(recorded))
+
+        predictor.recordWordBefore("123456 hello")
+        predictor.recordCommitted("world", "987654")
+        predictor.recordWordBefore("hello' world")
+
+        assertEquals(
+            listOf(
+                null to "hello",
+                null to "world",
+                "hello" to "world",
+            ),
+            recorded,
+        )
+    }
+
+    @Test
+    fun curlyApostropheNormalizesForCompletionsPredictionsAndLearning() {
+        val lexicon = AssetLexicon.fromEntries(
+            words = listOf(WordEntry("don't", 3000L, "don't")),
+            bigrams = mapOf("don't" to listOf(WordEntry("know", 1000L, "know"))),
+        )
+        val recorded = mutableListOf<Pair<String?, String>>()
+        val predictor = EnglishPredictor(lexicon, recordingHistory(recorded), prior = { 1.0 })
+
+        val completions = predictor.suggest("don’")
+        assertEquals(listOf("“don’”", "don't"), completions.map { it.label })
+
+        val next = predictor.suggest("don’t ")
+        assertEquals("know", next.first().label)
+
+        predictor.recordWordBefore("don’t know")
+        assertEquals(listOf("don't" to "know"), recorded)
+    }
+
+    @Test
+    fun previousWordStopsAtCjkEmojiAndNonWhitespacePunctuation() {
+        val recorded = mutableListOf<Pair<String?, String>>()
+        val predictor = predictor(recordingHistory(recorded))
+
+        predictor.recordWordBefore("hello你好 world")
+        predictor.recordWordBefore("hello, world")
+        predictor.recordWordBefore("hello😀 world")
+        predictor.recordWordBefore("hello) world")
+
+        assertEquals(
+            listOf(
+                null to "world",
+                null to "world",
+                null to "world",
+                null to "world",
+            ),
+            recorded,
+        )
+        // Must not predict "there" (the continuation of "hello") across a comma.
+        assertTrue(predictor.suggest("hello, ").none { it.label == "there" })
+    }
 }

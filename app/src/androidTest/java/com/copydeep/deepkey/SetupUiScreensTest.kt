@@ -24,7 +24,6 @@ import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
 import com.copydeep.deepkey.ui.chrome.AppLanguageManager
 import com.copydeep.deepkey.ui.chrome.AuthorInfoDialog
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
-import com.copydeep.deepkey.ui.chrome.KeyboardFeedbackDialog
 import com.copydeep.deepkey.ui.chrome.KeyboardLanguagesDialog
 import com.copydeep.deepkey.ui.data.PersonalDataDetailDialog
 import com.copydeep.deepkey.ui.data.PersonalDataFormatter
@@ -71,28 +70,24 @@ class SetupUiScreensTest {
                     assertNotNull(activity.findViewById<View>(R.id.open_source_credits))
                     assertNotNull(activity.findViewById<View>(R.id.enable_keyboard))
                     val keyboardsRow = activity.findViewById<View>(R.id.open_keyboards)
-                    val feedbackRow = activity.findViewById<View>(R.id.open_keyboard_feedback)
                     val keyboardRow = activity.findViewById<View>(R.id.open_keyboard_settings)
                     val languageRow = activity.findViewById<View>(R.id.open_app_language)
                     val dataRow = activity.findViewById<View>(R.id.open_personal_data)
                     assertNotNull(keyboardsRow)
-                    assertNotNull(feedbackRow)
                     assertNotNull(keyboardRow)
                     assertNotNull(languageRow)
                     assertNotNull(dataRow)
                     assertNotNull(activity.findViewById<TextView>(R.id.keyboards_summary))
-                    assertNotNull(activity.findViewById<TextView>(R.id.keyboard_feedback_summary))
+                    assertNotNull(activity.findViewById<TextView>(R.id.keyboard_settings_summary))
                     assertNotNull(activity.findViewById<TextView>(R.id.personal_data_summary))
                     assertNotNull(activity.findViewById<TextView>(R.id.app_language_value))
 
                     val settingsCard = languageRow.parent as ViewGroup
                     assertEquals(settingsCard, keyboardsRow.parent)
-                    assertEquals(settingsCard, feedbackRow.parent)
                     assertEquals(settingsCard, keyboardRow.parent)
                     assertEquals(settingsCard, dataRow.parent)
                     assertTrue(settingsCard.indexOfChild(languageRow) < settingsCard.indexOfChild(keyboardsRow))
-                    assertTrue(settingsCard.indexOfChild(keyboardsRow) < settingsCard.indexOfChild(feedbackRow))
-                    assertTrue(settingsCard.indexOfChild(feedbackRow) < settingsCard.indexOfChild(keyboardRow))
+                    assertTrue(settingsCard.indexOfChild(keyboardsRow) < settingsCard.indexOfChild(keyboardRow))
                     assertTrue(settingsCard.indexOfChild(keyboardRow) < settingsCard.indexOfChild(dataRow))
 
                     val authorRow = activity.findViewById<View>(R.id.author_info)
@@ -109,22 +104,6 @@ class SetupUiScreensTest {
                         assertEquals(5, options.childCount)
                     } finally {
                         keyboardsDialog.dismiss()
-                    }
-
-                    val feedbackDialog = KeyboardFeedbackDialog.show(activity, store) {}
-                    try {
-                        val options = feedbackDialog.findViewById<ViewGroup>(R.id.option_sheet_options_container)
-                        assertEquals(2, options.childCount)
-                        val soundOption = options.getChildAt(0)
-                        val hapticOption = options.getChildAt(1)
-                        val beforeSound = store.load().keySoundEnabled
-                        val beforeHaptic = store.load().hapticFeedbackEnabled
-                        soundOption.performClick()
-                        assertEquals(!beforeSound, store.load().keySoundEnabled)
-                        hapticOption.performClick()
-                        assertEquals(!beforeHaptic, store.load().hapticFeedbackEnabled)
-                    } finally {
-                        feedbackDialog.dismiss()
                     }
 
                     val languageDialog = AppLanguageDialog.show(activity)
@@ -282,9 +261,32 @@ class SetupUiScreensTest {
                     assertNotNull(activity.findViewById<SeekBar>(R.id.landscape_bottom_spacing_seekbar))
 
                     val keyScaleReset = activity.findViewById<View>(R.id.key_font_scale_reset)
-                    store.resetAppearance()
+                    store.resetKeyboardSettings()
                     keyScaleReset.performClick()
                     assertFalse(keyScaleReset.isEnabled)
+
+                    val soundRow = activity.findViewById<View>(R.id.setting_key_sound_row)
+                    val hapticRow = activity.findViewById<View>(R.id.setting_haptic_feedback_row)
+                    val quickPasteRow = activity.findViewById<View>(R.id.setting_quick_paste_row)
+                    val fuzzyPinyinRow = activity.findViewById<View>(R.id.setting_fuzzy_pinyin_row)
+                    val resetAllRow = activity.findViewById<View>(R.id.settings_reset_all_row)
+
+                    soundRow.performClick()
+                    assertTrue(store.load().keySoundEnabled)
+                    assertTrue(resetAllRow.isEnabled)
+                    hapticRow.performClick()
+                    assertFalse(store.load().hapticFeedbackEnabled)
+                    quickPasteRow.performClick()
+                    assertFalse(store.load().clipboardCapsuleEnabled)
+                    fuzzyPinyinRow.performClick()
+                    assertFalse(store.load().fuzzyPinyinEnabled)
+
+                    // Restore feedback/feature toggles back to default before verifying slider reset clears resetAllRow.
+                    soundRow.performClick()
+                    hapticRow.performClick()
+                    quickPasteRow.performClick()
+                    fuzzyPinyinRow.performClick()
+                    assertFalse(resetAllRow.isEnabled)
 
                     store.saveKeyFontScale(1.15f)
                 }
@@ -534,5 +536,7 @@ class SetupUiScreensTest {
             ?: store.resetChineseCandidateFontScale()
         store.saveKeySoundEnabled(snapshot.keySoundEnabled)
         store.saveHapticFeedbackEnabled(snapshot.hapticFeedbackEnabled)
+        store.saveClipboardCapsuleEnabled(snapshot.clipboardCapsuleEnabled)
+        store.saveFuzzyPinyinEnabled(snapshot.fuzzyPinyinEnabled)
     }
 }

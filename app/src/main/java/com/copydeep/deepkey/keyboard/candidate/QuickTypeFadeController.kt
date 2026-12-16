@@ -136,6 +136,13 @@ internal class QuickTypeFadeController(
             i != nextSnapped && basePrevious.getOrNull(i) != nextSuggestions.getOrNull(i)
         }
         if (!hasAnimatedSlot) {
+            // If only the literal slot (slot 0) updated while completion slots
+            // are still mid-fade toward identical targets, let that fade finish
+            // smoothly instead of snapping them abruptly to full opacity.
+            if (isActive && !isSelection && nextSnapped == 0) {
+                snappedSlot = 0
+                return
+            }
             cancelRunning()
             return
         }

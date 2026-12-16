@@ -122,12 +122,11 @@ internal class FloatingSurfaceShadows {
     }
 
     /**
-     * Executes the 4-layer anchored-popup elevation pipeline shared by
-     * [CalloutPainter] and [AccentBarPainter]:
+     * Executes the anchored-popup elevation pipeline shared by [CalloutPainter]:
      *  1. Crisp `1pt` key-bottom shadow strip directly beneath the key cell.
      *  2. Wide soft ambient drop shadow cast by a shortened upper silhouette.
-     *  3. Tight `1pt` contact shadow around the complete continuous silhouette.
-     *  4. Solid popup surface fill using that complete silhouette.
+     *  3. Tight `1pt` contact shadow + opaque `theme.key` surface fill around
+     *     the complete continuous silhouette (drawn in a single pass).
      */
     inline fun drawAnchoredSurface(
         canvas: Canvas,
@@ -139,7 +138,6 @@ internal class FloatingSurfaceShadows {
         elevation: FloatingElevationMetrics,
         theme: KeyboardTheme,
         path: Path,
-        fillPaint: Paint,
         buildPath: (path: Path, bottomOverride: Float?) -> Unit,
     ) {
         ensure(theme, elevation)
@@ -149,8 +147,5 @@ internal class FloatingSurfaceShadows {
         drawAmbient(canvas, path)
         buildPath(path, null)
         drawContact(canvas, path)
-        fillPaint.color = theme.key
-        fillPaint.alpha = 255
-        canvas.drawPath(path, fillPaint)
     }
 }

@@ -51,8 +51,9 @@ internal object RimeNative {
     /**
      * Up to [limit] candidates of the segment being composed. [spans] holds
      * limit + 1 ints: `spans[0]` is the segment start, `spans[i + 1]` where
-     * candidate i ends, in UTF-8 bytes of the session input. [comments] gets
-     * each candidate's comment when non-null.
+     * candidate i ends, in UTF-8 bytes of the session input. [comments], when
+     * non-null, gets spelling comments for up to `min(limit, comments.size, 8)`
+     * leading candidates.
      */
     @JvmStatic external fun nativeMenu(
         session: Long,
@@ -69,5 +70,5 @@ internal object RimeNative {
 
     @JvmStatic external fun nativeClear(session: Long)
 
-    @JvmStatic external fun nativeVersion(): String
+    @JvmStatic external fun nativeVersion(): String?
 }

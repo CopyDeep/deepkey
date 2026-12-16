@@ -3,6 +3,7 @@ package com.copydeep.deepkey.keyboard.gesture
 import android.os.SystemClock
 import android.util.SparseArray
 import android.util.SparseBooleanArray
+import android.util.SparseLongArray
 import android.view.MotionEvent
 import com.copydeep.deepkey.keyboard.KeyRect
 import com.copydeep.deepkey.keyboard.KeyType
@@ -25,7 +26,7 @@ class KeyGestureCoordinator(
 ) {
 
     private val pressed = SparseArray<KeyRect>()
-    private val pressedDownAt = SparseArray<Long>()
+    private val pressedDownAt = SparseLongArray()
     private val pendingText = SparseArray<String>()
     /** Pointers that originated on a slide-capable key (CHAR, KAOMOJI, or SPACE). */
     private val slideCapablePointers = SparseBooleanArray()
@@ -58,10 +59,18 @@ class KeyGestureCoordinator(
             view.planeSwitch.begin(pointerId, switchTarget, x, y)
             return
         }
+        // Disabled page-switch keys (e.g. T9 `拼音` in locked-numeric fields)
+        // must stay completely inert with no press highlight or feedback.
+        if (key.key.type == KeyType.SWITCH_ALPHA ||
+            key.key.type == KeyType.SWITCH_NUMBERS ||
+            key.key.type == KeyType.SWITCH_SYMBOLS
+        ) {
+            return
+        }
         // A second finger on Shift, Delete, Space, or Globe while one already owns it is ignored.
-        if (key.key.type == KeyType.SHIFT && view.shift.isHeld) return
-        if (key.key.type == KeyType.DELETE && view.deleteRepeat.isActive) return
-        if (key.key.type == KeyType.SPACE && view.trackpad.activePointerId >= 0) return
+        if (key.key.type == KeyType.SHIFT && (view.shift.isHeld || view.shift.isSliding)) return
+        if (key.key.type == KeyType.DELETE && (view.deleteRepeat.isActive || isKeyTypePressed(KeyType.DELETE))) return
+        if (key.key.type == KeyType.SPACE && (view.trackpad.activePointerId >= 0 || isKeyTypePressed(KeyType.SPACE))) return
         if (key.key.type == KeyType.LANGUAGE && view.languageMenu.activePointerId >= 0) return
 
         if (view.planeSwitch.isActive && pointerId != view.planeSwitch.activePointerId) {
@@ -84,7 +93,7 @@ class KeyGestureCoordinator(
         }
         if (!view.isT9Grid) {
             if (key.key.type == KeyType.CHAR) {
-                pressCharKey(pointerId, key, x, y, notifyChord = true)
+                pressCharKey(pointerId, key, x, notifyChord = true)
             }
         } else if (key.key.type == KeyType.CHAR) {
             pendingText.put(pointerId, view.labelOf(key.key))
@@ -178,6 +187,7 @@ class KeyGestureCoordinator(
             if (target != null && target.key.id == key.key.id) {
                 // Keep the latest KeyRect instance in case rebuild() ran mid-press.
                 pressed.put(pointerId, target)
+                view.popupController.updatePendingAccentX(pointerId, x)
                 continue
             }
             switchPressedKey(pointerId, key, target, x, y)
@@ -284,7 +294,7 @@ class KeyGestureCoordinator(
         }
 
         val key = pressed.get(pointerId)
-        val downAt = pressedDownAt.get(pointerId) ?: 0L
+        val downAt = pressedDownAt.get(pointerId, 0L)
         val pending = pendingText.get(pointerId)
         removePointer(pointerId)
 
@@ -301,10 +311,13 @@ class KeyGestureCoordinator(
             return
         }
 
-        if (pointerId == view.deleteRepeat.activePointerId) {
+        if (pointerId == view.deleteRepeat.activePointerId || key?.key?.type == KeyType.DELETE) {
             // The character was deleted on press; releasing only stops the
-            // repeat, it never deletes again.
-            view.deleteRepeat.cancel()
+            // repeat (if still active) and never deletes again even after
+            // auto-stopping at document start [0, 0].
+            if (pointerId == view.deleteRepeat.activePointerId) {
+                view.deleteRepeat.cancel()
+            }
             if (key != null) retainPressHighlightIfNeeded(key, downAt)
             if (view.popupController.ownsCallout(pointerId)) {
                 view.popupController.dismissCallout()
@@ -332,6 +345,18 @@ class KeyGestureCoordinator(
             view.performKey(key, pending)
         }
         view.invalidate()
+    }
+
+    /** Stops any held chord pointers from sliding onto keys of the newly switched plane. */
+    fun lockSlideOnPlaneSwitch() {
+        slideCapablePointers.clear()
+    }
+
+    private fun isKeyTypePressed(type: KeyType): Boolean {
+        for (i in 0 until pressed.size()) {
+            if (pressed.valueAt(i).key.type == type) return true
+        }
+        return false
     }
 
     fun clear() {
@@ -362,13 +387,15 @@ class KeyGestureCoordinator(
             return
         }
         val kept1Key = if (keepPointerId >= 0) pressed.get(keepPointerId) else null
-        val kept1DownAt = if (keepPointerId >= 0) pressedDownAt.get(keepPointerId) else null
+        val kept1DownAtIndex = if (keepPointerId >= 0) pressedDownAt.indexOfKey(keepPointerId) else -1
+        val kept1DownAt = if (kept1DownAtIndex >= 0) pressedDownAt.valueAt(kept1DownAtIndex) else 0L
         val kept1Text = if (keepPointerId >= 0) pendingText.get(keepPointerId) else null
         val kept1Slide = keepPointerId >= 0 && slideCapablePointers.get(keepPointerId)
 
         val keepSecond = secondKeepPointerId >= 0 && secondKeepPointerId != keepPointerId
         val kept2Key = if (keepSecond) pressed.get(secondKeepPointerId) else null
-        val kept2DownAt = if (keepSecond) pressedDownAt.get(secondKeepPointerId) else null
+        val kept2DownAtIndex = if (keepSecond) pressedDownAt.indexOfKey(secondKeepPointerId) else -1
+        val kept2DownAt = if (kept2DownAtIndex >= 0) pressedDownAt.valueAt(kept2DownAtIndex) else 0L
         val kept2Text = if (keepSecond) pendingText.get(secondKeepPointerId) else null
         val kept2Slide = keepSecond && slideCapablePointers.get(secondKeepPointerId)
 
@@ -377,11 +404,11 @@ class KeyGestureCoordinator(
         pendingText.clear()
         slideCapablePointers.clear()
         if (kept1Key != null) pressed.put(keepPointerId, kept1Key)
-        if (kept1DownAt != null) pressedDownAt.put(keepPointerId, kept1DownAt)
+        if (kept1DownAtIndex >= 0) pressedDownAt.put(keepPointerId, kept1DownAt)
         if (kept1Text != null) pendingText.put(keepPointerId, kept1Text)
         if (kept1Slide) slideCapablePointers.put(keepPointerId, true)
         if (kept2Key != null) pressed.put(secondKeepPointerId, kept2Key)
-        if (kept2DownAt != null) pressedDownAt.put(secondKeepPointerId, kept2DownAt)
+        if (kept2DownAtIndex >= 0) pressedDownAt.put(secondKeepPointerId, kept2DownAt)
         if (kept2Text != null) pendingText.put(secondKeepPointerId, kept2Text)
         if (kept2Slide) slideCapablePointers.put(secondKeepPointerId, true)
     }
@@ -411,7 +438,7 @@ class KeyGestureCoordinator(
 
     private fun clearPointerSelection(pointerId: Int) {
         pressed.remove(pointerId)
-        pressedDownAt.remove(pointerId)
+        pressedDownAt.delete(pointerId)
         pendingText.remove(pointerId)
     }
 
@@ -512,7 +539,7 @@ class KeyGestureCoordinator(
         pressedDownAt.put(pointerId, clock())
         cancelLingeringPress(target.key.id)
         when (type) {
-            KeyType.CHAR -> pressCharKey(pointerId, target, x, y, notifyChord = true)
+            KeyType.CHAR -> pressCharKey(pointerId, target, x, notifyChord = true)
             KeyType.KAOMOJI,
             KeyType.SPACE,
             -> Unit // Kaomoji and Space show cap press feedback without a callout bubble.
@@ -525,12 +552,11 @@ class KeyGestureCoordinator(
         pointerId: Int,
         key: KeyRect,
         x: Float,
-        y: Float,
         notifyChord: Boolean,
     ) {
         pendingText.put(pointerId, view.labelOf(key.key))
         if (notifyChord) view.shift.onChordKeyDown()
-        view.previewCharKey(pointerId, key, x, y)
+        view.previewCharKey(pointerId, key, x)
     }
 
     private fun cancelShiftSlide(pointerId: Int) {
@@ -585,7 +611,7 @@ class KeyGestureCoordinator(
             if (current?.key?.id != target.key.id) {
                 pressed.put(pointerId, target)
                 if (type == KeyType.CHAR) {
-                    pressCharKey(pointerId, target, x, y, notifyChord = false)
+                    pressCharKey(pointerId, target, x, notifyChord = false)
                 } else {
                     pendingText.remove(pointerId)
                     view.popupController.clearPreview(pointerId)

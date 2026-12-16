@@ -61,6 +61,19 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
     private val recentPreviews = arrayOfNulls<String>(ClipboardPageLayout.MAX_ENTRIES)
     private val favoritePreviews = arrayOfNulls<String>(ClipboardPageLayout.MAX_FAVORITES)
 
+    /** Releases cached plaintext previews and full-text viewer layouts on delete/clear/close. */
+    fun clearCaches() {
+        cachedViewerText = null
+        cachedViewerWidth = -1
+        cachedViewerTextSize = -1f
+        cachedViewerLineSpacing = -1f
+        cachedViewerLayout = null
+        cachedPreviewLayout = null
+        cachedPreviewTextSize = -1f
+        recentPreviews.fill(null)
+        favoritePreviews.fill(null)
+    }
+
     fun draw(
         canvas: Canvas,
         keyboardMetrics: KeyboardMetrics,
@@ -319,6 +332,13 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             val left = layout.cardLeft(index) + offsetX
             val top = layout.cardTop(index)
             card.set(left, top, left + cardW, top + cardH)
+            val highlightDelete = deleteHighlightAll || index == deleteHighlightIndex
+            if (highlightDelete) {
+                paints.icon.style = Paint.Style.STROKE
+                paints.icon.strokeWidth = max(1f, spec.deleteRingStrokePt * metrics.scale)
+                paints.icon.color = theme.destructive
+                paints.icon.alpha = spec.deleteRingAlpha
+            }
             paints.drawSquircleCap(
                 canvas = canvas,
                 rect = card,
@@ -326,13 +346,9 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
                 fillColor = if (index == pressedIndex) theme.keyPressed else theme.key,
                 shadowColor = theme.shadow,
                 shadowAlpha = shadowAlpha,
+                strokePaint = if (highlightDelete) paints.icon else null,
             )
-            if (deleteHighlightAll || index == deleteHighlightIndex) {
-                paints.icon.style = Paint.Style.STROKE
-                paints.icon.strokeWidth = max(1f, spec.deleteRingStrokePt * metrics.scale)
-                paints.icon.color = theme.destructive
-                paints.icon.alpha = spec.deleteRingAlpha
-                canvas.drawPath(paints.capPath, paints.icon)
+            if (highlightDelete) {
                 paints.icon.alpha = 255
             }
             drawEntryText(canvas, tab, index, layout, card, metrics, spec, theme, isFavorites)

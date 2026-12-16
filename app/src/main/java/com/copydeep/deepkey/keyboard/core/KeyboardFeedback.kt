@@ -25,6 +25,7 @@ class KeyboardFeedback(
 ) {
 
     private val appContext = view.context.applicationContext
+    private var attached = false
     private var observing = false
 
     private val dispatcher = FeedbackDispatcher(
@@ -36,15 +37,58 @@ class KeyboardFeedback(
     private val ringerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.RINGER_MODE_CHANGED_ACTION) {
-                dispatcher.setRingerAllowsSound(readRingerAllowsSound())
+                val mode = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1)
+                val allowsSound = if (mode >= 0) {
+                    mode == AudioManager.RINGER_MODE_NORMAL
+                } else {
+                    readRingerAllowsSound()
+                }
+                dispatcher.setRingerAllowsSound(allowsSound)
             }
         }
     }
 
-    /** Registers ringer-mode monitoring and lazily prepares sound if enabled. */
+    /** Registers ringer-mode monitoring and lazily prepares sound only when key sound is enabled. */
     fun attach() {
-        val allowsSound = readRingerAllowsSound()
+        attached = true
+        val soundEnabled = dispatcher.settings.keySoundEnabled
+        val allowsSound = if (soundEnabled) readRingerAllowsSound() else true
         dispatcher.attach(allowsSound)
+        if (soundEnabled) {
+            ensureObservingRinger()
+        } else {
+            stopObservingRinger()
+        }
+    }
+
+    /** Unregisters receivers and releases any loaded sound backend resources. */
+    fun detach() {
+        attached = false
+        dispatcher.detach()
+        stopObservingRinger()
+    }
+
+    /** Applies updated sound/haptic toggles live without triggering view relayout. */
+    fun updateSettings(settings: FeedbackSettings) {
+        val wasEnabled = dispatcher.settings.keySoundEnabled
+        dispatcher.updateSettings(settings)
+        if (!attached) return
+        if (settings.keySoundEnabled) {
+            if (!wasEnabled || !observing) {
+                dispatcher.setRingerAllowsSound(readRingerAllowsSound())
+            }
+            ensureObservingRinger()
+        } else {
+            stopObservingRinger()
+        }
+    }
+
+    /** Triggers haptic and/or sound feedback for a semantic [FeedbackEvent]. */
+    fun trigger(event: FeedbackEvent) {
+        dispatcher.trigger(event)
+    }
+
+    private fun ensureObservingRinger() {
         if (observing) return
         observing = runCatching {
             ContextCompat.registerReceiver(
@@ -57,22 +101,10 @@ class KeyboardFeedback(
         }.getOrDefault(false)
     }
 
-    /** Unregisters receivers and releases any loaded sound backend resources. */
-    fun detach() {
-        dispatcher.detach()
+    private fun stopObservingRinger() {
         if (!observing) return
         observing = false
         runCatching { appContext.unregisterReceiver(ringerReceiver) }
-    }
-
-    /** Applies updated sound/haptic toggles live without triggering view relayout. */
-    fun updateSettings(settings: FeedbackSettings) {
-        dispatcher.updateSettings(settings)
-    }
-
-    /** Triggers haptic and/or sound feedback for a semantic [FeedbackEvent]. */
-    fun trigger(event: FeedbackEvent) {
-        dispatcher.trigger(event)
     }
 
     private fun performHaptic(style: HapticStyle) {

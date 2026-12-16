@@ -42,20 +42,35 @@ object AutoCaps {
         if (!isEligible(inputType)) return false
         if (inputType and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0) return true
 
-        val sentences = inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
         val text = textBeforeCursor ?: return false
-        return if (sentences) isSentenceStart(text) else isWordStart(text)
+        val words = inputType and InputType.TYPE_TEXT_FLAG_CAP_WORDS != 0
+        val sentences = inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
+        return (words && isWordStart(text)) || (sentences && isSentenceStart(text))
     }
 
-    internal fun isSentenceStart(text: CharSequence): Boolean {
+    /**
+     * True when [text] ends at a sentence boundary.
+     *
+     * Matches iOS 18 Auto-Capitalization by default ([requireSpaceAfterTerminator] = true):
+     * `.`, `!`, and `?` only capitalize after following whitespace (or newline) so
+     * domains and abbreviations like `github.com` or `e.g.` stay lowercase. Next-word
+     * prediction (which inserts a leading space after punctuation) passes `false`.
+     */
+    internal fun isSentenceStart(
+        text: CharSequence,
+        requireSpaceAfterTerminator: Boolean = true,
+    ): Boolean {
         var i = text.length - 1
+        var sawWhitespace = false
         while (i >= 0) {
             val c = text[i]
             if (c == '\n' || c == '\r') return true
             if (!c.isWhitespace()) break
+            sawWhitespace = true
             i--
         }
         if (i < 0) return true
+        if (requireSpaceAfterTerminator && !sawWhitespace) return false
 
         while (i >= 0 && text[i] in CLOSERS) i--
         if (i < 0) return false

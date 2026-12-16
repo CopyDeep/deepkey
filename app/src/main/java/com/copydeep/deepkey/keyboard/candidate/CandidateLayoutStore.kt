@@ -17,9 +17,15 @@ internal class CandidateLayoutStore(private val paints: KeyboardPaints) {
         private set
 
     private var stripLayout: ChineseStripLayout? = null
+    private var cachedStripMetrics: KeyboardMetrics? = null
+    private var cachedStripMode: KeyboardView.StripMode? = null
+    private var cachedStripSuggestions: List<String>? = null
 
     fun invalidate() {
         stripLayout = null
+        cachedStripMetrics = null
+        cachedStripMode = null
+        cachedStripSuggestions = null
         panelLayout = null
     }
 
@@ -46,15 +52,27 @@ internal class CandidateLayoutStore(private val paints: KeyboardPaints) {
         stripMode: KeyboardView.StripMode,
         suggestions: List<String>,
     ): ChineseStripLayout {
-        stripLayout?.let { return it }
+        val existing = stripLayout
+        if (existing != null &&
+            cachedStripMetrics == metrics &&
+            cachedStripMode == stripMode &&
+            cachedStripSuggestions == suggestions
+        ) {
+            return existing
+        }
         prepareStripPaint(metrics, stripMode)
         return ChineseStripLayout(
             labels = suggestions,
             strip = metrics.strip,
             contentLeftPx = metrics.contentLeftPx,
             viewportWidthPx = stripViewportWidth(metrics),
-            measurer = { paints.text.measureText(it) },
-        ).also { stripLayout = it }
+            measurer = paints.textMeasurer,
+        ).also {
+            stripLayout = it
+            cachedStripMetrics = metrics
+            cachedStripMode = stripMode
+            cachedStripSuggestions = suggestions
+        }
     }
 
     fun rebuildPanel(
@@ -166,7 +184,7 @@ internal class CandidateLayoutStore(private val paints: KeyboardPaints) {
 
     fun panelCellRect(index: Int, scrollPx: Float): RectF? {
         val layout = panelLayout ?: return null
-        val cell = layout.cells.firstOrNull { it.index == index } ?: return null
+        val cell = layout.cells.getOrNull(index) ?: return null
         val bounds = layout.cellBounds(cell, scrollPx)
         return RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
     }

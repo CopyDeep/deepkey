@@ -29,6 +29,19 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
 
     private val panelRect = RectF()
     private val clipPath = Path()
+    private var cachedClipLeft = Float.NaN
+    private var cachedClipTop = Float.NaN
+    private var cachedClipRight = Float.NaN
+    private var cachedClipBottom = Float.NaN
+    private var cachedClipCornerExtent = Float.NaN
+    private var cachedClipCornerControl = Float.NaN
+
+    private var cachedPinyinOptions: List<String> = emptyList()
+    private var cachedPinyinBaseSize = -1f
+    private var cachedPinyinMaxWidth = -1f
+    private var cachedPinyinSizes = FloatArray(0)
+    private var cachedPinyinMidOffsets = FloatArray(0)
+    private var cachedPinyinInkOffsets = FloatArray(0)
 
     fun draw(
         canvas: Canvas,
@@ -61,12 +74,27 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
             shadowAlpha = shadowAlpha,
         )
 
-        KeyShapePaths.buildSquircleRect(
-            path = clipPath,
-            rect = panelRect,
-            cornerExtent = metrics.appearance.cap.cornerExtentPx,
-            control = metrics.appearance.cap.cornerControl,
-        )
+        val cap = metrics.appearance.cap
+        if (cachedClipLeft != panelRect.left ||
+            cachedClipTop != panelRect.top ||
+            cachedClipRight != panelRect.right ||
+            cachedClipBottom != panelRect.bottom ||
+            cachedClipCornerExtent != cap.cornerExtentPx ||
+            cachedClipCornerControl != cap.cornerControl
+        ) {
+            cachedClipLeft = panelRect.left
+            cachedClipTop = panelRect.top
+            cachedClipRight = panelRect.right
+            cachedClipBottom = panelRect.bottom
+            cachedClipCornerExtent = cap.cornerExtentPx
+            cachedClipCornerControl = cap.cornerControl
+            KeyShapePaths.buildSquircleRect(
+                path = clipPath,
+                rect = panelRect,
+                cornerExtent = cap.cornerExtentPx,
+                control = cap.cornerControl,
+            )
+        }
 
         val outerSave = canvas.save()
         canvas.clipPath(clipPath)
@@ -176,15 +204,8 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
                         canvas.drawRect(left, top, right, bottom, paints.fill)
                     }
                     val display = layout.displayTexts[cell.index]
-                    val textWidth = layout.displayTextWidths[cell.index]
                     val baseline = (top + bottom) * 0.5f - (fm.ascent + fm.descent) * 0.5f
-                    val x = KeyboardText.inkCenteredX(
-                        paints.text,
-                        display,
-                        (left + right) * 0.5f,
-                        paints.textBounds,
-                        textWidth,
-                    )
+                    val x = (left + right) * 0.5f + layout.displayInkOffsets[cell.index]
                     val cellSave = canvas.save()
                     canvas.clipRect(
                         max(panel.leftPx, left + textInset),
@@ -202,7 +223,8 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
             paints.fill.alpha = dividerAlpha
             val totalDividerRows = max(T9Metrics.LANDSCAPE_PANEL_VISIBLE_ROWS, layout.rowCount)
             val startRow = max(1, firstRow + 1)
-            val endRow = minOf(totalDividerRows - 1, lastRow + 1)
+            val maxVisibleRow = ((scrollPx + panel.heightPx) / rowHeight).toInt()
+            val endRow = minOf(totalDividerRows - 1, maxOf(lastRow + 1, maxVisibleRow))
             for (r in startRow..endRow) {
                 val y = panel.topPx + r * rowHeight - scrollPx
                 if (y > panel.topPx && y < panel.bottomPx) {
@@ -257,12 +279,9 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
 
         paints.text.typeface = paints.typefaceCandidate
         val baseSize = panel.pinyinFontSizePx
-        paints.text.textSize = baseSize
-        val fm = paints.fontMetrics
-        paints.text.getFontMetrics(fm)
-        val baseMid = (fm.ascent + fm.descent) * 0.5f
         val centerX = panel.pinyinLeftPx + panel.pinyinWidthPx * 0.5f
         val maxTextWidth = max(0f, panel.pinyinWidthPx - panel.candidateTextInsetPx * 2f)
+        ensurePinyinMeasureCache(options, baseSize, maxTextWidth)
 
         for (i in firstRow..lastRow) {
             val top = panel.topPx + i * rowHeight - scrollPx
@@ -283,10 +302,51 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
                 theme.t9LandscapePinyinUnselected
             }
             paints.text.alpha = textAlpha
+            paints.text.textSize = cachedPinyinSizes[i]
+            val baseline = (top + bottom) * 0.5f - cachedPinyinMidOffsets[i]
+            val x = centerX + cachedPinyinInkOffsets[i]
+            canvas.drawText(label, x, baseline, paints.text)
+        }
+        paints.text.textSize = baseSize
+
+        canvas.restoreToCount(pySave)
+    }
+
+    private fun ensurePinyinMeasureCache(
+        options: List<String>,
+        baseSize: Float,
+        maxTextWidth: Float,
+    ) {
+        if (cachedPinyinBaseSize == baseSize &&
+            cachedPinyinMaxWidth == maxTextWidth &&
+            cachedPinyinOptions == options
+        ) {
+            return
+        }
+        cachedPinyinOptions = options.toList()
+        cachedPinyinBaseSize = baseSize
+        cachedPinyinMaxWidth = maxTextWidth
+        val n = options.size
+        val sizes = FloatArray(n)
+        val mids = FloatArray(n)
+        val inks = FloatArray(n)
+        paints.text.typeface = paints.typefaceCandidate
+        paints.text.textSize = baseSize
+        val fm = paints.fontMetrics
+        paints.text.getFontMetrics(fm)
+        val baseMid = (fm.ascent + fm.descent) * 0.5f
+        for (i in 0 until n) {
+            val label = options[i]
             paints.text.textSize = baseSize
             val rawMeasured = paints.text.measureText(label)
             val fittedSize = if (maxTextWidth > 0f && rawMeasured > maxTextWidth) {
-                KeyboardText.fitTextSize(paints.text, label, maxTextWidth, baseSize, minScale = 0.65f)
+                KeyboardText.fitTextSize(
+                    paints.text,
+                    label,
+                    baseSizePx = baseSize,
+                    maxWidthPx = maxTextWidth,
+                    minScale = KeyboardText.DEFAULT_MIN_FIT_SCALE,
+                )
             } else {
                 baseSize
             }
@@ -298,18 +358,13 @@ internal class T9LandscapePanelPainter(private val paints: KeyboardPaints) {
                 baseMid
             }
             val measured = if (fittedSize != baseSize) paints.text.measureText(label) else rawMeasured
-            val baseline = (top + bottom) * 0.5f - midOffset
-            val x = KeyboardText.inkCenteredX(
-                paints.text,
-                label,
-                centerX,
-                paints.textBounds,
-                measured,
-            )
-            canvas.drawText(label, x, baseline, paints.text)
+            paints.text.getTextBounds(label, 0, label.length, paints.textBounds)
+            sizes[i] = fittedSize
+            mids[i] = midOffset
+            inks[i] = measured * 0.5f - paints.textBounds.exactCenterX()
         }
-        paints.text.textSize = baseSize
-
-        canvas.restoreToCount(pySave)
+        cachedPinyinSizes = sizes
+        cachedPinyinMidOffsets = mids
+        cachedPinyinInkOffsets = inks
     }
 }

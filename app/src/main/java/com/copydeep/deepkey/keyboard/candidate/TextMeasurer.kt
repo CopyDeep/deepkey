@@ -9,6 +9,9 @@ fun interface TextMeasurer {
 
     /** Number of characters that fit in [maxWidth]; used to pre-truncate labels. */
     fun breakText(text: String, maxWidth: Float): Int = text.length
+
+    /** Optical X offset (`measuredWidth / 2 - inkBounds.exactCenterX`) for zero-JNI frame draws. */
+    fun inkCenterOffsetX(text: String, measuredWidth: Float): Float = 0f
 }
 
 /** Axis-aligned bounds independent of Android's RectF. */

@@ -18,9 +18,11 @@ class T9InputBufferTest {
         assertEquals("pqrs", T9SyllableTable.lettersFor('7'))
         assertEquals("wxyz", T9SyllableTable.lettersFor('9'))
         assertEquals("", T9SyllableTable.lettersFor('1'))
-        assertEquals(416, T9SyllableTable.SYLLABLES.size)
+        assertEquals(418, T9SyllableTable.SYLLABLES.size)
         assertTrue(T9SyllableTable.isValidSyllable("zhuang"))
         assertTrue(T9SyllableTable.isValidSyllable("nve"))
+        assertTrue(T9SyllableTable.isValidSyllable("lue"))
+        assertTrue(T9SyllableTable.isValidSyllable("nue"))
         assertFalse(T9SyllableTable.isValidSyllable("vi"))
     }
 
@@ -322,5 +324,43 @@ class T9InputBufferTest {
         assertEquals("mi'gao", restoredCascaded.rimeInput)
         assertEquals(cascaded.pinyinOptions, restoredCascaded.pinyinOptions)
         assertEquals(cascaded.selectedPinyinIndex, restoredCascaded.selectedPinyinIndex)
+    }
+
+    @Test
+    fun cyclePinyinAfterFullLengthCommittedLockStepsDownThroughShorterSyllablesWithoutJumping() {
+        val buffer = T9InputBuffer()
+        "64".forEach { buffer.append(it) }
+        val expectedOptions = listOf("mi", "ni", "m", "n", "o")
+        assertEquals(expectedOptions, buffer.pinyinOptions)
+
+        // Lock full-length "mi" via pinyin bar, then cycle via 「选拼音」 through
+        // "ni" -> "m" -> "n" -> "o" -> "mi" without jumping ahead to suffix '4'.
+        assertTrue(buffer.selectPinyin(0))
+        assertEquals("mi", buffer.rimeInput)
+
+        assertTrue(buffer.cyclePinyin())
+        assertEquals("ni", buffer.rimeInput)
+        assertEquals(expectedOptions, buffer.pinyinOptions)
+        assertEquals(1, buffer.selectedPinyinIndex)
+
+        assertTrue(buffer.cyclePinyin())
+        assertEquals("m'4", buffer.rimeInput)
+        assertEquals(expectedOptions, buffer.pinyinOptions)
+        assertEquals(2, buffer.selectedPinyinIndex)
+
+        assertTrue(buffer.cyclePinyin())
+        assertEquals("n'4", buffer.rimeInput)
+        assertEquals(expectedOptions, buffer.pinyinOptions)
+        assertEquals(3, buffer.selectedPinyinIndex)
+
+        assertTrue(buffer.cyclePinyin())
+        assertEquals("o'4", buffer.rimeInput)
+        assertEquals(expectedOptions, buffer.pinyinOptions)
+        assertEquals(4, buffer.selectedPinyinIndex)
+
+        assertTrue(buffer.cyclePinyin())
+        assertEquals("mi", buffer.rimeInput)
+        assertEquals(expectedOptions, buffer.pinyinOptions)
+        assertEquals(0, buffer.selectedPinyinIndex)
     }
 }

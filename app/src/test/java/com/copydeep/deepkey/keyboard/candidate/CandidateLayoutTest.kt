@@ -208,4 +208,39 @@ class CandidateLayoutTest {
         assertEquals(1, panel.indexAt(panelMid + 0.1f, 25f, 0f))
         assertEquals(-1, panel.indexAt(c1.left + c1.width + metrics.panel.itemGapPx + 20f, 25f, 0f))
     }
+
+    @Test
+    fun panelIndexAtRejectsClippedRowsOutsideVisibleViewport() {
+        val labels = (1..36).map { "词$it" }
+        val sticky = ChinesePanelLayout(
+            labels = labels,
+            panel = metrics.panel,
+            gridLeftPx = 0f,
+            gridWidthPx = 400f,
+            headerHeightPx = 50f,
+            rowHeightPx = 40f,
+            viewportHeightPx = 80f, // 2 visible rows below 50px header -> visible y in [0, 130)
+            measurer = measurer,
+            stickyHeader = true,
+        )
+        val sampleX = sticky.cells[0].left + 5f
+        assertTrue(sticky.indexAt(sampleX, 125f, 0f) >= 0)
+        assertEquals(-1, sticky.indexAt(sampleX, 130f, 0f))
+        assertEquals(-1, sticky.indexAt(sampleX, -1f, 0f))
+
+        val nonSticky = ChinesePanelLayout(
+            labels = labels,
+            panel = metrics.panel,
+            gridLeftPx = 0f,
+            gridWidthPx = 400f,
+            headerHeightPx = 0f,
+            rowHeightPx = 40f,
+            viewportHeightPx = 80f,
+            measurer = measurer,
+            stickyHeader = false,
+        )
+        assertTrue(nonSticky.indexAt(sampleX, 10f, 40f) >= 0)
+        assertEquals(-1, nonSticky.indexAt(sampleX, -5f, 40f))
+        assertEquals(-1, nonSticky.indexAt(sampleX, 80f, 0f))
+    }
 }

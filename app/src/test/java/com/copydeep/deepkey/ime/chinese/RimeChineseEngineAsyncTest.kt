@@ -44,12 +44,16 @@ class RimeChineseEngineAsyncTest {
     ) : RimeChineseEngine.NativeBridge {
         var currentInput = ""
         val setInputCalls = ArrayList<String>()
+        val selectSchemaCalls = ArrayList<String>()
         val menuCalls = ArrayList<String>()
         val selectCalls = ArrayList<Int>()
         var clearCalls = 0
         var destroyCalls = 0
 
-        override fun selectSchema(session: Long, schemaId: String): Boolean = true
+        override fun selectSchema(session: Long, schemaId: String): Boolean {
+            selectSchemaCalls.add(schemaId)
+            return true
+        }
         override fun setOption(session: Long, option: String, value: Boolean) = Unit
 
         override fun setInput(session: Long, input: String): Boolean {
@@ -69,7 +73,7 @@ class RimeChineseEngineAsyncTest {
             spans[0] = 0
             return Array(rows.size) { i ->
                 spans[i + 1] = rows[i].end
-                if (comments != null) comments[i] = rows[i].comment
+                if (comments != null && i < comments.size) comments[i] = rows[i].comment
                 rows[i].text
             }
         }
@@ -537,5 +541,102 @@ class RimeChineseEngineAsyncTest {
         assertEquals("你好", engine.commit())
         // Barrier reused worker's cached result instead of calling setInput a second time!
         assertEquals(listOf("64426"), bridge.setInputCalls)
+    }
+
+    @Test
+    fun t9BurstPreservesFirstBufferedKeystrokeInProvisionalTextAndLiteralText() {
+        val worker = ManualExecutor()
+        val main = ManualExecutor()
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "64" to listOf(CandidateRow("你", 2, comment = "ni")),
+                "644" to listOf(CandidateRow("你", 2, comment = "ni")),
+                "6442" to listOf(CandidateRow("你哈", 4, comment = "ni ha")),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.T9,
+            queryExecutor = worker,
+            mainExecutor = main,
+            bridge = bridge,
+        )
+
+        engine.input('6')
+        engine.input('4')
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("ni", engine.composing?.text)
+
+        // First tap of a burst keeps "ni" visually to avoid raw-digit flash, but
+        // literalText() already includes '4' so Return (确认) never drops it.
+        val after4 = engine.input('4')
+        assertEquals("ni", after4?.text)
+        assertEquals("ni4", engine.literalText())
+
+        // Second burst tap while '4' is still in flight echoes BOTH '4' and '2'.
+        val after2 = engine.input('2')
+        assertEquals("ni42", after2?.text)
+        assertEquals("ni42", engine.literalText())
+    }
+
+    @Test
+    fun fastConsecutivePrefixSelectReusesSessionWithoutResettingInput() {
+        val worker = ManualExecutor()
+        val main = ManualExecutor()
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "nihao" to listOf(CandidateRow("你好", 5), CandidateRow("你", 2)),
+                "hao" to listOf(CandidateRow("好", 3)),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.QWERTY,
+            queryExecutor = worker,
+            mainExecutor = main,
+            bridge = bridge,
+        )
+
+        for (ch in "nihao") engine.input(ch)
+        worker.drainAll()
+        main.drainAll()
+        bridge.setInputCalls.clear()
+
+        // Pick prefix "你" -> queues async query with reuseSession = true.
+        val first = engine.select(1)
+        assertEquals("你", first?.committed)
+        assertEquals("hao", first?.state?.text)
+
+        // Immediately select remaining candidate before worker runs: barrier must
+        // reuse the session instead of calling setInput("hao") and wiping prefix learning.
+        val second = engine.select(0)
+        assertEquals("好", second?.committed)
+        assertNull(second?.state)
+        assertTrue("expected session reuse without setInput", bridge.setInputCalls.isEmpty())
+    }
+
+    @Test
+    fun configureSwitchesSchemaAndFuzzyPinyinInASingleNativeCall() {
+        val bridge = FakeNativeBridge()
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.QWERTY,
+            initialFuzzyPinyin = true,
+            bridge = bridge,
+        )
+
+        // No-op when both match current configuration.
+        assertTrue(engine.configure(ChineseSchema.QWERTY, fuzzyPinyin = true))
+        assertTrue(bridge.selectSchemaCalls.isEmpty())
+
+        // Changing both schema and fuzzyPinyin performs exactly one native selectSchema.
+        assertTrue(engine.configure(ChineseSchema.T9, fuzzyPinyin = false))
+        assertEquals(listOf("t9_exact"), bridge.selectSchemaCalls)
+        assertEquals(ChineseSchema.T9, engine.schema)
+
+        // Calling again with same state is a no-op.
+        assertTrue(engine.configure(ChineseSchema.T9, fuzzyPinyin = false))
+        assertEquals(1, bridge.selectSchemaCalls.size)
     }
 }

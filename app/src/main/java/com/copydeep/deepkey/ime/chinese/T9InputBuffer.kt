@@ -239,7 +239,11 @@ class T9InputBuffer {
         val current = options.indexOf(last.pinyin)
         val nextIndex = (current + 1) % options.size
         val nextPinyin = options[nextIndex]
-        committedLocks[committedLocks.lastIndex] = LockedStep(
+        // Convert the trailing committed lock into a cycledLock so stepping to
+        // a shorter syllable keeps cycling within the same segment's options
+        // instead of jumping ahead to the uncovered suffix.
+        committedLocks.removeAt(committedLocks.lastIndex)
+        cycledLock = LockedStep(
             pinyin = nextPinyin,
             rawStart = last.rawStart,
             rawEnd = last.rawStart + nextPinyin.length,

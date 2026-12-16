@@ -309,7 +309,16 @@ class GesturePolicyTest {
             visualPtPx = narrow.appearance.visualPtPx,
             contentWidthPx = narrow.contentWidthPx,
         ).rightPx!!
-        assertEquals(280f * 0.25f, narrowRight, 0.01f)
+        assertTrue(narrowRight <= 280f * 0.25f + 0.01f)
+        // When visualPtPx * rightPt exceeds 25% of contentWidthPx, cap strictly at 25%.
+        val cappedRight = tuning.languageMenuCancel.resolve(
+            landscape = false,
+            keyWidthPx = 60f,
+            keyHeightPx = 68f,
+            visualPtPx = 2f,
+            contentWidthPx = 280f,
+        ).rightPx!!
+        assertEquals(280f * 0.25f, cappedRight, 0.01f)
     }
 
     @Test

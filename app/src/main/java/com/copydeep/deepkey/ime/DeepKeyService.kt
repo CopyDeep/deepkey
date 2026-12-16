@@ -1,6 +1,8 @@
 package com.copydeep.deepkey.ime
 
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -28,21 +30,35 @@ import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.keyboard.KeyboardPage
 import com.copydeep.deepkey.keyboard.KeyboardUiState
 import com.copydeep.deepkey.keyboard.KeyboardView
+import com.copydeep.deepkey.keyboard.clipboard.ClipboardCapsuleView
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 import com.copydeep.deepkey.keyboard.tuning.KeyboardTuning
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     private lateinit var keyboardView: KeyboardView
     private val tuning = KeyboardTuning.Default
     private val inputController by lazy { InputController(this) }
+    private val composingSpan = ComposingSpanTracker()
+    private val capsuleInsets = CapsuleInsetsCoordinator(
+        isDestroyed = { destroyed },
+        isKeyboardShown = { keyboardShown },
+        isCapsuleSettingEnabled = { currentSettings.clipboardCapsuleEnabled },
+        editorInfoProvider = { editorInfo },
+        pendingCapsuleText = { if (::clipboard.isInitialized) clipboard.pendingCapsuleText() else null },
+        consumePendingCapsule = { if (::clipboard.isInitialized) clipboard.consumePendingCapsule() },
+    )
     private var editorInfo: EditorInfo? = null
+    private var lastViewFieldKey: EditorFieldKey? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var background: ExecutorService? = null
@@ -69,7 +85,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     @Volatile
     private var destroyed = false
     private var keyboardShown = false
-    private var composingObservedInEditor = false
+    private var appliedFuzzyPinyin: Boolean? = null
 
     private val inputMode: InputMode get() = modeManager.inputMode
     private val currentSettings: KeyboardSettings get() = modeManager.currentSettings
@@ -101,7 +117,8 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                     learningAllowed = allowsPersonalizedLearning(),
                 )
             },
-            onComposingSpanEnded = { composingObservedInEditor = false },
+            isLearningAllowed = ::allowsPersonalizedLearning,
+            onComposingSpanEnded = composingSpan::reset,
         )
         t9PunctCycler = T9PunctuationCycler(
             host = createT9PunctCyclerHost(),
@@ -152,7 +169,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         if (currentSettings.chineseEnabled) {
             rime.ensureAssets()
             if (inputMode.isChinese) {
-                rime.prepare(inputMode.chineseSchema)
+                rime.prepare(inputMode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
                 ensureChinesePredictor()
             }
         }
@@ -174,7 +191,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             executor = HistorySaveScheduler::execute,
             onLoaded = {
                 handler.post {
-                    if (!destroyed && inputSession != null && !inputMode.isChinese) {
+                    if (!destroyed && keyboardShown && inputSession != null && !inputMode.isChinese) {
                         suggestions.refresh(refreshAutoCaps = false)
                     }
                 }
@@ -186,7 +203,6 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             executor = ::backgroundExecutor,
             isActive = { !destroyed },
             logTag = "PredictionLoader",
-            onDiscard = { it.close() },
             load = { app -> EnglishPredictor(AssetLexicon.load(app), englishHistory) },
         )
         chineseHistory = FileChineseUserHistory.loadAsync(
@@ -250,6 +266,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             ioExecutor = HistorySaveScheduler::execute,
             viewProvider = { if (::keyboardView.isInitialized) keyboardView else null },
             isKeyboardShown = { keyboardShown },
+            isCapsuleEnabled = { currentSettings.clipboardCapsuleEnabled },
+            onNewClip = { text ->
+                capsuleInsets.onNewClip(text, if (::keyboardView.isInitialized) keyboardView else null)
+            },
+            onCapsuleInvalidated = capsuleInsets::hide,
         ).apply { attach() }
         rime = RimeController(
             context = this,
@@ -264,14 +285,21 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             },
             onReady = { engine ->
                 val buffered = inputSession?.chineseComposing
-                val schemaOk = engine.setSchema(inputMode.chineseSchema)
+                val targetSchema = if (inputMode.isChinese) inputMode.chineseSchema else engine.schema
+                val schemaOk = engine.configure(targetSchema, currentSettings.fuzzyPinyinEnabled)
                 inputSession?.replaceChineseEngine(engine)
                 if (schemaOk) {
                     chineseInput.onEngineReady(buffered?.rawBuffer, buffered?.lockedPinyin)
                 } else {
+                    composingSpan.reset()
+                    if (buffered != null) {
+                        inputController.finishComposing()
+                    }
                     chineseInput.reset()
                 }
-                suggestions.refresh(refreshAutoCaps = false)
+                if (keyboardShown) {
+                    suggestions.refresh(refreshAutoCaps = false)
+                }
             },
             onError = { error ->
                 if (!destroyed && keyboardShown && inputMode.isChinese && ::keyboardView.isInitialized) {
@@ -286,28 +314,47 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onCreateInputView(): View {
         extendWindowIntoCutout()
-        modeManager.syncFromStore(persistResolved = true, refreshView = false)
+        modeManager.syncForViewCreation()
         keyboardView = KeyboardView(this, tuning = tuning).apply {
             listener = this@DeepKeyService
+            onBeforeShowToast = { capsuleInsets.onBeforeShowToast(isFullPageActive) }
+            onMetricsUpdated = { capsuleInsets.updateLayout(this) }
             // Qualify: inside apply, an unqualified read would resolve to the
             // view's own inputMode and the restored mode would be dropped.
             setInputMode(this@DeepKeyService.inputMode)
             theme = KeyboardTheme.from(this@DeepKeyService)
             setSettings(currentSettings)
         }
+        val capsuleView = ClipboardCapsuleView(this).apply {
+            onPaste = ::onClipboardCapsulePaste
+            onDismiss = ::onClipboardCapsuleDismiss
+            onFeedback = { event -> keyboardView.feedback(event) }
+            onTouchableBoundsChanged = capsuleInsets::requestRelayoutIfIdle
+        }
+        val container = ImeContainerLayout(this, keyboardView, capsuleView)
+        capsuleInsets.attachViews(container, capsuleView)
         ensurePredictor()
-        emoji.ensureLoaded { data -> keyboardView.setEmojiData(data) }
         keyboardView.setEmojiHistory(emojiHistory.sorted())
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
-            rime.prepare(inputMode.chineseSchema)
+            rime.prepare(inputMode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
             ensureChinesePredictor()
         }
-        return keyboardView
+        return container
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        editorInfo = attribute
+        if (attribute != null) {
+            inputController.onSelectionChanged(attribute.initialSelStart, attribute.initialSelEnd)
+        } else {
+            inputController.resetSelection()
+        }
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         // Capture the old view before super/onEditorInfo resets or rebuilds it.
-        val previousFieldKey = editorInfo?.let(EditorFieldKey::from)
+        val previousFieldKey = lastViewFieldKey
         val fieldKey = EditorFieldKey.from(info)
         val preResetState =
             if (::keyboardView.isInitialized) keyboardView.snapshotUiState() else null
@@ -315,12 +362,13 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
         super.onStartInputView(info, restarting)
         editorInfo = info
+        lastViewFieldKey = fieldKey
         inputController.onSelectionChanged(info.initialSelStart, info.initialSelEnd)
         chineseLearning.reset()
-        composingObservedInEditor = false
+        composingSpan.reset()
         keyboardShown = true
         t9PunctCycler.confirm()
-        chineseInput.onStartInputView(fieldKey)
+        chineseInput.onStartInputView(fieldKey, restarting)
 
         // Resolve settings and any temporary English fallback before updating
         // editor policy, KeyboardView, and suggestion bar visibility so every
@@ -334,7 +382,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         ensurePredictor()
         // Retry an earlier failed install/start on the next field focus.
         if (currentSettings.chineseEnabled && inputMode.isChinese) {
-            rime.prepare(inputMode.chineseSchema)
+            rime.prepare(inputMode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
             ensureChinesePredictor()
         }
         // The rotation snapshot is applied after onEditorInfo() has reset the
@@ -348,6 +396,9 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             // snapshot taken before this method reset anything.
             keyboardView.restoreUiState(preResetState)
             restored = preResetState
+        }
+        if (restored?.page == KeyboardPage.EMOJI) {
+            emoji.ensureLoaded { data -> keyboardView.setEmojiData(data) }
         }
         suggestions.refresh()
         if (restored != null && restored.page == null) {
@@ -366,7 +417,8 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         // Copies made while the keyboard was hidden may have been received by
         // the process-level listener; if the process was restarted, compare the
         // system clipboard with the stored history instead.
-        clipboard.syncFromSystem()
+        clipboard.syncFromSystem(fromListener = false)
+        capsuleInsets.syncVisibility(keyboardView, animate = false)
     }
 
     override fun onUpdateSelection(
@@ -381,32 +433,26 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         inputController.onSelectionChanged(newSelStart, newSelEnd)
         val hasLocalComposing = (::chineseInput.isInitialized && chineseInput.isComposing) ||
             (::t9PunctCycler.isInitialized && t9PunctCycler.isActive)
-        if (hasLocalComposing) {
-            if (candidatesStart >= 0 && candidatesEnd > candidatesStart) {
-                composingObservedInEditor = true
-            } else if (candidatesStart < 0 && candidatesEnd < 0 && composingObservedInEditor) {
-                // Editor previously acknowledged our composing span and now
-                // explicitly cleared it (e.g. user tapped elsewhere in the field).
-                composingObservedInEditor = false
-                if (::t9PunctCycler.isInitialized && t9PunctCycler.isActive) {
-                    t9PunctCycler.reset()
-                }
-                if (::chineseInput.isInitialized && chineseInput.isComposing) {
-                    chineseInput.reset()
-                    chineseLearning.reset()
-                }
+        if (composingSpan.onSelectionUpdate(hasLocalComposing, candidatesStart, candidatesEnd)) {
+            if (::t9PunctCycler.isInitialized && t9PunctCycler.isActive) {
+                t9PunctCycler.reset()
             }
-        } else {
-            composingObservedInEditor = false
+            if (::chineseInput.isInitialized && chineseInput.isComposing) {
+                chineseInput.reset()
+                chineseLearning.reset()
+            }
         }
-        suggestions.refresh()
+        if (keyboardShown) {
+            suggestions.refresh()
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         keyboardShown = false
-        composingObservedInEditor = false
+        composingSpan.reset()
         t9PunctCycler.confirm()
         chineseInput.onFinishInputView()
+        capsuleInsets.hide()
         if (::keyboardView.isInitialized) {
             keyboardView.dismissToast()
             keyboardView.exitKaomoji(notify = false)
@@ -415,6 +461,14 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             keyboardView.cancelTouch()
         }
         super.onFinishInputView(finishingInput)
+    }
+
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        capsuleInsets.computeInsets(
+            outInsets = outInsets,
+            view = if (::keyboardView.isInitialized) keyboardView else null,
+        )
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -427,12 +481,15 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         extendWindowIntoCutout()
         if (::keyboardView.isInitialized) {
             keyboardView.theme = KeyboardTheme.from(this)
+            capsuleInsets.updateLayout(keyboardView)
         }
     }
 
     override fun onFinishInput() {
+        editorInfo = null
+        lastViewFieldKey = null
         inputController.resetSelection()
-        composingObservedInEditor = false
+        composingSpan.reset()
         if (::t9PunctCycler.isInitialized) t9PunctCycler.reset()
         if (::chineseLearning.isInitialized) chineseLearning.reset()
         if (::chineseInput.isInitialized) chineseInput.onFinishInput()
@@ -450,11 +507,11 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         background?.shutdown()
         inputSession?.close()
         inputSession = null
-        if (::englishHistory.isInitialized) englishHistory.close()
-        if (::chineseHistory.isInitialized) chineseHistory.close()
-        if (::emojiHistory.isInitialized) emojiHistory.close()
-        if (::kaomojiHistory.isInitialized) kaomojiHistory.close()
-        if (::clipboard.isInitialized) clipboard.close()
+        if (::englishHistory.isInitialized) englishHistory.close(async = true)
+        if (::chineseHistory.isInitialized) chineseHistory.close(async = true)
+        if (::emojiHistory.isInitialized) emojiHistory.close(async = true)
+        if (::kaomojiHistory.isInitialized) kaomojiHistory.close(async = true)
+        if (::clipboard.isInitialized) clipboard.close(async = true)
         if (::rime.isInitialized) rime.close()
         super.onDestroy()
     }
@@ -468,6 +525,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
      */
     private fun extendWindowIntoCutout() {
         val wmWindow = window?.window ?: return
+        wmWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         val attrs = wmWindow.attributes
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -530,6 +588,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onT9PunctuationTap(keyId: String) {
         val set = T9PunctSet.forKeyId(keyId) ?: return
+        val wasChineseComposing = chineseInput.isComposing
         finishTransientInput(
             confirmT9Punct = false,
             chineseCommit = ChineseCommit.PENDING_CANDIDATE,
@@ -537,7 +596,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         )
         val eligible = chineseEligible()
         t9PunctCycler.tap(set, allowComposing = eligible)
-        if (!eligible) {
+        if (!eligible || wasChineseComposing) {
             suggestions.refresh()
         }
     }
@@ -619,7 +678,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         }
         chineseLearning.reset()
         // Capture the word before the space so local learning sees it.
-        if (inputMode == InputMode.ENGLISH) {
+        if (inputMode == InputMode.ENGLISH && allowsPersonalizedLearning()) {
             inputSession?.recordWordBefore(
                 currentInputConnection?.getTextBeforeCursor(
                     tuning.input.beforeContextChars,
@@ -656,6 +715,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onEmojiMenuSelected() {
         // The emoji page has no composing/candidate UI; follow the 确认 rule.
         finishComposingForOverlay()
+        capsuleInsets.hide()
         keyboardView.showEmojiPage()
         emoji.ensureLoaded { data -> keyboardView.setEmojiData(data) }
     }
@@ -663,12 +723,14 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onClipboardMenuSelected() {
         // The clipboard page has no composing UI; follow the 确认 rule.
         finishComposingForOverlay()
+        capsuleInsets.hide()
         clipboard.syncEntriesToView()
         keyboardView.showClipboardPage()
     }
 
     override fun onHideKeyboardMenuSelected() {
         finishComposingForOverlay()
+        capsuleInsets.hide()
         requestHideSelf(0)
     }
 
@@ -683,10 +745,15 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onEmojiPageClosed() {
         suggestions.refresh()
+        capsuleInsets.syncVisibility(
+            if (::keyboardView.isInitialized) keyboardView else null,
+            animate = true,
+        )
     }
 
     override fun onClipboardEntry(text: String) {
         chineseLearning.reset()
+        clipboard.consumePendingCapsuleIfMatches(text)
         // The page stays open so several records can be inserted in a row.
         inputController.commit(text)
     }
@@ -709,6 +776,26 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onClipboardPageClosed() {
         suggestions.refresh()
+        capsuleInsets.syncVisibility(
+            if (::keyboardView.isInitialized) keyboardView else null,
+            animate = true,
+        )
+    }
+
+    private fun onClipboardCapsulePaste(text: String) {
+        clipboard.consumePendingCapsule()
+        capsuleInsets.hide()
+        finishTransientInput(
+            chineseCommit = ChineseCommit.PENDING_CANDIDATE,
+            resetLearning = true,
+        )
+        inputController.commit(text)
+        suggestions.refresh()
+    }
+
+    private fun onClipboardCapsuleDismiss() {
+        clipboard.consumePendingCapsule()
+        capsuleInsets.hide()
     }
 
     override fun onKaomoji() {
@@ -765,7 +852,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         // Clear editor-observed composing flag before prefix commit so any
         // transient candidatesStart = -1 callback on non-batching editors
         // cannot wipe the remaining composition.
-        composingObservedInEditor = false
+        composingSpan.reset()
         if (!chineseInput.selectCandidate(index)) return
         suggestions.refresh()
     }
@@ -773,16 +860,21 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onChinesePredictionSelected(text: String) {
         if (!inputMode.isChinese) return
         finishTransientInput()
-        val before = currentInputConnection?.getTextBeforeCursor(
-            ChinesePredictor.CONTEXT_CHARS,
-            0,
-        )
+        val learningAllowed = allowsPersonalizedLearning()
+        val before = if (learningAllowed) {
+            currentInputConnection?.getTextBeforeCursor(
+                ChinesePredictor.CONTEXT_CHARS,
+                0,
+            )
+        } else {
+            null
+        }
         inputController.commit(text)
         chineseLearning.onChineseCommitted(
             committed = text,
             contextBeforeWord = before,
             fromPrediction = true,
-            learningAllowed = allowsPersonalizedLearning(),
+            learningAllowed = learningAllowed,
         )
         suggestions.refresh()
     }
@@ -805,6 +897,20 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                 if (::keyboardView.isInitialized) {
                     keyboardView.setSettings(settings)
                 }
+                val fuzzyChanged = appliedFuzzyPinyin != null &&
+                    appliedFuzzyPinyin != settings.fuzzyPinyinEnabled
+                appliedFuzzyPinyin = settings.fuzzyPinyinEnabled
+                if (fuzzyChanged && ::chineseInput.isInitialized && chineseInput.isComposing) {
+                    finishTransientInput(chineseCommit = ChineseCommit.TYPED_LETTERS)
+                }
+                inputSession?.setFuzzyPinyinEnabled(settings.fuzzyPinyinEnabled)
+                if (fuzzyChanged && keyboardShown && inputMode.isChinese) {
+                    suggestions.refresh(refreshAutoCaps = false)
+                }
+                if (::clipboard.isInitialized) {
+                    clipboard.onCapsuleSettingChanged(settings.clipboardCapsuleEnabled)
+                }
+                capsuleInsets.onSettingChanged(settings.clipboardCapsuleEnabled)
             }
 
             override fun onChineseEnabledTurnedOn() {
@@ -838,10 +944,10 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                     keyboardView.setInputMode(mode)
                 }
                 if (mode.isChinese) {
-                    inputSession?.setChineseSchema(mode.chineseSchema)
+                    inputSession?.configureChinese(mode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
                     if (::rime.isInitialized) {
                         rime.clearError()
-                        rime.prepare(mode.chineseSchema)
+                        rime.prepare(mode.chineseSchema, currentSettings.fuzzyPinyinEnabled)
                     }
                     ensureChinesePredictor()
                 }
@@ -856,12 +962,13 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             override val isDestroyed: Boolean get() = destroyed
             override val isKeyboardShown: Boolean get() = keyboardShown
             override val inputMode: InputMode get() = this@DeepKeyService.inputMode
+            override val fuzzyPinyinEnabled: Boolean get() = currentSettings.fuzzyPinyinEnabled
 
             override fun prepareChineseEngineReset() {
                 chineseLearning.reset()
                 chineseInput.commitTypedLetters()
                 chineseInput.reset()
-                composingObservedInEditor = false
+                composingSpan.reset()
                 rime.cancelPending()
                 inputSession?.replaceChineseEngine(PendingChineseEngine(inputMode.chineseSchema))
                 suggestions.refresh(refreshAutoCaps = false)
@@ -907,17 +1014,17 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             }
 
             override fun commitReplacement(text: String) {
-                composingObservedInEditor = false
+                composingSpan.reset()
                 inputController.commit(text)
             }
 
             override fun finishComposingPunctuation() {
-                composingObservedInEditor = false
+                composingSpan.reset()
                 inputController.finishComposing()
             }
 
             override fun clearComposingPunctuation() {
-                composingObservedInEditor = false
+                composingSpan.reset()
                 inputController.clearComposing()
             }
 
@@ -950,18 +1057,13 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         val session = inputSession ?: return
         if (destroyed || session.hasEnglishPredictor) return
         prediction.ensureLoaded { predictor ->
-            if (destroyed || !predictor.isReady) {
-                predictor.close()
-                return@ensureLoaded
-            }
-            val currentSession = inputSession
-            if (currentSession == null) {
-                predictor.close()
-                return@ensureLoaded
-            }
+            if (destroyed || !predictor.isReady) return@ensureLoaded
+            val currentSession = inputSession ?: return@ensureLoaded
             currentSession.setPredictor(predictor)
             editorInfo?.let(currentSession::updateEditorPolicy)
-            suggestions.refresh(refreshAutoCaps = false)
+            if (keyboardShown) {
+                suggestions.refresh(refreshAutoCaps = false)
+            }
         }
     }
 
@@ -974,8 +1076,16 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     private fun backgroundExecutor(): ExecutorService {
         background?.let { return it }
-        return Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "engine-loader")
+        return ThreadPoolExecutor(
+            1,
+            1,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+        ) { runnable ->
+            Thread(runnable, "engine-loader").apply { isDaemon = true }
+        }.apply {
+            allowCoreThreadTimeOut(true)
         }.also { background = it }
     }
 
@@ -991,7 +1101,9 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         } == true
 
     private fun kaomojiList(): List<String> {
-        val catalog = kaomoji ?: KaomojiRepository.load(this).also { kaomoji = it }
+        val catalog = kaomoji ?: KaomojiRepository.load(this).also { loaded ->
+            if (loaded.isNotEmpty()) kaomoji = loaded
+        }
         return if (::kaomojiHistory.isInitialized) {
             kaomojiHistory.orderCatalog(catalog)
         } else {

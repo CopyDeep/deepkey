@@ -170,4 +170,32 @@ class InputModeManagerTest {
         assertEquals(InputMode.ENGLISH, h.manager.inputMode)
         assertTrue(h.switches.isEmpty())
     }
+
+    @Test
+    fun viewRecreationDuringPasswordFallbackKeepsEnglishAndSyncsChineseToggle() {
+        val h = Harness(
+            settings = KeyboardSettings(chineseLayout = ChineseLayout.T9),
+            persistedMode = InputMode.CHINESE_T9,
+        )
+        val passwordType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        h.manager.syncForEditor(passwordType, 0, field(1, passwordType))
+        assertEquals(InputMode.ENGLISH, h.manager.inputMode)
+
+        // Rotation recreates the input view while still in password fallback:
+        // must stay ENGLISH instead of briefly jumping back to CHINESE_T9.
+        h.manager.syncForViewCreation()
+        assertEquals(InputMode.ENGLISH, h.manager.inputMode)
+        assertEquals(InputMode.CHINESE_T9, h.persistedMode)
+
+        // Disabling Chinese while in password fallback clears persisted Chinese mode
+        // so re-enabling and rotating does not unexpectedly resurrect Chinese.
+        h.settings = KeyboardSettings(chineseLayout = null)
+        h.manager.syncFromStore(persistResolved = true, refreshView = true)
+        assertEquals(InputMode.ENGLISH, h.persistedMode)
+        assertEquals(InputMode.ENGLISH, h.manager.inputMode)
+
+        h.settings = KeyboardSettings(chineseLayout = ChineseLayout.T9)
+        h.manager.syncForViewCreation()
+        assertEquals(InputMode.ENGLISH, h.manager.inputMode)
+    }
 }

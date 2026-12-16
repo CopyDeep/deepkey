@@ -82,6 +82,31 @@ class RimeDeployBuildTest {
         )
         t9Patch.copyTo(File(user, "t9.custom.yaml"), overwrite = true)
 
+        // Derive non-fuzzy ("exact") schemas from the raw upstream schemas (not
+        // via __include of the already-deployed fuzzy rime_ice.schema.yaml,
+        // which librime resolves from user/build) and from the same SSOT
+        // patches with the 6 fuzz rules stripped. Dedicated prism files share
+        // rime_ice.table.bin and rime_ice.userdb.
+        writeExactSchemaFromUpstream(
+            source = File(shared, "rime_ice.schema.yaml"),
+            target = File(shared, "rime_ice_exact.schema.yaml"),
+            oldSchemaId = "rime_ice",
+            newSchemaId = "rime_ice_exact",
+        )
+        writeExactSchemaFromUpstream(
+            source = File(shared, "t9.schema.yaml"),
+            target = File(shared, "t9_exact.schema.yaml"),
+            oldSchemaId = "t9",
+            newSchemaId = "t9_exact",
+            includeReplacement = "rime_ice.schema.yaml:/" to "rime_ice_exact.schema.yaml:/",
+        )
+        val exactPatch = File(user, "rime_ice_exact.custom.yaml").apply {
+            writeText(deriveExactPatch(patch.readText(), prismId = "rime_ice_exact"))
+        }
+        val t9ExactPatch = File(user, "t9_exact.custom.yaml").apply {
+            writeText(deriveExactPatch(t9Patch.readText(), prismId = "t9_exact"))
+        }
+
         RimeNative.nativeBeginDeploy(shared.path, user.path, "prebuild")
         assertTrue(
             "default.yaml deploy failed",
@@ -89,10 +114,12 @@ class RimeDeployBuildTest {
         )
         for (name in listOf(
             "rime_ice.schema.yaml",
+            "rime_ice_exact.schema.yaml",
             "t9.schema.yaml",
+            "t9_exact.schema.yaml",
         )) {
             val schema = File(shared, name)
-            assertTrue("missing $name in source zip", schema.isFile)
+            assertTrue("missing $name in deploy shared dir", schema.isFile)
             assertTrue(
                 "$name deploy failed",
                 RimeNative.nativeDeploySchema(schema.path),
@@ -103,24 +130,49 @@ class RimeDeployBuildTest {
             File(user, "build/rime_ice.table.bin").isFile,
         )
         assertTrue(
+            "deploy did not produce rime_ice_exact.prism.bin",
+            File(user, "build/rime_ice_exact.prism.bin").isFile,
+        )
+        assertTrue(
             "deploy did not produce t9.prism.bin",
             File(user, "build/t9.prism.bin").isFile,
         )
+        assertTrue(
+            "deploy did not produce t9_exact.prism.bin",
+            File(user, "build/t9_exact.prism.bin").isFile,
+        )
         val compiledRimeIce = assertPatchApplied(patch, File(user, "build/rime_ice.schema.yaml"))
+        val compiledRimeIceExact = assertPatchApplied(exactPatch, File(user, "build/rime_ice_exact.schema.yaml"))
         val compiledT9 = assertPatchApplied(t9Patch, File(user, "build/t9.schema.yaml"))
+        val compiledT9Exact = assertPatchApplied(t9ExactPatch, File(user, "build/t9_exact.schema.yaml"))
+        assertFalse(
+            "deployed rime_ice_exact.schema.yaml must not contain fuzz rules",
+            compiledRimeIceExact.contains("fuzz/"),
+        )
+        assertFalse(
+            "deployed t9_exact.schema.yaml must not contain fuzz rules",
+            compiledT9Exact.contains("fuzz/"),
+        )
         assertFalse(
             "deployed t9.schema.yaml still references unavailable t9_processor",
             compiledT9.contains("t9_processor"),
         )
+        assertFalse(
+            "deployed t9_exact.schema.yaml still references unavailable t9_processor",
+            compiledT9Exact.contains("t9_processor"),
+        )
         for (token in listOf("melt_eng", "radical_pinyin", "radical_lookup")) {
-            assertFalse(
-                "deployed rime_ice.schema.yaml still references pruned $token",
-                compiledRimeIce.contains(token),
-            )
-            assertFalse(
-                "deployed t9.schema.yaml still references pruned $token",
-                compiledT9.contains(token),
-            )
+            for ((label, text) in listOf(
+                "rime_ice.schema.yaml" to compiledRimeIce,
+                "rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+                "t9.schema.yaml" to compiledT9,
+                "t9_exact.schema.yaml" to compiledT9Exact,
+            )) {
+                assertFalse(
+                    "deployed $label still references pruned $token",
+                    text.contains(token),
+                )
+            }
         }
         assertFalse(
             "deploy should not produce melt_eng artifacts",
@@ -131,6 +183,43 @@ class RimeDeployBuildTest {
             File(user, "build/radical_pinyin.table.bin").exists(),
         )
         // cache/rime-deploy/user/build is pulled by prebuild-rime-ice.py.
+    }
+
+    private fun writeExactSchemaFromUpstream(
+        source: File,
+        target: File,
+        oldSchemaId: String,
+        newSchemaId: String,
+        includeReplacement: Pair<String, String>? = null,
+    ) {
+        var text = source.readText()
+        val replacedId = text.replaceFirst("schema_id: $oldSchemaId", "schema_id: $newSchemaId")
+        assertFalse(
+            "failed to rewrite schema_id in ${source.name}",
+            replacedId == text,
+        )
+        text = replacedId
+        if (includeReplacement != null) {
+            text = text.replace(includeReplacement.first, includeReplacement.second)
+        }
+        target.writeText(text)
+    }
+
+    private fun deriveExactPatch(sourcePatch: String, prismId: String): String {
+        val out = ArrayList<String>()
+        var insertedPrism = false
+        for (line in sourcePatch.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("speller/algebra/0+:")) continue
+            if (trimmed.startsWith("- fuzz/")) continue
+            out += line
+            if (!insertedPrism && trimmed == "patch:") {
+                out += "  translator/prism: $prismId"
+                insertedPrism = true
+            }
+        }
+        assertTrue("patch header not found while deriving $prismId", insertedPrism)
+        return out.joinToString("\n") + "\n"
     }
 
     private fun assertPatchApplied(patch: File, compiledSchemaFile: File): String {

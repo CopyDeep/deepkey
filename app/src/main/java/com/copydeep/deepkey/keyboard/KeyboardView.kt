@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.ime.AutoCaps
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
@@ -163,6 +164,12 @@ class KeyboardView @JvmOverloads constructor(
 
     var listener: Listener? = null
 
+    /** Invoked right before showing a floating capsule toast so co-located overlays can yield. */
+    internal var onBeforeShowToast: (() -> Unit)? = null
+
+    /** Invoked when window width or screen cutout offset updates [metrics] without a parent relayout. */
+    internal var onMetricsUpdated: (() -> Unit)? = null
+
     var theme: KeyboardTheme = KeyboardTheme.from(context)
         set(value) {
             field = value
@@ -271,6 +278,9 @@ class KeyboardView @JvmOverloads constructor(
                 keepPointerId = pointerId,
             )
         },
+        resolveCurrentKey = { keyId -> geometry.keyRects.firstOrNull { it.key.id == keyId } },
+        currentMetrics = { metrics },
+        currentTheme = { theme },
         handler = handler,
     )
 
@@ -381,14 +391,16 @@ class KeyboardView @JvmOverloads constructor(
     fun setEmojiHistory(items: List<String>) {
         emojiHistory = items
         if (isEmojiPageActive) {
-            if (items.isNotEmpty() && emojiPage.isViewingHistory() && emojiPageLayout != null) {
+            val currentLayout = emojiPageLayout
+            val historyCurrentlyPopulated = currentLayout?.sectionFor(EmojiCategory.HISTORY)?.emoji?.isNotEmpty() == true
+            if (items.isNotEmpty() && emojiPage.isViewingHistory() && historyCurrentlyPopulated) {
                 emojiHistoryDirty = true
                 return
             }
             emojiHistoryDirty = false
-            val anchor = emojiPage.currentAnchor()
             geometry.rebuildEmojiLayout()
-            emojiPage.onLayoutChanged(anchor)
+            // HISTORY section width is invariant to history.size; keep the exact
+            // pixel scroll position instead of snapping back to a column edge.
             invalidate()
         } else {
             emojiHistoryDirty = false
@@ -409,6 +421,9 @@ class KeyboardView @JvmOverloads constructor(
         val changed = clipboardRecentEntries != recent || clipboardFavoriteEntries != favorites
         clipboardRecentEntries = recent
         clipboardFavoriteEntries = favorites
+        if (changed || (recent.isEmpty() && favorites.isEmpty())) {
+            renderer.clearClipboardCaches()
+        }
         if (isClipboardPageActive) {
             geometry.rebuildClipboardLayout()
             if (changed) clipboardPage.onEntriesChanged() else invalidate()
@@ -464,8 +479,11 @@ class KeyboardView @JvmOverloads constructor(
         if (activePage != page) return
         activePage = null
         when (page) {
-            KeyboardPage.EMOJI -> emojiPage.cancel()
-            KeyboardPage.CLIPBOARD -> clipboardPage.cancel()
+            KeyboardPage.EMOJI -> emojiPage.cancel(notifyDeleteEnded = false)
+            KeyboardPage.CLIPBOARD -> {
+                clipboardPage.cancel()
+                renderer.clearClipboardCaches()
+            }
         }
         shift.reset()
         strip.applyReturnState()
@@ -618,6 +636,7 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     fun showToast(message: String) {
+        onBeforeShowToast?.invoke()
         val popup = toastPopup
             ?: KeyboardToastPopup(this, handler, tuning.animation).also { toastPopup = it }
         popup.show(message, metrics, theme)
@@ -654,6 +673,7 @@ class KeyboardView @JvmOverloads constructor(
             detaching = true,
         )
         feedbackController.detach()
+        removeCallbacks(syncWindowPositionRunnable)
         handler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
     }
@@ -661,7 +681,11 @@ class KeyboardView @JvmOverloads constructor(
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         toastPopup?.dismiss()
+        val wasTrackpad = trackpad.isActive
+        val wasDeleteRepeating = isDeleteRepeating
         cancelTouch()
+        if (wasTrackpad) onTrackpadEnded()
+        if (wasDeleteRepeating) listener?.onDeleteRepeatEnded()
         geometry.environmentDirty = true
         requestLayout()
         invalidate()
@@ -694,27 +718,66 @@ class KeyboardView @JvmOverloads constructor(
         setMeasuredDimension(width, geometry.measuredHeightPx())
     }
 
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val result = super.onApplyWindowInsets(insets)
+        // A 180-degree landscape flip swaps the display cutout between left and
+        // right without changing width/height or triggering onSizeChanged.
+        post(syncWindowPositionRunnable)
+        return result
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (width > 0) {
+            getLocationOnScreen(geometry.screenLocation)
+            if (geometry.screenLocation[0].toFloat() != geometry.environment.windowLeftPx) {
+                post(syncWindowPositionRunnable)
+            }
+        }
+    }
+
+    private val syncWindowPositionRunnable = Runnable {
+        if (!isAttachedToWindow || width <= 0) return@Runnable
+        getLocationOnScreen(geometry.screenLocation)
+        val screenLeft = geometry.screenLocation[0].toFloat()
+        if (screenLeft == geometry.environment.windowLeftPx) return@Runnable
+        applyGeometryChange(width, height, screenLeft, applyEnv = true)
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (languageMenu.isActive) languageMenu.cancel()
         getLocationOnScreen(geometry.screenLocation)
         val screenLeft = geometry.screenLocation[0].toFloat()
-        if (w > 0 && (w != metrics.widthPx || screenLeft != geometry.environment.windowLeftPx)) {
-            touch.resetInteractiveState(
-                resetCandidateEditor = false,
-                revertPlane = false,
-                resetTrackpadFade = false,
-            )
-            toastPopup?.dismiss()
+        val resized = (oldw > 0 || oldh > 0) && (w != oldw || h != oldh)
+        val shifted = w > 0 && (w != metrics.widthPx || screenLeft != geometry.environment.windowLeftPx)
+        if (resized || shifted) {
+            applyGeometryChange(w, h, screenLeft, applyEnv = shifted)
+        }
+    }
+
+    private fun applyGeometryChange(w: Int, h: Int, screenLeft: Float, applyEnv: Boolean) {
+        val wasTrackpad = trackpad.isActive
+        val wasDeleteRepeating = isDeleteRepeating
+        touch.resetInteractiveState(
+            resetCandidateEditor = false,
+            revertPlane = false,
+            resetTrackpadFade = false,
+        )
+        toastPopup?.dismiss()
+        if (applyEnv) {
             geometry.applyEnvironment(
                 windowWidthPx = w,
                 windowLeftPx = screenLeft,
             )
-            if (geometry.measuredHeightPx() != h) {
-                requestLayout()
-            }
-            invalidate()
         }
+        onMetricsUpdated?.invoke()
+        if (wasTrackpad) onTrackpadEnded()
+        if (wasDeleteRepeating) listener?.onDeleteRepeatEnded()
+        if (applyEnv && geometry.measuredHeightPx() != h) {
+            requestLayout()
+        }
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -745,12 +808,11 @@ class KeyboardView @JvmOverloads constructor(
         feedbackController.trigger(event)
     }
 
-    internal fun previewCharKey(pointerId: Int, key: KeyRect, pressX: Float, pressY: Float) {
+    internal fun previewCharKey(pointerId: Int, key: KeyRect, pressX: Float) {
         popupController.previewKey(
             pointerId,
             key,
             pressX,
-            pressY,
             plane,
             shiftState,
             metrics,

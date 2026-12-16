@@ -102,6 +102,7 @@ internal class ClipboardPageController(private val view: KeyboardView) {
         tapFeedback.cancel()
         settleAnimator.cancel()
         menu.dismiss()
+        confirm.dismiss()
         viewer.onMetricsChanged()
         dragOffsetPx = 0f
         resetGridTouch()

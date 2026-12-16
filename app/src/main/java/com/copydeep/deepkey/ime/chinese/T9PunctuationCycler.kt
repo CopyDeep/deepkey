@@ -74,9 +74,6 @@ class T9PunctuationCycler(
     val activeKeyId: String?
         get() = activeSet?.keyId
 
-    val currentText: String?
-        get() = activeSet?.cycle?.getOrNull(cycleIndex)
-
     /**
      * Starts or advances the punctuation cycle for [set] and returns the active mark.
      *

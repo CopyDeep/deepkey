@@ -13,6 +13,7 @@ data class ChineseHistoryEntry(
 interface ChineseUserHistory {
     fun starters(limit: Int): List<ChineseHistoryEntry> = emptyList()
     fun continuations(head: String, limit: Int): List<ChineseHistoryEntry> = emptyList()
+    fun hasContinuations(head: String): Boolean = continuations(head, 1).isNotEmpty()
     fun recordStarter(word: String) {}
     fun recordPair(previous: String, next: String) {}
 }
@@ -58,18 +59,18 @@ class ChinesePredictor(
      */
     fun matchedHead(before: CharSequence?): String? {
         if (before.isNullOrEmpty() || classifyContext(before) != ContextKind.CJK) return null
-        val runLen = trailingCjkLength(before)
-        if (runLen <= 0) return null
-        val maxHead = runLen.coerceAtMost(MAX_HEAD_LENGTH)
-        for (len in maxHead downTo 1) {
-            val head = before.subSequence(before.length - len, before.length).toString()
-            if (history?.continuations(head, 1)?.isNotEmpty() == true ||
+        val starts = IntArray(MAX_HEAD_LENGTH)
+        val count = trailingCjkStartOffsets(before, starts)
+        if (count <= 0) return null
+        for (len in count downTo 1) {
+            val head = before.subSequence(starts[len - 1], before.length).toString()
+            if (history?.hasContinuations(head) == true ||
                 lexicon.continuations(head).isNotEmpty()
             ) {
                 return head
             }
         }
-        return before.subSequence(before.length - 1, before.length).toString()
+        return before.subSequence(starts[0], before.length).toString()
     }
 
     private fun collectStarters(limit: Int): List<String> {
@@ -94,25 +95,25 @@ class ChinesePredictor(
     }
 
     private fun collectCjkContinuations(before: CharSequence, limit: Int): List<String> {
-        val runLen = trailingCjkLength(before)
-        if (runLen <= 0) return emptyList()
+        val starts = IntArray(MAX_HEAD_LENGTH)
+        val count = trailingCjkStartOffsets(before, starts)
+        if (count <= 0) return emptyList()
 
         val out = ArrayList<String>(limit)
         val seen = HashSet<String>(limit * 2)
         var promotedUsed = 0
 
-        val maxHead = runLen.coerceAtMost(MAX_HEAD_LENGTH)
-        for (len in maxHead downTo 2) {
+        for (len in count downTo 2) {
             if (out.size >= limit) break
-            val head = before.subSequence(before.length - len, before.length).toString()
+            val head = before.subSequence(starts[len - 1], before.length).toString()
             promotedUsed += appendTieredHead(head, out, seen, limit, MAX_HISTORY_TOP_SLOTS - promotedUsed)
         }
 
         // Use the single-character suffix directly for 1-char context, or only as a
         // backfill when longer suffixes had sparse coverage (prevents unrelated tail-char
         // compounds from polluting rich 2-char phrases like 今天 / 手机).
-        if (out.size < limit && (runLen == 1 || out.size < SINGLE_CHAR_BACKFILL_THRESHOLD)) {
-            val head1 = before.subSequence(before.length - 1, before.length).toString()
+        if (out.size < limit && (count == 1 || out.size < SINGLE_CHAR_BACKFILL_THRESHOLD)) {
+            val head1 = before.subSequence(starts[0], before.length).toString()
             appendTieredHead(head1, out, seen, limit, MAX_HISTORY_TOP_SLOTS - promotedUsed)
         }
         return out
@@ -182,16 +183,21 @@ class ChinesePredictor(
         return promoted
     }
 
-    private fun trailingCjkLength(before: CharSequence): Int {
+    /**
+     * Records the UTF-16 start offsets of the last `1..starts.size` contiguous
+     * Han code points into [starts] (so `starts[k - 1]` begins the `k`-character
+     * Han suffix, never splitting non-BMP CJK Extension B+ surrogate pairs).
+     */
+    private fun trailingCjkStartOffsets(before: CharSequence, starts: IntArray): Int {
         var index = before.length
-        var codePoints = 0
-        while (index > 0 && codePoints < MAX_CONTEXT_CHARS) {
+        var count = 0
+        while (index > 0 && count < starts.size) {
             val cp = Character.codePointBefore(before, index)
             if (!isHanCodePoint(cp)) break
             index -= Character.charCount(cp)
-            codePoints++
+            starts[count++] = index
         }
-        return before.length - index
+        return count
     }
 
     private fun collectUnique(items: List<String>, limit: Int): List<String> {
@@ -226,7 +232,6 @@ class ChinesePredictor(
     internal companion object {
         const val DEFAULT_LIMIT = 24
         const val CONTEXT_CHARS = 32
-        private const val MAX_CONTEXT_CHARS = 4
         private const val MAX_HEAD_LENGTH = 3
         private const val SINGLE_CHAR_BACKFILL_THRESHOLD = 6
         private const val STARTER_PROMOTE_MIN_COUNT = 2
@@ -268,9 +273,6 @@ class ChinesePredictor(
 
         internal fun isHanCodePoint(codePoint: Int): Boolean =
             Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN
-
-        internal fun isCjkIdeograph(ch: Char): Boolean =
-            isHanCodePoint(ch.code)
 
         internal fun isPureCjk(text: CharSequence): Boolean {
             if (text.isEmpty()) return false

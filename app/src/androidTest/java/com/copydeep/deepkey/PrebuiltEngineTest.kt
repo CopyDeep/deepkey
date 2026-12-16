@@ -463,4 +463,45 @@ class PrebuiltEngineTest {
         )
         RimeNative.nativeClear(session)
     }
+
+    @Test
+    fun exactSchemasDisableFuzzyPinyinWhileKeepingExactAndTransposition() {
+        val manifest = RimeAssets.loadManifest(context)
+        val shared = RimeAssets.installTo(context, root, manifest)
+        val user = File(root, "user").apply { mkdirs() }
+
+        assertTrue(RimeNative.nativeStart(shared.path, user.path, "test"))
+        session = RimeNative.nativeCreateSession()
+        assertTrue(session != 0L)
+
+        // QWERTY exact schema: exact pinyin and upstream 26-key typo tolerance stay,
+        // while the 6 fuzzy pinyin rules (z/zh, c/ch, s/sh, en/eng, in/ing) are off.
+        assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.QWERTY.exactSchemaId))
+        assertCandidates("nihao", "你好")
+        assertCandidates("zhongguo", "中国")
+        assertCandidates("zih", "知")
+        assertCandidatesAbsent("zongguo", "中国", limit = 20)
+        assertCandidatesAbsent("penyou", "朋友", limit = 20)
+        assertCandidatesAbsent("mintian", "明天", limit = 20)
+
+        // T9 exact schema: exact T9 matches stay, while fuzzy T9 combinations do not.
+        assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.T9.exactSchemaId))
+        assertCandidates("64426", "你好")
+        assertCandidates("94664486", "中国")
+        assertCandidatesAbsent("9664486", "中国", limit = 20) // zongguo on T9
+
+        // Switching back to fuzzy schemas via RimeChineseEngine restores fuzzy candidates.
+        val engine = RimeChineseEngine(
+            session = session,
+            initialSchema = ChineseSchema.QWERTY,
+            initialFuzzyPinyin = false,
+        )
+        assertTrue(engine.setSchema(ChineseSchema.QWERTY))
+        assertTrue(engine.setFuzzyPinyinEnabled(true))
+        assertCandidates("zongguo", "中国")
+        assertTrue(engine.setFuzzyPinyinEnabled(false))
+        assertCandidatesAbsent("zongguo", "中国", limit = 20)
+        // Engine shares our test session; clear session ref after tearDown destroys it.
+        engine.markClosedLocally()
+    }
 }

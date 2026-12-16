@@ -5,7 +5,9 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -14,14 +16,51 @@
 namespace {
 
 constexpr jchar kReplacementChar = 0xFFFD;
+constexpr size_t kStackSpanCapacity = 128;
 
-std::string ToUtf8(JNIEnv* env, jstring value) {
-    std::string out;
-    if (!value) return out;
+std::atomic<jclass> g_string_class{nullptr};
+std::mutex g_string_class_mutex;
+
+jclass GetStringClass(JNIEnv* env) {
+    jclass cached = g_string_class.load(std::memory_order_acquire);
+    if (cached) return cached;
+    std::lock_guard<std::mutex> lock(g_string_class_mutex);
+    cached = g_string_class.load(std::memory_order_relaxed);
+    if (cached) return cached;
+    jclass local = env->FindClass("java/lang/String");
+    if (!local) return nullptr;
+    auto global = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (!global) return nullptr;
+    g_string_class.store(global, std::memory_order_release);
+    return global;
+}
+
+struct JStringCharsGuard {
+    JNIEnv* env;
+    jstring value;
+    const jchar* chars;
+
+    JStringCharsGuard(JNIEnv* env, jstring value)
+        : env(env), value(value), chars(value ? env->GetStringChars(value, nullptr) : nullptr) {}
+
+    ~JStringCharsGuard() {
+        if (chars) env->ReleaseStringChars(value, chars);
+    }
+
+    JStringCharsGuard(const JStringCharsGuard&) = delete;
+    JStringCharsGuard& operator=(const JStringCharsGuard&) = delete;
+};
+
+bool ToUtf8(JNIEnv* env, jstring value, std::string* out) {
+    out->clear();
+    if (!value) return true;
     const jsize length = env->GetStringLength(value);
-    const jchar* chars = env->GetStringChars(value, nullptr);
-    if (!chars) return out;
-    out.reserve(static_cast<size_t>(length));
+    if (env->ExceptionCheck()) return false;
+    JStringCharsGuard guard(env, value);
+    if (!guard.chars) return false;
+    const jchar* chars = guard.chars;
+    out->reserve(static_cast<size_t>(length));
     for (jsize i = 0; i < length; ++i) {
         uint32_t c = chars[i];
         if (c >= 0xD800 && c <= 0xDBFF) {
@@ -37,23 +76,22 @@ std::string ToUtf8(JNIEnv* env, jstring value) {
             c = kReplacementChar;
         }
         if (c < 0x80) {
-            out += static_cast<char>(c);
+            *out += static_cast<char>(c);
         } else if (c < 0x800) {
-            out += static_cast<char>(0xC0 | (c >> 6));
-            out += static_cast<char>(0x80 | (c & 0x3F));
+            *out += static_cast<char>(0xC0 | (c >> 6));
+            *out += static_cast<char>(0x80 | (c & 0x3F));
         } else if (c < 0x10000) {
-            out += static_cast<char>(0xE0 | (c >> 12));
-            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (c & 0x3F));
+            *out += static_cast<char>(0xE0 | (c >> 12));
+            *out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            *out += static_cast<char>(0x80 | (c & 0x3F));
         } else {
-            out += static_cast<char>(0xF0 | (c >> 18));
-            out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
-            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (c & 0x3F));
+            *out += static_cast<char>(0xF0 | (c >> 18));
+            *out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            *out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            *out += static_cast<char>(0x80 | (c & 0x3F));
         }
     }
-    env->ReleaseStringChars(value, chars);
-    return out;
+    return true;
 }
 
 inline bool IsContinuation(unsigned char b) {
@@ -124,17 +162,18 @@ jstring ToJava(JNIEnv* env, const std::string& value) {
     return ToJava(env, value, &scratch);
 }
 
-deepkey::Paths ToPaths(JNIEnv* env, jstring shared, jstring user, jstring version) {
-    return {ToUtf8(env, shared), ToUtf8(env, user), ToUtf8(env, version)};
+bool ToPaths(JNIEnv* env, jstring shared, jstring user, jstring version, deepkey::Paths* out) {
+    return ToUtf8(env, shared, &out->shared_dir) &&
+           ToUtf8(env, user, &out->user_dir) &&
+           ToUtf8(env, version, &out->version);
 }
 
 jobjectArray ToArray(JNIEnv* env, const std::vector<std::string>& items,
                      std::vector<jchar>* scratch) {
-    jclass string_class = env->FindClass("java/lang/String");
+    jclass string_class = GetStringClass(env);
     if (!string_class) return nullptr;
     jobjectArray array =
         env->NewObjectArray(static_cast<jsize>(items.size()), string_class, nullptr);
-    env->DeleteLocalRef(string_class);
     if (!array) return nullptr;
     for (size_t i = 0; i < items.size(); ++i) {
         jstring item = ToJava(env, items[i], scratch);
@@ -160,7 +199,9 @@ jobjectArray ToArray(JNIEnv* env, const std::vector<std::string>& items,
 
 RIME_JNI(jboolean, nativeStart)(JNIEnv* env, jclass, jstring shared, jstring user, jstring version) {
     try {
-        return deepkey::Start(ToPaths(env, shared, user, version)) ? JNI_TRUE : JNI_FALSE;
+        deepkey::Paths paths;
+        if (!ToPaths(env, shared, user, version, &paths)) return JNI_FALSE;
+        return deepkey::Start(paths) ? JNI_TRUE : JNI_FALSE;
     } catch (...) {
         return JNI_FALSE;
     }
@@ -175,14 +216,18 @@ RIME_JNI(void, nativeStop)(JNIEnv*, jclass) {
 
 RIME_JNI(void, nativeBeginDeploy)(JNIEnv* env, jclass, jstring shared, jstring user, jstring version) {
     try {
-        deepkey::BeginDeploy(ToPaths(env, shared, user, version));
+        deepkey::Paths paths;
+        if (!ToPaths(env, shared, user, version, &paths)) return;
+        deepkey::BeginDeploy(paths);
     } catch (...) {
     }
 }
 
 RIME_JNI(jboolean, nativeDeploySchema)(JNIEnv* env, jclass, jstring file) {
     try {
-        return deepkey::DeploySchema(ToUtf8(env, file)) ? JNI_TRUE : JNI_FALSE;
+        std::string file_utf8;
+        if (!ToUtf8(env, file, &file_utf8)) return JNI_FALSE;
+        return deepkey::DeploySchema(file_utf8) ? JNI_TRUE : JNI_FALSE;
     } catch (...) {
         return JNI_FALSE;
     }
@@ -190,7 +235,10 @@ RIME_JNI(jboolean, nativeDeploySchema)(JNIEnv* env, jclass, jstring file) {
 
 RIME_JNI(jboolean, nativeDeployConfig)(JNIEnv* env, jclass, jstring name, jstring key) {
     try {
-        return deepkey::DeployConfig(ToUtf8(env, name), ToUtf8(env, key)) ? JNI_TRUE : JNI_FALSE;
+        std::string name_utf8;
+        std::string key_utf8;
+        if (!ToUtf8(env, name, &name_utf8) || !ToUtf8(env, key, &key_utf8)) return JNI_FALSE;
+        return deepkey::DeployConfig(name_utf8, key_utf8) ? JNI_TRUE : JNI_FALSE;
     } catch (...) {
         return JNI_FALSE;
     }
@@ -213,7 +261,9 @@ RIME_JNI(void, nativeDestroySession)(JNIEnv*, jclass, jlong session) {
 
 RIME_JNI(jboolean, nativeSelectSchema)(JNIEnv* env, jclass, jlong session, jstring schema) {
     try {
-        return deepkey::SelectSchema(static_cast<uint64_t>(session), ToUtf8(env, schema))
+        std::string schema_utf8;
+        if (!ToUtf8(env, schema, &schema_utf8)) return JNI_FALSE;
+        return deepkey::SelectSchema(static_cast<uint64_t>(session), schema_utf8)
             ? JNI_TRUE
             : JNI_FALSE;
     } catch (...) {
@@ -223,14 +273,18 @@ RIME_JNI(jboolean, nativeSelectSchema)(JNIEnv* env, jclass, jlong session, jstri
 
 RIME_JNI(void, nativeSetOption)(JNIEnv* env, jclass, jlong session, jstring option, jboolean value) {
     try {
-        deepkey::SetOption(static_cast<uint64_t>(session), ToUtf8(env, option), value == JNI_TRUE);
+        std::string option_utf8;
+        if (!ToUtf8(env, option, &option_utf8)) return;
+        deepkey::SetOption(static_cast<uint64_t>(session), option_utf8, value == JNI_TRUE);
     } catch (...) {
     }
 }
 
 RIME_JNI(jboolean, nativeSetInput)(JNIEnv* env, jclass, jlong session, jstring input) {
     try {
-        return deepkey::SetInput(static_cast<uint64_t>(session), ToUtf8(env, input))
+        std::string input_utf8;
+        if (!ToUtf8(env, input, &input_utf8)) return JNI_FALSE;
+        return deepkey::SetInput(static_cast<uint64_t>(session), input_utf8)
             ? JNI_TRUE
             : JNI_FALSE;
     } catch (...) {
@@ -249,22 +303,32 @@ RIME_JNI(jobjectArray, nativeMenu)(JNIEnv* env, jclass, jlong session, jint limi
     try {
         if (!spans || limit <= 0 || limit > std::numeric_limits<jint>::max() - 1) return nullptr;
         if (env->GetArrayLength(spans) < limit + 1) return nullptr;
-        if (comments && env->GetArrayLength(comments) < limit) return nullptr;
+        const size_t comments_len =
+            comments ? static_cast<size_t>(std::max<jsize>(0, env->GetArrayLength(comments))) : 0;
+        const bool include_comments = comments != nullptr && comments_len > 0;
         deepkey::Menu menu;
-        const bool include_comments = comments != nullptr;
         if (!deepkey::GetMenu(static_cast<uint64_t>(session), static_cast<size_t>(limit), &menu,
                               include_comments)) {
             return nullptr;
         }
         const size_t count = std::min(menu.ends.size(), static_cast<size_t>(limit));
-        std::vector<jint> out(count + 1);
+        const size_t span_count = count + 1;
+        jint stack_out[kStackSpanCapacity];
+        std::vector<jint> heap_out;
+        jint* out = stack_out;
+        if (span_count > kStackSpanCapacity) {
+            heap_out.resize(span_count);
+            out = heap_out.data();
+        }
         out[0] = static_cast<jint>(menu.start);
         for (size_t i = 0; i < count; ++i) out[i + 1] = menu.ends[i];
-        env->SetIntArrayRegion(spans, 0, static_cast<jsize>(out.size()), out.data());
+        env->SetIntArrayRegion(spans, 0, static_cast<jsize>(span_count), out);
         if (env->ExceptionCheck()) return nullptr;
         std::vector<jchar> utf16_scratch;
         if (include_comments) {
-            const size_t comment_count = std::min(menu.comments.size(), count);
+            const size_t comment_slots =
+                std::min({count, comments_len, deepkey::kMaxMenuComments});
+            const size_t comment_count = std::min(menu.comments.size(), comment_slots);
             for (size_t i = 0; i < comment_count; ++i) {
                 if (menu.comments[i].empty()) {
                     env->SetObjectArrayElement(comments, static_cast<jsize>(i), nullptr);
@@ -280,7 +344,7 @@ RIME_JNI(jobjectArray, nativeMenu)(JNIEnv* env, jclass, jlong session, jint limi
                 env->DeleteLocalRef(comment);
                 if (env->ExceptionCheck()) return nullptr;
             }
-            for (size_t i = comment_count; i < count; ++i) {
+            for (size_t i = comment_count; i < comment_slots; ++i) {
                 env->SetObjectArrayElement(comments, static_cast<jsize>(i), nullptr);
                 if (env->ExceptionCheck()) return nullptr;
             }
@@ -318,6 +382,8 @@ RIME_JNI(jstring, nativeVersion)(JNIEnv* env, jclass) {
     try {
         return ToJava(env, deepkey::Version());
     } catch (...) {
-        return nullptr;
+        if (env->ExceptionCheck()) return nullptr;
+        const jchar empty = 0;
+        return env->NewString(&empty, 0);
     }
 }

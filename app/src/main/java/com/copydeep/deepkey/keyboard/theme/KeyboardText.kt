@@ -105,17 +105,6 @@ internal object KeyboardText {
         measuredWidth: Float,
     ): Float = centerX + measuredWidth / 2f - bounds.exactCenterX()
 
-    /** Baseline that puts the label's ink box vertically on [centerY]. */
-    fun inkCenteredBaseline(
-        paint: Paint,
-        label: String,
-        centerY: Float,
-        bounds: Rect,
-    ): Float {
-        paint.getTextBounds(label, 0, label.length, bounds)
-        return inkCenteredBaselineFromBounds(bounds, centerY)
-    }
-
     /** Baseline from pre-populated ink [bounds] so callers avoid a second [Paint.getTextBounds]. */
     fun inkCenteredBaselineFromBounds(bounds: Rect, centerY: Float): Float =
         centerY - bounds.exactCenterY()

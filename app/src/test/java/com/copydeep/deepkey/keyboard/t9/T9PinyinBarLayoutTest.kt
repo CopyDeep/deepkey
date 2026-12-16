@@ -50,5 +50,7 @@ class T9PinyinBarLayoutTest {
         val scrolled = narrow.scrollToEnsureVisible(5, 0f)
         assertTrue(scrolled > 0f)
         assertEquals(5, narrow.indexAt(200f, scrolled))
+        // Wrapping back to index 0 restores scroll to 0f so the leading inset stays visible.
+        assertEquals(0f, narrow.scrollToEnsureVisible(0, scrolled), 0.001f)
     }
 }

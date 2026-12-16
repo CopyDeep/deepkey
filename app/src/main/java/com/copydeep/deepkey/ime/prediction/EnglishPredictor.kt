@@ -44,7 +44,7 @@ class EnglishPredictor(
     fun recordCommitted(text: String, previousWord: String?) {
         val word = normalizeWord(text)
         if (word.isEmpty() || containsDigit(word)) return
-        history?.record(previousWord, word)
+        history?.record(sanitizePreviousWord(previousWord), word)
     }
 
     /** Records the trailing word when the user commits a space. */
@@ -52,15 +52,7 @@ class EnglishPredictor(
         val context = parse(before?.toString().orEmpty())
         val word = learnableWord(context.currentToken) ?: return
         if (containsDigit(word)) return
-        history?.record(context.previousWord, word)
-    }
-
-    fun clearHistory(): Boolean = history?.clearAndConfirm() ?: true
-
-    fun historySnapshot(): EnglishHistorySnapshot? = history?.snapshot()
-
-    fun close() {
-        history?.close()
+        history?.record(sanitizePreviousWord(context.previousWord), word)
     }
 
     private fun addLiteral(context: Context, out: MutableList<Suggestion>) {
@@ -83,27 +75,23 @@ class EnglishPredictor(
     ) {
         if (out.size >= limit) return
         val token = context.currentToken
-        val lowerToken = token.lowercase(Locale.ROOT)
-        val lowerPrevious = context.previousWord?.lowercase(Locale.ROOT)
+        val lowerToken = normalizeLookupKey(token)
+        val lowerPrevious = context.previousWord?.let(::normalizeLookupKey)
         val prefixLength = token.codePointCount(0, token.length)
         val seen = HashSet<String>()
-        val candidates = lexicon.completions(lowerToken, limit * 6)
-            .asSequence()
-            .map { it to score(it, lowerPrevious) }
-            .sortedByDescending { it.second }
-
-        for ((entry, _) in candidates) {
+        val candidates = rankCandidates(lexicon.completions(lowerToken, limit * 6), lowerPrevious)
+        for (entry in candidates) {
             if (out.size >= limit) break
             val display = displayCompletion(entry.display, token, capitalization)
             if (display == token) continue
-            val key = entry.word.lowercase(Locale.ROOT)
+            val key = asciiLower(entry.word)
             if (!seen.add(key)) continue
             out += Suggestion(
                 label = display,
                 commitText = display,
                 kind = SuggestionKind.COMPLETION,
                 replacePrefix = prefixLength,
-                learnWord = display.lowercase(Locale.ROOT),
+                learnWord = asciiLower(display),
                 previousWord = context.previousWord,
             )
         }
@@ -116,17 +104,14 @@ class EnglishPredictor(
         out: MutableList<Suggestion>,
     ) {
         val previous = context.previousWord
-        val lowerPrevious = previous?.lowercase(Locale.ROOT)
+        val lowerPrevious = previous?.let(::normalizeLookupKey)
         val seen = HashSet<String>()
 
         if (lowerPrevious != null) {
-            val candidates = lexicon.nextWords(lowerPrevious, limit * 6)
-                .asSequence()
-                .map { it to score(it, lowerPrevious) }
-                .sortedByDescending { it.second }
-            for ((entry, _) in candidates) {
+            val candidates = rankCandidates(lexicon.nextWords(lowerPrevious, limit * 6), lowerPrevious)
+            for (entry in candidates) {
                 if (out.size >= limit) break
-                val key = entry.word.lowercase(Locale.ROOT)
+                val key = asciiLower(entry.word)
                 if (!seen.add(key)) continue
                 val display = displayPrediction(entry.display, capitalization, context.sentenceStart)
                 out += predictionSuggestion(display, context, previous)
@@ -157,19 +142,49 @@ class EnglishPredictor(
         previousWord = previousWord,
     )
 
-    private fun score(entry: WordEntry, lowerPreviousWord: String?): Double {
-        var score = entry.count.toDouble() * prior(entry.word)
-        val history = history ?: return score
-        val wordCount = history.wordCount(entry.word)
-        val pairCount = if (lowerPreviousWord.isNullOrEmpty()) {
-            0
+    private fun rankCandidates(
+        raw: List<WordEntry>,
+        lowerPreviousWord: String?,
+    ): List<WordEntry> {
+        val n = raw.size
+        if (n <= 1) return raw
+        val scores = DoubleArray(n)
+        val hist = history
+        if (hist != null) {
+            val wordCounts = IntArray(n)
+            val bigramCounts = IntArray(n)
+            hist.batchCounts(lowerPreviousWord, raw, wordCounts, bigramCounts)
+            for (i in 0 until n) {
+                val entry = raw[i]
+                var s = entry.count.toDouble() * prior(entry.word)
+                val wc = wordCounts[i]
+                val bc = bigramCounts[i]
+                if (wc > 0 || bc > 0) {
+                    s *= 1.0 + 0.15 * ln(1.0 + wc + 2.0 * bc)
+                }
+                scores[i] = s
+            }
         } else {
-            history.bigramCount(lowerPreviousWord, entry.word)
+            for (i in 0 until n) {
+                val entry = raw[i]
+                scores[i] = entry.count.toDouble() * prior(entry.word)
+            }
         }
-        if (wordCount > 0 || pairCount > 0) {
-            score *= 1.0 + 0.15 * ln(1.0 + wordCount + 2.0 * pairCount)
+        // Small candidate pool (<= 18): insertion sort preserves stability with zero Pair boxing.
+        val ordered = ArrayList<WordEntry>(raw)
+        for (i in 1 until n) {
+            val keyEntry = ordered[i]
+            val keyScore = scores[i]
+            var j = i - 1
+            while (j >= 0 && scores[j] < keyScore) {
+                ordered[j + 1] = ordered[j]
+                scores[j + 1] = scores[j]
+                j--
+            }
+            ordered[j + 1] = keyEntry
+            scores[j + 1] = keyScore
         }
-        return score
+        return ordered
     }
 
     private data class Context(
@@ -192,15 +207,16 @@ class EnglishPredictor(
         val endsWithWhitespace = text.isNotEmpty() && text.last().isWhitespace()
 
         var previousEnd = index
-        var crossedSentenceBoundary = false
+        var crossedBoundary = false
         while (previousEnd >= 0 && !isTokenCharacter(text[previousEnd])) {
-            if (isSentenceBoundary(text[previousEnd])) {
-                crossedSentenceBoundary = true
+            val ch = text[previousEnd]
+            if (isSentenceBoundary(ch) || !ch.isWhitespace()) {
+                crossedBoundary = true
                 break
             }
             previousEnd--
         }
-        val previousWord = if (!crossedSentenceBoundary && previousEnd >= 0) {
+        val previousWord = if (!crossedBoundary && previousEnd >= 0) {
             var previousStart = previousEnd
             while (previousStart >= 0 && isTokenCharacter(text[previousStart])) previousStart--
             if (previousEnd > previousStart) {
@@ -212,7 +228,9 @@ class EnglishPredictor(
             null
         }
 
-        val sentenceStart = AutoCaps.isSentenceStart(text)
+        // Next-word predictions after terminal punctuation insert a leading space,
+        // so treat `"Hello."` as a sentence start for prediction capitalization.
+        val sentenceStart = AutoCaps.isSentenceStart(text, requireSpaceAfterTerminator = false)
 
         return Context(
             currentToken = currentToken,
@@ -284,7 +302,11 @@ class EnglishPredictor(
         var end = text.length
         while (start < end && !isTokenCharacter(text[start])) start++
         while (end > start && !isTokenCharacter(text[end - 1])) end--
-        return if (start < end) text.substring(start, end).lowercase(Locale.ROOT) else ""
+        return if (start < end) {
+            normalizeApostrophes(text.substring(start, end)).trimEnd('\'').lowercase(Locale.ROOT)
+        } else {
+            ""
+        }
     }
 
     /**
@@ -293,7 +315,25 @@ class EnglishPredictor(
      * learned word, so tapping the literal cell does not record `the’`.
      */
     private fun learnableWord(text: String): String? =
-        text.trimEnd('\'', '’').lowercase(Locale.ROOT).ifEmpty { null }
+        normalizeApostrophes(text).trimEnd('\'').lowercase(Locale.ROOT).ifEmpty { null }
+
+    /**
+     * Sanitizes a preceding context token before recording a bigram: drops
+     * digit-bearing tokens (OTPs, PINs, numbers), normalizes curly apostrophes,
+     * and strips trailing apostrophes while preserving letter case.
+     */
+    private fun sanitizePreviousWord(previousWord: String?): String? {
+        if (previousWord.isNullOrEmpty()) return null
+        val cleaned = normalizeApostrophes(previousWord).trimEnd('\'')
+        if (cleaned.isEmpty() || containsDigit(cleaned)) return null
+        return cleaned
+    }
+
+    private fun normalizeLookupKey(text: String): String =
+        normalizeApostrophes(text).lowercase(Locale.ROOT)
+
+    private fun normalizeApostrophes(text: String): String =
+        if ('’' in text) text.replace('’', '\'') else text
 
     private fun isTokenCharacter(character: Char): Boolean =
         character in 'a'..'z' ||

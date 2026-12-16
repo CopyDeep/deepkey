@@ -33,6 +33,10 @@ internal class FloatingMenuPainter {
     private val selectionPath = Path()
     private val textBounds = Rect()
     private val fontMetrics = Paint.FontMetrics()
+    private var cachedCardWidth = -1f
+    private var cachedCardHeight = -1f
+    private var cachedCardCornerExtent = -1f
+    private var cachedCardCornerControl = -1f
 
     fun draw(
         canvas: Canvas,
@@ -53,19 +57,28 @@ internal class FloatingMenuPainter {
         val card = appearance.floatingMenu
         shadows.ensure(theme, appearance.elevation)
 
-        KeyShapePaths.buildSquircleRect(
-            path = cardPath,
-            left = 0f,
-            top = 0f,
-            right = width,
-            bottom = height,
-            cornerExtent = card.cardCornerExtentPx,
-            control = card.cardCornerControl,
-        )
+        if (cachedCardWidth != width ||
+            cachedCardHeight != height ||
+            cachedCardCornerExtent != card.cardCornerExtentPx ||
+            cachedCardCornerControl != card.cardCornerControl
+        ) {
+            cachedCardWidth = width
+            cachedCardHeight = height
+            cachedCardCornerExtent = card.cardCornerExtentPx
+            cachedCardCornerControl = card.cardCornerControl
+            KeyShapePaths.buildSquircleRect(
+                path = cardPath,
+                left = 0f,
+                top = 0f,
+                right = width,
+                bottom = height,
+                cornerExtent = card.cardCornerExtentPx,
+                control = card.cardCornerControl,
+            )
+        }
+        // drawCardElevation finishes with contactShadowPaint (opaque theme.key),
+        // keeping Skia's GPU shadow blur cache intact across selection slides.
         shadows.drawCardElevation(canvas, cardPath)
-
-        cardFill.color = theme.key
-        canvas.drawPath(cardPath, cardFill)
 
         val cellSpan = (if (axis == Axis.VERTICAL) height else width) / count
         val inset = card.selectionInsetPx

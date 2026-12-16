@@ -65,7 +65,6 @@ internal class CalloutPainter(
             elevation = appearance.elevation,
             theme = theme,
             path = path,
-            fillPaint = fillPaint,
         ) { targetPath, bottomOverride ->
             KeyShapePaths.buildCalloutPath(
                 path = targetPath,

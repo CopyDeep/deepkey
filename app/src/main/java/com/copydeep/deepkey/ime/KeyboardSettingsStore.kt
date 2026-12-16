@@ -27,6 +27,14 @@ class KeyboardSettingsStore(context: Context) {
             KEY_HAPTIC_FEEDBACK_ENABLED,
             FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED,
         ),
+        clipboardCapsuleEnabled = loadBoolean(
+            KEY_CLIPBOARD_CAPSULE_ENABLED,
+            KeyboardSettings.DEFAULT_CLIPBOARD_CAPSULE_ENABLED,
+        ),
+        fuzzyPinyinEnabled = loadBoolean(
+            KEY_FUZZY_PINYIN_ENABLED,
+            KeyboardSettings.DEFAULT_FUZZY_PINYIN_ENABLED,
+        ),
     ).sanitized()
 
     fun saveChineseLayout(layout: ChineseLayout?) {
@@ -43,9 +51,12 @@ class KeyboardSettingsStore(context: Context) {
         }.apply()
     }
 
-    fun resetAppearance() {
+    /** Resets all feedback, feature, spacing, and typography settings to defaults, keeping keyboard layouts intact. */
+    fun resetKeyboardSettings() {
         preferences.edit().apply {
             for (key in APPEARANCE_KEYS) remove(key)
+            for (key in FEEDBACK_KEYS) remove(key)
+            for (key in FEATURE_KEYS) remove(key)
             for (key in LEGACY_KEYS) remove(key)
         }.apply()
     }
@@ -93,10 +104,12 @@ class KeyboardSettingsStore(context: Context) {
         saveBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, enabled)
     }
 
-    fun resetFeedbackSettings() {
-        preferences.edit().apply {
-            for (key in FEEDBACK_KEYS) remove(key)
-        }.apply()
+    fun saveClipboardCapsuleEnabled(enabled: Boolean) {
+        saveBoolean(KEY_CLIPBOARD_CAPSULE_ENABLED, enabled)
+    }
+
+    fun saveFuzzyPinyinEnabled(enabled: Boolean) {
+        saveBoolean(KEY_FUZZY_PINYIN_ENABLED, enabled)
     }
 
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
@@ -152,6 +165,8 @@ class KeyboardSettingsStore(context: Context) {
         const val KEY_CHINESE_CANDIDATE_FONT_SCALE = "chinese_candidate_font_scale"
         const val KEY_SOUND_ENABLED = "key_sound_enabled"
         const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
+        const val KEY_CLIPBOARD_CAPSULE_ENABLED = "clipboard_capsule_enabled"
+        const val KEY_FUZZY_PINYIN_ENABLED = "fuzzy_pinyin_enabled"
 
         internal fun parseChineseLayout(stored: String?): ChineseLayout? = when (stored) {
             VALUE_CHINESE_NONE -> null
@@ -184,7 +199,12 @@ class KeyboardSettingsStore(context: Context) {
             KEY_HAPTIC_FEEDBACK_ENABLED,
         )
 
-        private val ALL_KEYS = LANGUAGE_KEYS + APPEARANCE_KEYS + FEEDBACK_KEYS
+        private val FEATURE_KEYS = setOf(
+            KEY_CLIPBOARD_CAPSULE_ENABLED,
+            KEY_FUZZY_PINYIN_ENABLED,
+        )
+
+        private val ALL_KEYS = LANGUAGE_KEYS + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS
 
         /** True when [key] belongs to this store (or prefs were cleared). */
         fun isSettingsKey(key: String?): Boolean = key == null || key in ALL_KEYS

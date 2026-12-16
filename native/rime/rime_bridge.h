@@ -15,6 +15,9 @@ struct Paths {
     std::string version;     // the app's version, for installation.yaml
 };
 
+// Maximum leading candidates populated with spelling comments by GetMenu().
+constexpr size_t kMaxMenuComments = 8;
+
 // The candidates of the segment being composed. Offsets are in bytes of the
 // UTF-8 input: [start] is where the segment begins (the input before it is
 // already chosen), [ends] where each candidate stops.

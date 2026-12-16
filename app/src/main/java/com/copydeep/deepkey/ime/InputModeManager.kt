@@ -54,6 +54,8 @@ internal class InputModeManager internal constructor(
     /** Field where the user explicitly tapped Globe to override a [SuggestionEligibility.EnglishFallback.SOFT] fallback. */
     private var softOverrideFieldKey: EditorFieldKey? = null
 
+    private var initializedFromStore = false
+
     private val settingsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (KeyboardSettingsStore.isSettingsKey(key)) {
@@ -75,6 +77,47 @@ internal class InputModeManager internal constructor(
             persistResolved = persistResolved,
             refreshView = refreshView,
         )
+    }
+
+    /**
+     * Syncs settings and mode when (re)creating the input view (including across
+     * orientation changes). Preserves an active fallback or already-resolved
+     * in-memory mode instead of overwriting it with stale persisted storage, and
+     * applies field fallback upfront when [Host.currentEditorInfo] is already known.
+     */
+    fun syncForViewCreation() {
+        if (!initializedFromStore) {
+            syncFromStore(persistResolved = true, refreshView = false)
+        } else {
+            val newSettings = loadSettings()
+            currentSettings = newSettings
+            if (reconcileFallbackMode(newSettings, persist = true)) {
+                inputMode = InputMode.ENGLISH
+                host.onModeResolvedSilently(inputMode)
+                return
+            }
+            val resolved = newSettings.resolveInputMode(inputMode)
+            if (resolved != inputMode) {
+                saveInputMode(resolved)
+                inputMode = resolved
+            }
+        }
+        val info = host.currentEditorInfo()
+        if (info != null && modeBeforeFallback == null) {
+            val fieldKey = EditorFieldKey.from(info)
+            val fallback = SuggestionEligibility.englishFallback(
+                inputMode,
+                info.inputType,
+                info.imeOptions,
+            )
+            val shouldFallback = fallback == SuggestionEligibility.EnglishFallback.HARD ||
+                (fallback == SuggestionEligibility.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
+            if (shouldFallback) {
+                modeBeforeFallback = inputMode
+                inputMode = InputMode.ENGLISH
+            }
+        }
+        host.onModeResolvedSilently(inputMode)
     }
 
     fun onLanguageSwitch() {
@@ -202,8 +245,10 @@ internal class InputModeManager internal constructor(
             host.applySettingsToView(newSettings)
         }
         val baseMode = if (refreshView) inputMode else loadInputMode()
+        if (!refreshView) initializedFromStore = true
         val resolved = newSettings.resolveInputMode(baseMode)
         if (refreshView) {
+            reconcileFallbackMode(newSettings, persist = persistResolved)
             if (resolved != inputMode) {
                 switchInputMode(resolved, persist = true, refreshSuggestions = true)
             }
@@ -214,6 +259,20 @@ internal class InputModeManager internal constructor(
                 saveInputMode(resolved)
             }
         }
+    }
+
+    /** Updates or clears [modeBeforeFallback] against [newSettings]; returns true if fallback was active. */
+    private fun reconcileFallbackMode(newSettings: KeyboardSettings, persist: Boolean): Boolean {
+        val restore = modeBeforeFallback ?: return false
+        val resolvedRestore = newSettings.resolveInputMode(restore)
+        if (!resolvedRestore.isChinese) {
+            modeBeforeFallback = null
+            if (persist) saveInputMode(resolvedRestore)
+        } else if (resolvedRestore != restore) {
+            modeBeforeFallback = resolvedRestore
+            if (persist) saveInputMode(resolvedRestore)
+        }
+        return true
     }
 
     private fun switchInputMode(

@@ -215,4 +215,34 @@ class T9MetricsTest {
         assertTrue(hitCol1.top < col1Row1.top)
         assertTrue(hitCol1.bottom > col1Row1.bottom)
     }
+
+    @Test
+    fun narrowPortraitWindowKeepsT9SymbolBlockInsideT9KeyAreaAndDpiImmune() {
+        val narrowEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 600,
+            density = 3.0f,
+            displayWidthPx = 1080,
+            displayHeightPx = 2400,
+            landscape = false,
+        )
+        val qwerty = KeyboardMetrics.compute(narrowEnv, suggestionBarVisible = true)
+        val t9 = T9Metrics.computePortrait(narrowEnv, suggestionBarVisible = true)
+        assertEquals(t9.scaleX, t9.scaleY, 0.0001f)
+        assertTrue(
+            "QWERTY symbol block (${qwerty.keyAreaHeightPx}) must fit inside T9 key area (${t9.keyAreaHeightPx})",
+            qwerty.keyAreaHeightPx <= t9.keyAreaHeightPx,
+        )
+
+        // Changing Display Size density on 1080x2400 keeps T9 key height identical in px.
+        val t9At30 = T9Metrics.computePortrait(
+            KeyboardEnvironment.synthetic(1080, 3.0f, 1080, 2400),
+            suggestionBarVisible = true,
+        )
+        val t9At40 = T9Metrics.computePortrait(
+            KeyboardEnvironment.synthetic(1080, 4.0f, 1080, 2400),
+            suggestionBarVisible = true,
+        )
+        assertEquals(t9At30.keyHeightPx, t9At40.keyHeightPx, 0.01f)
+        assertEquals(t9At30.totalHeightPx, t9At40.totalHeightPx)
+    }
 }

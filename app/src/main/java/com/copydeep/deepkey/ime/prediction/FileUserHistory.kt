@@ -2,9 +2,9 @@ package com.copydeep.deepkey.ime.prediction
 
 import com.copydeep.deepkey.ime.DebouncedSaveController
 import com.copydeep.deepkey.ime.StoragePaths
+import com.copydeep.deepkey.ime.saturatingAdd
 import java.io.File
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.Executor
 
 /** Read-only view of locally learned English words and word pairs. */
@@ -28,67 +28,103 @@ class FileUserHistory private constructor(
     initiallyHydrated: Boolean = true,
 ) : UserHistory {
 
+    private data class DiskSnapshot(
+        val words: List<Pair<String, Int>>,
+        val bigrams: List<Triple<String, String, Int>>,
+    )
+
     private val words = HashMap<String, Int>()
     private val bigrams = HashMap<String, MutableMap<String, Int>>()
     private var clearedBeforeHydrate = false
     private val saveController = DebouncedSaveController(
         lock = this,
         delaySeconds = SAVE_DELAY_SECONDS,
-        saveLocked = ::saveLocked,
+        snapshotLocked = ::snapshotForDiskLocked,
+        writeSnapshot = ::writeDiskSnapshot,
         initiallyHydrated = initiallyHydrated,
     )
 
     @Synchronized
-    override fun wordCount(word: String): Int = words[word.lowercase(Locale.ROOT)] ?: 0
+    override fun wordCount(word: String): Int = words[asciiLower(word)] ?: 0
 
     @Synchronized
     override fun bigramCount(previousWord: String, word: String): Int =
-        bigrams[previousWord.lowercase(Locale.ROOT)]?.get(word.lowercase(Locale.ROOT)) ?: 0
+        bigrams[asciiLower(previousWord)]?.get(asciiLower(word)) ?: 0
+
+    @Synchronized
+    override fun batchCounts(
+        lowerPreviousWord: String?,
+        entries: List<WordEntry>,
+        outWordCounts: IntArray,
+        outBigramCounts: IntArray,
+    ) {
+        val nextMap = if (lowerPreviousWord.isNullOrEmpty()) null else bigrams[asciiLower(lowerPreviousWord)]
+        for (i in entries.indices) {
+            val key = asciiLower(entries[i].word)
+            outWordCounts[i] = words[key] ?: 0
+            outBigramCounts[i] = nextMap?.get(key) ?: 0
+        }
+    }
 
     @Synchronized
     override fun record(previousWord: String?, word: String) {
         if (saveController.isClosed) return
-        val normalized = word.lowercase(Locale.ROOT)
-        if (normalized.isEmpty()) return
-        words[normalized] = (words[normalized] ?: 0) + 1
-        if (!previousWord.isNullOrEmpty()) {
-            val previous = previousWord.lowercase(Locale.ROOT)
+        val normalized = sanitizeKey(word) ?: return
+        words[normalized] = saturatingAdd(words[normalized] ?: 0, 1)
+        val previous = previousWord?.let(::sanitizeKey)
+        if (previous != null) {
             val next = bigrams.getOrPut(previous) { HashMap() }
-            next[normalized] = (next[normalized] ?: 0) + 1
+            next[normalized] = saturatingAdd(next[normalized] ?: 0, 1)
         }
         saveController.markDirtyLocked()
     }
 
-    @Synchronized
     override fun clear() {
         clearAndConfirm()
     }
 
-    @Synchronized
     override fun clearAndConfirm(): Boolean {
-        words.clear()
-        bigrams.clear()
-        clearedBeforeHydrate = true
-        return saveController.clearAndSaveLocked()
+        val prepared = synchronized(this) {
+            words.clear()
+            bigrams.clear()
+            clearedBeforeHydrate = true
+            saveController.prepareClearLocked()
+        }
+        return saveController.commitPrepared(prepared)
     }
 
     @Synchronized
     override fun snapshot(): EnglishHistorySnapshot = snapshotOf(words, bigrams)
 
-    private fun saveLocked(): Boolean {
+    private fun snapshotForDiskLocked(): DiskSnapshot {
         prune()
         if (words.isEmpty() && bigrams.isEmpty()) {
+            return DiskSnapshot(emptyList(), emptyList())
+        }
+        val wordList = ArrayList<Pair<String, Int>>(words.size)
+        words.forEach { (word, count) ->
+            if (count > 0) wordList += word to count
+        }
+        val bigramList = ArrayList<Triple<String, String, Int>>()
+        bigrams.forEach { (previous, nexts) ->
+            nexts.forEach { (word, count) ->
+                if (count > 0) bigramList += Triple(previous, word, count)
+            }
+        }
+        return DiskSnapshot(wordList, bigramList)
+    }
+
+    private fun writeDiskSnapshot(snapshot: DiskSnapshot): Boolean {
+        if (snapshot.words.isEmpty() && snapshot.bigrams.isEmpty()) {
             return StoragePaths.deleteFileAndTemp(file)
         }
         return StoragePaths.writeAtomically(file) { writer ->
             writer.appendLine("v$SAVE_VERSION")
-            words.forEach { (word, count) ->
-                if (count > 0) writer.appendLine("W\t$word\t$count")
+            for ((word, count) in snapshot.words) {
+                writer.appendLine("W\t$word\t$count")
             }
-            bigrams.forEach { (previous, nexts) ->
-                nexts.forEach { (word, count) ->
-                    if (count > 0) writer.appendLine("B\t$previous\t$word\t$count")
-                }
+            for ((previous, word, count) in snapshot.bigrams) {
+                writer.appendLine("B\t$previous\t$word\t$count")
             }
         }
     }
@@ -120,9 +156,11 @@ class FileUserHistory private constructor(
     }
 
     /** Cancels any pending debounce timer and flushes once if dirty. */
-    @Synchronized
-    override fun close() {
-        saveController.closeLocked()
+    override fun close() = close(async = false)
+
+    fun close(async: Boolean) {
+        val prepared = synchronized(this) { saveController.prepareCloseLocked() }
+        saveController.flushPrepared(prepared, async = async)
     }
 
     private fun read() {
@@ -136,24 +174,26 @@ class FileUserHistory private constructor(
         }
     }
 
-    @Synchronized
     private fun mergeLoaded(
         loadedWords: Map<String, Int>,
         loadedBigrams: Map<String, Map<String, Int>>,
     ) {
-        if (!clearedBeforeHydrate && (loadedWords.isNotEmpty() || loadedBigrams.isNotEmpty())) {
-            for ((word, count) in loadedWords) {
-                if (count > 0) words[word] = (words[word] ?: 0) + count
-            }
-            for ((previous, nexts) in loadedBigrams) {
-                val target = bigrams.getOrPut(previous) { HashMap() }
-                for ((word, count) in nexts) {
-                    if (count > 0) target[word] = (target[word] ?: 0) + count
+        val prepared = synchronized(this) {
+            if (!clearedBeforeHydrate && (loadedWords.isNotEmpty() || loadedBigrams.isNotEmpty())) {
+                for ((word, count) in loadedWords) {
+                    if (count > 0) words[word] = saturatingAdd(words[word] ?: 0, count)
                 }
+                for ((previous, nexts) in loadedBigrams) {
+                    val target = bigrams.getOrPut(previous) { HashMap() }
+                    for ((word, count) in nexts) {
+                        if (count > 0) target[word] = saturatingAdd(target[word] ?: 0, count)
+                    }
+                }
+                prune()
             }
-            prune()
+            saveController.markHydratedLocked()
         }
-        saveController.markHydratedLocked()
+        saveController.commitPrepared(prepared)
     }
 
     companion object {
@@ -218,18 +258,29 @@ class FileUserHistory private constructor(
                     val parts = line.split('\t')
                     when {
                         parts.size == 3 && parts[0] == "W" -> {
+                            val word = sanitizeKey(parts[1]) ?: return@forEach
                             val count = parts[2].toIntOrNull() ?: return@forEach
-                            if (count > 0) words[parts[1]] = count
+                            if (count > 0) words[word] = saturatingAdd(words[word] ?: 0, count)
                         }
                         parts.size == 4 && parts[0] == "B" -> {
+                            val previous = sanitizeKey(parts[1]) ?: return@forEach
+                            val word = sanitizeKey(parts[2]) ?: return@forEach
                             val count = parts[3].toIntOrNull() ?: return@forEach
                             if (count <= 0) return@forEach
-                            val next = bigrams.getOrPut(parts[1]) { HashMap() }
-                            next[parts[2]] = count
+                            val next = bigrams.getOrPut(previous) { HashMap() }
+                            next[word] = saturatingAdd(next[word] ?: 0, count)
                         }
                     }
                 }
             }
+        }
+
+        private fun sanitizeKey(raw: String): String? {
+            if (raw.isEmpty()) return null
+            for (ch in raw) {
+                if (ch == '\t' || ch == '\n' || ch == '\r') return null
+            }
+            return asciiLower(raw)
         }
 
         private fun snapshotOf(

@@ -21,12 +21,13 @@ import kotlin.math.min
 private class KeyboardToastView(context: Context) : View(context) {
 
     private val shadows = FloatingSurfaceShadows()
-    private val pillFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = SystemTypefaces.medium
     }
     private val pillPath = Path()
+    private var cachedPillWidth = -1f
+    private var cachedPillHeight = -1f
     private val textBounds = Rect()
     private val fontMetrics = Paint.FontMetrics()
 
@@ -87,13 +88,14 @@ private class KeyboardToastView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(currentFrame.drawOffsetX, currentFrame.drawOffsetY)
 
-        val radius = pillHeight / 2f
-        pillPath.reset()
-        pillPath.addRoundRect(0f, 0f, pillWidth, pillHeight, radius, radius, Path.Direction.CW)
+        if (cachedPillWidth != pillWidth || cachedPillHeight != pillHeight) {
+            cachedPillWidth = pillWidth
+            cachedPillHeight = pillHeight
+            val radius = pillHeight / 2f
+            pillPath.reset()
+            pillPath.addRoundRect(0f, 0f, pillWidth, pillHeight, radius, radius, Path.Direction.CW)
+        }
         shadows.drawCardElevation(canvas, pillPath)
-
-        pillFill.color = theme.key
-        canvas.drawPath(pillPath, pillFill)
 
         textPaint.color = theme.text
         textPaint.textSize = fittedTextSizePx
@@ -138,8 +140,9 @@ internal class KeyboardToastPopup(
         val fontSize = toast.fontSizePx
 
         val maxWidth = max(height, min(metrics.contentWidthPx, host.width.toFloat()) - 2f * sideMargin)
+        val minWidth = min(toast.minWidthPx, maxWidth)
         val textWidth = contentView.measureTextWidth(message, fontSize)
-        val width = (textWidth + 2f * horizontalPad).coerceIn(toast.minWidthPx, maxWidth)
+        val width = (textWidth + 2f * horizontalPad).coerceIn(minWidth, maxWidth)
 
         val centerX = metrics.contentLeftPx + metrics.contentWidthPx / 2f
         val maxLeft = max(sideMargin, host.width - width - sideMargin)
@@ -169,14 +172,15 @@ internal class KeyboardToastPopup(
             theme = theme,
             metrics = metrics,
         )
-        if (!overlay.canReuse(frame)) {
+        val reused = overlay.canReuse(frame)
+        if (!wasShowing || !reused) {
+            contentView.alpha = 0f
+        }
+        if (!reused) {
             overlay.show(frame)
         }
         if (!overlay.isShowing) return
 
-        if (!wasShowing) {
-            contentView.alpha = 0f
-        }
         contentView.animate()
             .alpha(1f)
             .setDuration(if (wasShowing) animation.toastReplaceFadeMs else animation.toastFadeInMs)

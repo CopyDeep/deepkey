@@ -112,4 +112,39 @@ class FileUserHistoryTest {
             file.delete()
         }
     }
+
+    @Test
+    fun sanitizesKeysLowercasesOnReadAndSaturatesCountsAtIntMax() {
+        val file = File.createTempFile("user-history", ".tsv").apply { delete() }
+        try {
+            file.writeText(
+                buildString {
+                    appendLine("v1")
+                    appendLine("W\tHello\t${Int.MAX_VALUE}")
+                    appendLine("W\thello\t5")
+                    appendLine("W\t\t3")
+                    appendLine("B\tGood\tMorning\t${Int.MAX_VALUE}")
+                    appendLine("B\tgood\tmorning\t10")
+                },
+                Charsets.UTF_8,
+            )
+
+            val history = FileUserHistory.load(file)
+            assertEquals(Int.MAX_VALUE, history.wordCount("hello"))
+            assertEquals(Int.MAX_VALUE, history.bigramCount("good", "morning"))
+
+            history.record("good", "morning")
+            assertEquals(Int.MAX_VALUE, history.bigramCount("good", "morning"))
+
+            // Control-character keys are rejected without corrupting TSV output.
+            history.record("bad\tprev", "clean")
+            history.record("ok", "bad\nword")
+            assertEquals(1, history.wordCount("clean"))
+            assertEquals(0, history.bigramCount("bad\tprev", "clean"))
+            assertEquals(0, history.wordCount("bad\nword"))
+            history.close()
+        } finally {
+            file.delete()
+        }
+    }
 }

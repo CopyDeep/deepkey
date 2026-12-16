@@ -23,6 +23,7 @@ class ChineseInputController(
     private val canCompose: () -> Boolean,
     private val textBeforeCursor: (Int) -> CharSequence?,
     private val onWordCommitted: (committed: String, contextBeforeWord: CharSequence?) -> Unit = { _, _ -> },
+    private val isLearningAllowed: () -> Boolean = { true },
     private val onComposingSpanEnded: () -> Unit = {},
 ) {
 
@@ -129,8 +130,11 @@ class ChineseInputController(
     fun commitTypedLetters(): Boolean {
         if (!isChineseMode()) return false
         val session = sessionProvider() ?: return false
-        val state = session.chineseComposing ?: return false
-        if (state.text.isEmpty()) return false
+        val literal = session.chineseLiteralText() ?: return false
+        if (literal.isEmpty()) return false
+        if (literal != lastComposingText) {
+            editor.setComposingText(literal)
+        }
         // finishComposingText keeps the marked pinyin in the editor and ends
         // the composition; resetting the engine drops its unused candidates.
         onComposingSpanEnded()
@@ -158,7 +162,7 @@ class ChineseInputController(
             }
             lastComposingText = state!!.text
             remember(state)
-            notifyCommitted(selection.committed)
+            notifyCommitted(selection.committed, trailingComposing = state.text)
         } else {
             if (selection.committed.isNotEmpty()) {
                 editor.commit(selection.committed)
@@ -192,17 +196,22 @@ class ChineseInputController(
         return true
     }
 
-    private fun notifyCommitted(committed: String) {
-        val after = textBeforeCursor(committed.length + ChinesePredictor.CONTEXT_CHARS)
-        val before = ChineseLearningTracker.stripCommittedSuffix(after, committed) ?: return
+    private fun notifyCommitted(committed: String, trailingComposing: String = "") {
+        if (!isLearningAllowed()) return
+        val after = textBeforeCursor(
+            committed.length + trailingComposing.length + ChinesePredictor.CONTEXT_CHARS,
+        )
+        val before = extractContextBeforeCommit(after, committed, trailingComposing) ?: return
         onWordCommitted(committed, before)
     }
 
-    fun onStartInputView(fieldKey: EditorFieldKey) {
+    fun onStartInputView(fieldKey: EditorFieldKey, restarting: Boolean = false) {
         val session = sessionProvider()
         val sessionState = session?.chineseComposing
         val pending = pendingComposition?.takeIf { pendingFieldKey == fieldKey }
-        val preserve = fieldKey == currentFieldKey &&
+        val isRotationOrRestart = configurationChangeInProgress || restarting
+        val preserve = isRotationOrRestart &&
+            fieldKey == currentFieldKey &&
             (sessionState != null || pending != null)
 
         if (!preserve) {
@@ -212,7 +221,7 @@ class ChineseInputController(
         }
         currentFieldKey = fieldKey
 
-        if (isChineseMode() && preserve && configurationChangeInProgress) {
+        if (isChineseMode() && preserve) {
             restore(fieldKey, sessionState, pending)
         }
     }
@@ -342,6 +351,7 @@ class ChineseInputController(
             session.restoreChinese(it.rawBuffer, it.lockedPinyin)
         }
         if (state == null || state.text.isEmpty()) {
+            lastComposingText = null
             clearPending()
             return
         }
@@ -349,6 +359,7 @@ class ChineseInputController(
         if (before != state.text) {
             // The field/cursor changed while rotating; do not resurrect text.
             session.resetChinese()
+            lastComposingText = null
             clearPending()
             return
         }
@@ -373,6 +384,19 @@ class ChineseInputController(
     }
 
     internal companion object {
+        fun extractContextBeforeCommit(
+            after: CharSequence?,
+            committed: String,
+            trailingComposing: String = "",
+        ): CharSequence? {
+            val afterCommitted = if (trailingComposing.isEmpty()) {
+                after
+            } else {
+                ChineseLearningTracker.stripCommittedSuffix(after, trailingComposing) ?: return null
+            }
+            return ChineseLearningTracker.stripCommittedSuffix(afterCommitted, committed)
+        }
+
         fun classifyInput(text: String): InputAction {
             val ch = text.singleOrNull() ?: return InputAction.NON_LETTER
             return when (ch) {

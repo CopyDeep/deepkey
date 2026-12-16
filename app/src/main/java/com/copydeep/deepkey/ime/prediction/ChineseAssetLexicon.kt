@@ -30,11 +30,11 @@ interface ChineseLexicon {
 class ChineseAssetLexicon private constructor(
     override val starters: List<String>,
     override val commaContinuations: List<String>,
-    private val table: Map<String, List<String>>,
+    private val table: Map<String, Array<String>>,
 ) : ChineseLexicon {
 
     override fun continuations(head: String): List<String> =
-        if (head.isEmpty()) emptyList() else table[head].orEmpty()
+        if (head.isEmpty()) emptyList() else table[head]?.asList().orEmpty()
 
     override val isEmpty: Boolean
         get() = starters.isEmpty() && commaContinuations.isEmpty() && table.isEmpty()
@@ -45,6 +45,7 @@ class ChineseAssetLexicon private constructor(
         private const val START_KEY = "@START"
         private const val COMMA_KEY = "@COMMA"
         private const val EXPECTED_HEADS = 18_000
+        private const val EXPECTED_UNIQUE_WORDS = 32_768
 
         internal fun fromData(
             starters: List<String> = emptyList(),
@@ -53,25 +54,29 @@ class ChineseAssetLexicon private constructor(
         ): ChineseAssetLexicon = ChineseAssetLexicon(
             starters = starters,
             commaContinuations = commaContinuations,
-            table = table,
+            table = table.mapValues { it.value.toTypedArray() },
         )
 
         internal fun parse(reader: BufferedReader): ChineseAssetLexicon {
             var starters: List<String> = emptyList()
             var commaContinuations: List<String> = emptyList()
-            val table = HashMap<String, List<String>>(EXPECTED_HEADS)
+            val table = HashMap<String, Array<String>>(EXPECTED_HEADS)
+            // Temporary load-time string pool deduplicates ~8x repeated words across
+            // zh_predict.tsv continuations (~4.5-5.4 MB heap saved) and is GC'd on return.
+            val internPool = HashMap<String, String>(EXPECTED_UNIQUE_WORDS)
+            val scratch = ArrayList<String>(16)
 
             reader.forEachLine { line ->
                 if (line.isEmpty()) return@forEachLine
                 val firstTab = line.indexOf('\t')
                 if (firstTab <= 0 || firstTab >= line.lastIndex) return@forEachLine
-                val head = line.substring(0, firstTab)
-                val items = splitItems(line, firstTab + 1)
+                val rawHead = line.substring(0, firstTab)
+                val items = splitItems(line, firstTab + 1, internPool, scratch)
                 if (items.isEmpty()) return@forEachLine
-                when (head) {
-                    START_KEY -> starters = items
-                    COMMA_KEY -> commaContinuations = items
-                    else -> table[head] = items
+                when (rawHead) {
+                    START_KEY -> starters = items.asList()
+                    COMMA_KEY -> commaContinuations = items.asList()
+                    else -> table[intern(internPool, rawHead)] = items
                 }
             }
             return ChineseAssetLexicon(starters, commaContinuations, table)
@@ -88,20 +93,28 @@ class ChineseAssetLexicon private constructor(
             }
         }
 
-        private fun splitItems(line: String, startIndex: Int): List<String> {
-            val result = ArrayList<String>(12)
+        private fun intern(pool: HashMap<String, String>, value: String): String =
+            pool.putIfAbsent(value, value) ?: value
+
+        private fun splitItems(
+            line: String,
+            startIndex: Int,
+            internPool: HashMap<String, String>,
+            scratch: ArrayList<String>,
+        ): Array<String> {
+            scratch.clear()
             var pos = startIndex
             val len = line.length
             while (pos < len) {
                 val next = line.indexOf('\t', pos)
                 val end = if (next < 0) len else next
                 if (end > pos) {
-                    result.add(line.substring(pos, end))
+                    scratch.add(intern(internPool, line.substring(pos, end)))
                 }
                 if (next < 0) break
                 pos = next + 1
             }
-            return result
+            return if (scratch.isEmpty()) emptyArray() else scratch.toTypedArray()
         }
     }
 }

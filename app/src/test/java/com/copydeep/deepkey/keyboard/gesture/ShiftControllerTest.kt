@@ -260,4 +260,61 @@ class ShiftControllerTest {
         assertEquals(ShiftState.OFF, fixture.controller.state)
         assertFalse(fixture.controller.manual)
     }
+
+    @Test
+    fun consumeOneShotBeforeCommitPreservesSubsequentAutoCapsAndProtectsActiveSlide() {
+        val fixture = Fixture()
+
+        // Manual one-shot Shift turns off silently before commit so CAP_CHARACTERS
+        // re-enabling AutoCaps is preserved and no duplicate onStateChanged fires.
+        fixture.controller.onShiftDown(1)
+        fixture.controller.onShiftUp()
+        val statesBefore = fixture.host.states.size
+        fixture.controller.consumeOneShotBeforeCommit()
+        assertEquals(ShiftState.OFF, fixture.controller.state)
+        assertFalse(fixture.controller.manual)
+        assertEquals(statesBefore, fixture.host.states.size)
+
+        fixture.controller.setAutoCaps(true)
+        assertEquals(ShiftState.SHIFT, fixture.controller.state)
+
+        // While one finger is mid-Shift-slide, another finger committing a char
+        // must not turn off SHIFT before the slide finger releases.
+        fixture.controller.reset()
+        fixture.controller.onShiftDown(2)
+        fixture.controller.beginSlide(2)
+        fixture.controller.consumeOneShotBeforeCommit()
+        assertEquals(ShiftState.SHIFT, fixture.controller.state)
+        fixture.controller.onCharCommitted()
+        assertEquals(ShiftState.SHIFT, fixture.controller.state)
+    }
+
+    @Test
+    fun manuallyCancellingAutoCapsStaysOffUntilNextCharOrAutoCapsFalse() {
+        val fixture = Fixture()
+        fixture.controller.setAutoCaps(true)
+        assertEquals(ShiftState.SHIFT, fixture.controller.state)
+
+        // User explicitly taps Shift off at sentence start.
+        fixture.controller.onShiftDown(1)
+        fixture.controller.onShiftUp()
+        assertEquals(ShiftState.OFF, fixture.controller.state)
+
+        // Stale delayed onUpdateSelection re-sending setAutoCaps(true) must not flip Shift back on.
+        fixture.controller.setAutoCaps(true)
+        assertEquals(ShiftState.OFF, fixture.controller.state)
+
+        // Committing a character clears the suppression so subsequent AutoCaps works again.
+        fixture.controller.consumeOneShotBeforeCommit()
+        fixture.controller.setAutoCaps(true)
+        assertEquals(ShiftState.SHIFT, fixture.controller.state)
+
+        // Moving away from sentence start (setAutoCaps(false)) also clears the suppression.
+        fixture.controller.onShiftDown(2)
+        fixture.controller.onShiftUp()
+        assertEquals(ShiftState.OFF, fixture.controller.state)
+        fixture.controller.setAutoCaps(false)
+        fixture.controller.setAutoCaps(true)
+        assertEquals(ShiftState.SHIFT, fixture.controller.state)
+    }
 }

@@ -78,6 +78,10 @@ object UserDataManager {
      * [HistorySaveScheduler] thread (serializing cleanly with history reads
      * and debounced saves) and posts the result to the main looper.
      */
+    internal fun postMain(action: () -> Unit) {
+        mainHandler.post(action)
+    }
+
     internal fun runIo(task: () -> Boolean, onComplete: (Boolean) -> Unit) {
         HistorySaveScheduler.execute {
             val ok = task()

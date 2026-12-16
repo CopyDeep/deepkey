@@ -98,6 +98,16 @@ CANONICAL_DISPLAY: dict[str, str] = {
     "github": "GitHub",
 }
 
+# Everyday capitalized nouns (weekdays, months, major languages/holidays) that
+# should preserve canonical casing while staying eligible for bigram continuations.
+BIGRAM_ALLOWED_PROPER = frozenset({
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+    "english", "chinese", "spanish", "french", "german", "japanese", "korean",
+    "american", "british", "christmas", "easter", "thanksgiving", "halloween",
+})
+
 # Non-proper words that may appear capitalized in quotes/titles or carry canonical casing.
 NON_PROPER_ALLOW = frozenset(CANONICAL_DISPLAY.keys()) | frozenset({
     "hey", "hi", "hello", "yeah", "yep", "nope", "okay", "lol", "omg", "haha",
@@ -233,7 +243,9 @@ def load_aosp(path: Path) -> tuple[dict[str, tuple[str, int]], set[str], set[str
 
     proper = {
         low for low, (disp, _) in clean.items()
-        if low not in has_lowercase and low not in NON_PROPER_ALLOW and disp[0].isupper()
+        if low not in has_lowercase
+        and low not in NON_PROPER_ALLOW
+        and any(ch.isupper() for ch in disp)
     }
     print(f"AOSP: {len(clean)} clean words, {len(offensive)} blocked, {len(proper)} proper nouns")
     return clean, offensive, proper
@@ -325,7 +337,7 @@ def load_tatoeba(
         and cap_c >= 5
         and cap_c > non_init_low[w] * 3
     }
-    all_proper = aosp_proper | extra_proper
+    all_proper = (aosp_proper | extra_proper) - BIGRAM_ALLOWED_PROPER
 
     # Remove proper-noun entries from Tatoeba unigrams and bigrams so corpus-specific
     # character names (Tom, Mary, Rima, Boston, ...) never skew general predictions.
@@ -356,8 +368,9 @@ def build_fused_words(
     # Convert AOSP's 0..255 log-compressed frequency into relative linear weights.
     aosp_linear: dict[str, float] = {}
     for w, (_, f) in aosp_clean.items():
-        # Gently down-weight proper nouns so everyday words rank above names/places.
-        penalty = 0.25 if w in aosp_proper else 1.0
+        # Gently down-weight proper nouns so everyday words rank above names/places,
+        # while keeping calendar/language/holiday words at normal weight.
+        penalty = 0.25 if (w in aosp_proper and w not in BIGRAM_ALLOWED_PROPER) else 1.0
         aosp_linear[w] = math.exp((f - 222) / 14.0) * penalty
     total_aosp = sum(aosp_linear.values()) or 1.0
 
@@ -461,10 +474,12 @@ def build_fused_bigrams(
 
 def write_tsv(path: Path, lines: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    with tmp_path.open("w", encoding="utf-8", newline="\n") as handle:
         for line in lines:
             handle.write(line)
             handle.write("\n")
+    tmp_path.replace(path)
     print(f"wrote {path.relative_to(ROOT)} ({path.stat().st_size} bytes)")
 
 

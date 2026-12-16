@@ -25,7 +25,6 @@ import com.copydeep.deepkey.SetupActivity
 import com.copydeep.deepkey.ime.StoragePaths
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
-import com.copydeep.deepkey.ui.data.dp
 import kotlin.math.max
 import kotlin.math.min
 
@@ -64,18 +63,19 @@ internal object IosScreenChrome {
             }
         }
         syncTitleMargin()
-        backView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncTitleMargin() }
+        backView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            titleView.post { syncTitleMargin() }
+        }
     }
 
     /**
      * Applies display-cutout and system-bar padding cleanly to a screen whose
      * outer container ([root]) receives left/top/right insets and whose inner
-     * scrollable body ([content]) receives bottom/IME padding.
+     * scrollable body ([content]) receives bottom inset padding.
      */
     fun applySubpageWindowInsets(
         root: View,
         content: View,
-        includeIme: Boolean = false,
     ) {
         val baseLeft = content.paddingLeft
         val baseTop = content.paddingTop
@@ -86,17 +86,12 @@ internal object IosScreenChrome {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            val imeBottom = if (includeIme) {
-                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            } else {
-                0
-            }
             root.setPadding(bars.left, bars.top, bars.right, 0)
             content.setPadding(
                 baseLeft,
                 baseTop,
                 baseRight,
-                baseBottom + max(bars.bottom, imeBottom),
+                baseBottom + bars.bottom,
             )
             insets
         }
@@ -107,8 +102,7 @@ internal object IosScreenChrome {
     fun applyScrollRootWindowInsets(
         scrollView: View,
         content: View,
-        includeIme: Boolean = false,
-    ) = applySubpageWindowInsets(root = scrollView, content = content, includeIme = includeIme)
+    ) = applySubpageWindowInsets(root = scrollView, content = content)
 
     fun createSectionHeader(
         context: Context,
@@ -317,11 +311,11 @@ internal object IosScreenChrome {
         return dialog
     }
 
-    fun hasCustomizedAppearance(
+    fun hasCustomizedKeyboardSettings(
         context: Context,
         settings: KeyboardSettings,
         isButtonNavigation: Boolean = KeyboardEnvironment.isButtonNavigation(context),
-    ): Boolean = settings.hasCustomizedAppearance(isButtonNavigation = isButtonNavigation)
+    ): Boolean = settings.hasCustomizedSettings(isButtonNavigation = isButtonNavigation)
 
     fun appVersionName(context: Context): String =
         StoragePaths.appVersionName(context, fallback = "1.0.0")

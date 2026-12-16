@@ -1,7 +1,5 @@
 package com.copydeep.deepkey.keyboard.theme
 
-import com.copydeep.deepkey.keyboard.popup.FloatingMenuPainter
-
 /**
  * Single source of truth for keyboard visual appearance: key caps, bottom
  * shadows, modifier vector icons, tap callouts, long-press accent bars,

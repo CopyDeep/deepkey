@@ -35,16 +35,22 @@ internal class RimeController(
 ) {
 
     private val appContext = context.applicationContext
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "rime-engine").apply { isDaemon = true }
-    }
+    private var executor: ExecutorService? = null
 
     var engine: RimeChineseEngine? = null
         private set
 
     private var preparing = false
+    private var everPrepared = false
     private var errorShown = false
     private val generation = AtomicInteger(0)
+
+    private fun requireExecutor(): ExecutorService {
+        executor?.let { return it }
+        return Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "rime-engine").apply { isDaemon = true }
+        }.also { executor = it }
+    }
 
     /** Extracts the prebuilt rime tree so the first Chinese switch is quick. */
     fun ensureAssets() {
@@ -57,16 +63,21 @@ internal class RimeController(
     }
 
     /** Starts librime if it is not running and no start is in flight. */
-    fun prepare(initialSchema: ChineseSchema = ChineseSchema.QWERTY) {
+    fun prepare(
+        initialSchema: ChineseSchema = ChineseSchema.QWERTY,
+        initialFuzzyPinyin: Boolean = true,
+    ) {
         if (!isActive() || engine != null || preparing) return
         preparing = true
+        everPrepared = true
         val token = generation.get()
         RimeChineseEngine.prepare(
             context = appContext,
             version = appVersionName(),
-            executor = executor,
+            executor = requireExecutor(),
             mainExecutor = handler::post,
             initialSchema = initialSchema,
+            initialFuzzyPinyin = initialFuzzyPinyin,
             shouldContinue = { token == generation.get() && isActive() },
             onAsyncStateUpdated = { state ->
                 if (token == generation.get() && isActive()) {
@@ -124,6 +135,7 @@ internal class RimeController(
         userDbDir: File,
         restartAfter: Boolean,
         restartSchema: ChineseSchema = ChineseSchema.QWERTY,
+        restartFuzzyPinyin: Boolean = true,
         onComplete: (Boolean) -> Unit,
     ) {
         val token = generation.incrementAndGet()
@@ -131,26 +143,42 @@ internal class RimeController(
         val previous = engine
         engine = null
         previous?.markClosing()
-        if (!isActive() || executor.isShutdown) {
-            handler.post { onComplete(false) }
+        if (!everPrepared) {
+            UserDataManager.runIo(
+                task = { !userDbDir.exists() || userDbDir.deleteRecursively() },
+                onComplete = { deleted ->
+                    onComplete(deleted)
+                    if (token == generation.get() && restartAfter && isActive()) {
+                        prepare(restartSchema, restartFuzzyPinyin)
+                    }
+                },
+            )
+            return
+        }
+        val activeExecutor = executor
+        if (activeExecutor == null || activeExecutor.isShutdown) {
+            UserDataManager.runIo(
+                task = { !userDbDir.exists() || userDbDir.deleteRecursively() },
+                onComplete = onComplete,
+            )
             return
         }
         try {
-            executor.execute {
+            activeExecutor.execute {
                 previous?.close()
                 if (RimeNative.available) RimeNative.nativeStop()
                 val deleted = !userDbDir.exists() || userDbDir.deleteRecursively()
-                handler.post {
-                    if (token == generation.get() && restartAfter && isActive()) {
-                        prepare(restartSchema)
-                    }
+                UserDataManager.postMain {
                     onComplete(deleted)
+                    if (token == generation.get() && restartAfter && isActive()) {
+                        prepare(restartSchema, restartFuzzyPinyin)
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {
             // Executor was shut down concurrently by close(), which already
             // queued nativeStop() on the Rime thread. Never race on main thread.
-            handler.post { onComplete(false) }
+            UserDataManager.postMain { onComplete(false) }
         }
     }
 
@@ -168,23 +196,29 @@ internal class RimeController(
         engine = null
         preparing = false
         previous?.markClosing()
+        val activeExecutor = executor ?: return
         try {
-            executor.execute {
+            activeExecutor.execute {
                 previous?.close()
-                if (RimeNative.available) RimeNative.nativeStop()
+                if (everPrepared && RimeNative.available) RimeNative.nativeStop()
             }
         } catch (_: RejectedExecutionException) {
             previous?.close()
-            if (RimeNative.available) RimeNative.nativeStop()
+            if (everPrepared && RimeNative.available) RimeNative.nativeStop()
         } finally {
-            executor.shutdown()
+            activeExecutor.shutdown()
         }
     }
 
     private fun destroySessionAsync(stale: RimeChineseEngine) {
         stale.markClosing()
+        val activeExecutor = executor
+        if (activeExecutor == null) {
+            stale.close()
+            return
+        }
         try {
-            executor.execute { stale.close() }
+            activeExecutor.execute { stale.close() }
         } catch (_: RejectedExecutionException) {
             stale.close()
         }

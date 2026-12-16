@@ -102,8 +102,32 @@ data class T9CrossPopupCells(
         var bestInEnvelope: T9CrossPopupSelection? = null
         var bestNormSq = 1f
 
-        fun check(sel: T9CrossPopupSelection, rect: T9Rect?) {
-            if (rect == null) return
+        for (i in 0..4) {
+            val sel: T9CrossPopupSelection
+            val rect: T9Rect?
+            when (i) {
+                0 -> {
+                    sel = T9CrossPopupSelection.CENTER
+                    rect = center
+                }
+                1 -> {
+                    sel = T9CrossPopupSelection.LEFT
+                    rect = left
+                }
+                2 -> {
+                    sel = T9CrossPopupSelection.UP
+                    rect = up
+                }
+                3 -> {
+                    sel = T9CrossPopupSelection.RIGHT
+                    rect = right
+                }
+                else -> {
+                    sel = T9CrossPopupSelection.DOWN
+                    rect = down
+                }
+            }
+            if (rect == null) continue
             val d = rect.squaredDistanceTo(x, y)
             if (d < bestDistSq) {
                 bestDistSq = d
@@ -122,11 +146,6 @@ data class T9CrossPopupCells(
                 }
             }
         }
-        check(T9CrossPopupSelection.CENTER, center)
-        check(T9CrossPopupSelection.LEFT, left)
-        check(T9CrossPopupSelection.UP, up)
-        check(T9CrossPopupSelection.RIGHT, right)
-        check(T9CrossPopupSelection.DOWN, down)
 
         return if (cancelThresholds.hasAny) {
             bestInEnvelope ?: T9CrossPopupSelection.NONE
@@ -653,15 +672,7 @@ class T9GestureController(
         val pending = pendingSlidePopups.remove(pointerId) ?: return
         if (!host.canOpenCrossPopup()) return
         if (!host.isSlideCrossPopupStillTargeted(pointerId, pending.keyId)) return
-        val cells = T9CrossPopupCells.compute(
-            keyBounds = pending.bounds,
-            directions = pending.directions,
-            colPitchPx = host.colPitchPx,
-            rowPitchPx = host.rowPitchPx,
-            contentLeftPx = host.contentLeftPx,
-            contentRightPx = host.contentRightPx,
-        )
-        entries[pointerId] = Entry(
+        val entry = Entry(
             pointerId = pointerId,
             keyId = pending.keyId,
             keyType = pending.keyType,
@@ -672,19 +683,11 @@ class T9GestureController(
             directions = pending.directions,
             downX = pending.lastX,
             downY = pending.lastY,
-            phase = Phase.CrossPopup(
-                cells = cells,
-                cancelThresholds = host.crossPopupCancelThresholds(pending.bounds),
-                selection = T9CrossPopupSelection.CENTER,
-            ),
+            phase = Phase.PressedInside,
             longPressArmed = false,
         )
-        crossPopupPointerId = pointerId
-        popupCacheDirty = true
-        clearOtherPointers(keepPointerId = pointerId)
-        host.onCrossPopupOpened(pointerId)
-        host.onLongPressOpenFeedback()
-        invalidatePopupState()
+        entries[pointerId] = entry
+        activateCrossPopup(pointerId, entry, pending.directions)
     }
 
     private fun openCrossPopup(pointerId: Int) {
@@ -693,6 +696,10 @@ class T9GestureController(
         val dirs = entry.directions ?: return
         if (!host.canOpenCrossPopup()) return
         entry.longPressArmed = false
+        activateCrossPopup(pointerId, entry, dirs)
+    }
+
+    private fun activateCrossPopup(pointerId: Int, entry: Entry, dirs: T9KeyDirections) {
         val cells = T9CrossPopupCells.compute(
             keyBounds = entry.bounds,
             directions = dirs,

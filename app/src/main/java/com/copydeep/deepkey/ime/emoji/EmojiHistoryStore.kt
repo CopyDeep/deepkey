@@ -16,7 +16,7 @@ class EmojiHistoryStore private constructor(
     fun sorted(): List<String> = delegate.sorted()
     fun snapshot(): List<Pair<String, Int>> = delegate.snapshot()
     fun clear(): Boolean = delegate.clear()
-    fun close() = delegate.close()
+    fun close(async: Boolean = false) = delegate.close(async = async)
 
     companion object {
         const val MAX_ENTRIES = StoragePaths.EMOJI_HISTORY_MAX_ENTRIES

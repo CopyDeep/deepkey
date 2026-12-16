@@ -12,6 +12,8 @@ data class EditorFieldKey(
     val inputType: Int,
     val fieldId: Int,
     val hint: String?,
+    val imeOptions: Int = 0,
+    val fieldName: String? = null,
 ) {
     companion object {
         fun from(info: EditorInfo): EditorFieldKey = EditorFieldKey(
@@ -19,6 +21,8 @@ data class EditorFieldKey(
             inputType = info.inputType,
             fieldId = info.fieldId,
             hint = info.hintText?.toString(),
+            imeOptions = info.imeOptions,
+            fieldName = info.fieldName,
         )
     }
 }

@@ -27,6 +27,18 @@ internal class KeyboardTouchHost(
     private val view: KeyboardView,
 ) {
     private val t9LongPressRunnables = SparseArray<Runnable>()
+    private val onT9LandscapeCandidateSelected: (Int) -> Unit = { index ->
+        view.strip.dispatchT9LandscapeCandidate(index)
+    }
+    private val onT9LandscapePinyinSelected: (Int) -> Unit = { index ->
+        view.listener?.onChinesePinyinSelected(index)
+    }
+    private val onT9PortraitPinyinSelected: (Int) -> Unit = { index ->
+        if (view.candidates.chinesePanelExpanded) {
+            view.strip.preserveExpandedPanelOnNextUpdate = true
+        }
+        view.listener?.onChinesePinyinSelected(index)
+    }
 
     fun createShiftHost(): ShiftController.Host = ShiftHost()
 
@@ -192,7 +204,7 @@ internal class KeyboardTouchHost(
         }
         view.languageMenu.cancel()
         view.t9PinyinBar.cancel()
-        view.emojiPage.cancel()
+        view.emojiPage.cancel(notifyDeleteEnded = !detaching)
         view.clipboardPage.cancel()
         view.t9Gesture.clear()
         view.gesture.clear()
@@ -200,7 +212,7 @@ internal class KeyboardTouchHost(
         view.shift.cancelSlide()
         view.shift.cancelHold()
         view.deleteRepeat.cancel(notifyEnded = false)
-        view.trackpad.cancel()
+        view.trackpad.cancel(notifyDeactivated = !resetTrackpadFade)
         if (resetTrackpadFade) view.resetTrackpadFade()
         view.popupController.dismiss()
     }
@@ -248,9 +260,9 @@ internal class KeyboardTouchHost(
 
     fun commitAccentText(text: String, baseKey: String = "") {
         val shouldReturn = shouldCharReturnToLetters(baseKey)
+        view.shift.consumeOneShotBeforeCommit()
         view.listener?.onAccentChar(text)
         if (shouldReturn) returnToLetters()
-        view.shift.onCharCommitted()
     }
 
     fun commitAccentIfActive(pointerId: Int): Boolean {
@@ -279,6 +291,15 @@ internal class KeyboardTouchHost(
             MotionEvent.ACTION_DOWN,
             MotionEvent.ACTION_POINTER_DOWN,
             -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN && hasExclusiveModalGesture()) {
+                    // A fresh ACTION_DOWN starts a brand-new single-finger stream;
+                    // self-heal any stranded modal gesture from a dropped OS cancel.
+                    resetInteractiveState(
+                        resetCandidateEditor = false,
+                        revertPlane = true,
+                        resetTrackpadFade = true,
+                    )
+                }
                 // While a modal gesture owns the keyboard, other fingers must
                 // not press keys, touch the candidate strip, or replace popups.
                 if (hasExclusiveModalGesture()) {
@@ -381,23 +402,13 @@ internal class KeyboardTouchHost(
                         event = event,
                         panel = view.t9Metrics?.landscapePanel,
                         pinyinCount = if (view.suggestionBarVisible) view.t9PinyinBar.options.size else 0,
-                        onCandidateSelected = view.strip::dispatchT9LandscapeCandidate,
-                        onPinyinSelected = { index -> view.listener?.onChinesePinyinSelected(index) },
+                        onCandidateSelected = onT9LandscapeCandidateSelected,
+                        onPinyinSelected = onT9LandscapePinyinSelected,
                     )
                 ) {
                     return true
                 }
-                if (view.t9PinyinBar.onUp(event) { index ->
-                        if (view.candidates.chinesePanelExpanded) {
-                            view.strip.preserveExpandedPanelOnNextUpdate = true
-                        }
-                        try {
-                            view.listener?.onChinesePinyinSelected(index)
-                        } finally {
-                            view.strip.preserveExpandedPanelOnNextUpdate = false
-                        }
-                    }
-                ) {
+                if (view.t9PinyinBar.onUp(event, onT9PortraitPinyinSelected)) {
                     return true
                 }
                 if (view.candidates.onTouchEvent(event)) return true
@@ -433,10 +444,11 @@ internal class KeyboardTouchHost(
             KeyType.CHAR -> {
                 val text = pendingChar ?: view.labelOf(key)
                 val shouldReturn = shouldCharReturnToLetters(text)
+                // Consume one-shot shift before onChar so synchronous setAutoCaps(true)
+                // is preserved and QuickType refreshes once with the final shift state.
+                view.shift.consumeOneShotBeforeCommit()
                 view.listener?.onChar(text)
                 if (shouldReturn) returnToLetters()
-                // One-shot shift; the service may re-enable it for a new sentence.
-                view.shift.onCharCommitted()
             }
             KeyType.T9_LETTER -> {
                 val digit = key.chars.firstOrNull()?.firstOrNull()
@@ -451,7 +463,7 @@ internal class KeyboardTouchHost(
                 if (view.t9Page == T9Page.NUMBERS_MORE) T9Page.NUMBERS else T9Page.NUMBERS_MORE,
             )
             KeyType.SHIFT -> Unit // handled by ShiftController
-            KeyType.DELETE -> view.listener?.onDelete(isRepeat = false)
+            KeyType.DELETE -> Unit // handled on press by DeleteRepeatController
             KeyType.SPACE -> {
                 val shouldReturn = shouldSpaceReturnToLetters()
                 view.listener?.onSpace()
@@ -481,6 +493,7 @@ internal class KeyboardTouchHost(
         if (exitKaomoji) view.exitKaomoji()
         val changed = view.plane != target
         view.gesture.clearLingeringPresses()
+        if (changed) view.gesture.lockSlideOnPlaneSwitch()
         view.popupController.dismissPendingCallout()
         view.setPlaneInternal(target)
         view.strip.applyReturnState()
@@ -490,16 +503,23 @@ internal class KeyboardTouchHost(
         }
     }
 
-    fun switchT9Page(target: T9Page, exitKaomoji: Boolean = true) {
+    fun switchT9Page(
+        target: T9Page,
+        exitKaomoji: Boolean = true,
+        preserveT9Pointers: Boolean = false,
+    ) {
         if (exitKaomoji) view.exitKaomoji()
         val changed = view.t9Page != target
         if (changed && view.strip.t9PunctuationStripActive) {
             view.listener?.onT9PunctuationConfirm()
         }
         val leavingGrid = view.isT9Grid && !target.isGridPage
-        view.t9Gesture.clear()
-        view.popupController.dismissT9Overlay()
+        if (!preserveT9Pointers || leavingGrid) {
+            view.t9Gesture.clear()
+            view.popupController.dismissT9Overlay()
+        }
         view.gesture.clearLingeringPresses()
+        if (changed) view.gesture.lockSlideOnPlaneSwitch()
         view.popupController.dismissPendingCallout()
         view.t9PinyinBar.cancel()
         view.t9LandscapePanel.cancel()
@@ -638,7 +658,12 @@ internal class KeyboardTouchHost(
 
         override fun setPage(page: KeyboardView.SwitchPage) {
             when (page) {
-                is KeyboardView.SwitchPage.T9 -> switchT9Page(page.page)
+                is KeyboardView.SwitchPage.T9 -> switchT9Page(
+                    page.page,
+                    // Returning from a CHORD while the typing finger is still held on a
+                    // T9 key lets that finger finish committing cleanly on lift.
+                    preserveT9Pointers = !view.planeSwitch.isActive,
+                )
                 is KeyboardView.SwitchPage.Qwerty -> switchPlane(page.plane)
             }
         }
@@ -668,7 +693,7 @@ internal class KeyboardTouchHost(
                 view.popupController.clearPreview(pointerId)
                 return
             }
-            view.previewCharKey(pointerId, item, x, y)
+            view.previewCharKey(pointerId, item, x)
         }
 
         override fun clearPreview(pointerId: Int) {

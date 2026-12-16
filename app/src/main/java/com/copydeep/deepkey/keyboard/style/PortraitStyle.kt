@@ -125,18 +125,15 @@ object PortraitStyle : KeyboardStyle {
         }
 
     private fun portraitKeyHeightPx(environment: KeyboardEnvironment): Float {
-        val density = environment.safeDensity
-        val widthBasedKeyHeightDp =
-            KeyboardReference.KEY_HEIGHT_PT * environment.widthDp /
-                KeyboardReference.WIDTH_PT
-        val maxKeyHeightDp = AdaptivePolicy.maxPortraitKeyHeightDp(
-            environment.displayHeightPx / density,
+        val widthPx = max(environment.windowWidthPx, 1).toFloat()
+        val widthBasedKeyHeightPx =
+            KeyboardReference.KEY_HEIGHT_PT * widthPx / KeyboardReference.WIDTH_PT
+        // Compute in physical pixels so portrait stays DPI-immune across system
+        // Display Size changes and strictly honors the 38% display-height cap.
+        val maxKeyHeightPx = AdaptivePolicy.maxPortraitKeyHeightPx(
+            environment.displayHeightPx.toFloat(),
         )
-        val keyHeightDp = max(
-            AdaptivePolicy.MIN_RATIO_KEY_HEIGHT_DP,
-            min(widthBasedKeyHeightDp, maxKeyHeightDp),
-        )
-        return keyHeightDp * density
+        return max(1f, min(widthBasedKeyHeightPx, maxKeyHeightPx))
     }
 
     override fun verticalMetrics(

@@ -61,6 +61,10 @@ data class KeyboardSettings(
     val keySoundEnabled: Boolean = FeedbackSettings.DEFAULT_KEY_SOUND_ENABLED,
     /** Whether key-press haptic feedback is enabled (default on). */
     val hapticFeedbackEnabled: Boolean = FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED,
+    /** Whether the floating quick-paste clipboard capsule is enabled (default on). */
+    val clipboardCapsuleEnabled: Boolean = DEFAULT_CLIPBOARD_CAPSULE_ENABLED,
+    /** Whether bidirectional Chinese fuzzy pinyin matching is enabled (default on). */
+    val fuzzyPinyinEnabled: Boolean = DEFAULT_FUZZY_PINYIN_ENABLED,
 ) {
     /** English QWERTY is always enabled so passwords, URLs, and Latin input stay reliable. */
     val englishEnabled: Boolean
@@ -76,12 +80,6 @@ data class KeyboardSettings(
 
     val canSwitchLanguage: Boolean
         get() = chineseLayout != null
-
-    fun isModeEnabled(mode: InputMode): Boolean = when (mode) {
-        InputMode.ENGLISH -> true
-        InputMode.CHINESE_PINYIN -> chineseLayout == ChineseLayout.QWERTY
-        InputMode.CHINESE_T9 -> chineseLayout == ChineseLayout.T9
-    }
 
     /**
      * Resolves [current] against the active language set: keeps English as-is,
@@ -131,6 +129,19 @@ data class KeyboardSettings(
         keySoundEnabled != FeedbackSettings.DEFAULT_KEY_SOUND_ENABLED ||
             hapticFeedbackEnabled != FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED
 
+    /** True when any feature toggle (quick paste, fuzzy pinyin) differs from its default. */
+    fun hasCustomizedFeatures(): Boolean =
+        clipboardCapsuleEnabled != DEFAULT_CLIPBOARD_CAPSULE_ENABLED ||
+            fuzzyPinyinEnabled != DEFAULT_FUZZY_PINYIN_ENABLED
+
+    /** True when any feedback or feature toggle differs from its default. */
+    fun hasCustomizedInteraction(): Boolean =
+        hasCustomizedFeedback() || hasCustomizedFeatures()
+
+    /** True when any setting managed by `KeyboardSettingsActivity` differs from its default. */
+    fun hasCustomizedSettings(isButtonNavigation: Boolean): Boolean =
+        hasCustomizedInteraction() || hasCustomizedAppearance(isButtonNavigation)
+
     /**
      * Returns true when any appearance preference differs from its effective
      * built-in default (values manually dragged back to default count as default).
@@ -161,6 +172,9 @@ data class KeyboardSettings(
     )
 
     companion object {
+        const val DEFAULT_CLIPBOARD_CAPSULE_ENABLED = true
+        const val DEFAULT_FUZZY_PINYIN_ENABLED = true
+
         val Default = KeyboardSettings()
 
         // Unified bottom blank area in reference pt (step 2 pt).

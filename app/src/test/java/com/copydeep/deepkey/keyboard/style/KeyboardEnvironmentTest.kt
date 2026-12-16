@@ -165,22 +165,18 @@ class KeyboardEnvironmentTest {
                 landscape = false,
             )
             val metrics = KeyboardMetrics.compute(environment, suggestionBarVisible = true)
-            val minKeyHeightDp = AdaptivePolicy.MIN_RATIO_KEY_HEIGHT_DP
-            val maxKeyHeightDp = maxOf(
-                minKeyHeightDp,
-                AdaptivePolicy.maxPortraitKeyHeightDp(heightPx / density),
-            )
+            val maxKeyHeightPx = AdaptivePolicy.maxPortraitKeyHeightPx(heightPx.toFloat())
 
             assertEquals(0f, metrics.contentLeftPx, 0.001f)
             assertEquals(widthPx.toFloat(), metrics.contentWidthPx, 0.001f)
-            assertTrue(metrics.keyHeightPx >= minKeyHeightDp * density - 0.01f)
+            assertTrue(metrics.keyHeightPx > 0f)
             assertTrue(
-                "portrait key height should be capped on tall screens",
-                metrics.keyHeightPx / density <= maxKeyHeightDp + 0.01f,
+                "portrait key height should honor display height cap",
+                metrics.keyHeightPx <= maxKeyHeightPx + 0.01f,
             )
             assertTrue(
-                "portrait keyboard should leave most of the screen to the app",
-                metrics.totalHeightPx <= heightPx * 0.45f + 1f,
+                "portrait keyboard must stay within the 38% display height cap",
+                metrics.totalHeightPx <= heightPx * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f,
             )
             assertEquals(
                 "emoji/clipboard page height must match regular bar-on portrait height",
@@ -188,6 +184,42 @@ class KeyboardEnvironmentTest {
                 metrics.emojiPage.totalHeightPx,
             )
         }
+    }
+
+    @Test
+    fun portraitGeometryStaysDpiImmuneAcrossDisplaySizeChanges() {
+        val densities = listOf(2.625f, 3.0f, 3.5f, 4.0f)
+        val results = densities.map { d ->
+            KeyboardMetrics.compute(
+                KeyboardEnvironment.synthetic(
+                    windowWidthPx = 1080,
+                    density = d,
+                    displayWidthPx = 1080,
+                    displayHeightPx = 2400,
+                    landscape = false,
+                ),
+                suggestionBarVisible = true,
+            )
+        }
+        val baseline = results.first()
+        for (m in results) {
+            assertEquals(baseline.keyHeightPx, m.keyHeightPx, 0.01f)
+            assertEquals(baseline.totalHeightPx, m.totalHeightPx)
+            assertEquals(m.scaleX, m.scaleY, 0.0001f)
+            assertTrue(m.totalHeightPx <= 2400f * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f)
+        }
+    }
+
+    @Test
+    fun api28DefaultsToButtonNavigationWhileApi29RespectsModes() {
+        // Android 9 (API 28): no gesture navigation -> defaults to button nav when unknown.
+        assertEquals(true, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 28, secureMode = -1, resourceMode = -1))
+        // Android 10+ (API 29): explicit modes override; unknown falls back to false.
+        assertEquals(true, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = 0, resourceMode = -1))
+        assertEquals(true, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = 1, resourceMode = -1))
+        assertEquals(false, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = 2, resourceMode = 0))
+        assertEquals(true, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = -1, resourceMode = 0))
+        assertEquals(false, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = -1, resourceMode = -1))
     }
 
     @Test

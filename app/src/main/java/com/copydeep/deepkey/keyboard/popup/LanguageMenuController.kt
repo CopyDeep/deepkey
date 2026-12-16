@@ -7,7 +7,6 @@ import com.copydeep.deepkey.keyboard.core.FeedbackEvent
 import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 import com.copydeep.deepkey.keyboard.tuning.KeyboardTuning
 import com.copydeep.deepkey.keyboard.tuning.ResolvedCancelThresholds
-import kotlin.math.abs
 
 /**
  * Long-press state for the globe key. A press held for the standard long-press
@@ -51,28 +50,36 @@ internal class LanguageMenuController(
         downX = x
         downY = y
         longPressTimer.schedule(tuning.gestures.longPressMs) {
-            val currentKey = this.key ?: return@schedule
+            val pendingKey = this.key ?: return@schedule
+            val currentKey = view.geometry.keyRects.firstOrNull { it.key.id == pendingKey.key.id }
+                ?: return@schedule
             if (!isKeyStillPressed(pointerId, currentKey)) return@schedule
             if (!canOpen()) return@schedule
-            onOpened(pointerId)
-            isActive = true
-            selected = HIDE
-            cancelThresholds = tuning.gestures.languageMenuCancel.resolve(
-                landscape = view.metrics.isLandscape,
-                keyWidthPx = currentKey.rect.width(),
-                keyHeightPx = currentKey.rect.height(),
-                visualPtPx = view.metrics.appearance.visualPtPx,
-                contentWidthPx = view.metrics.contentWidthPx,
-            )
+            val liveMetrics = view.metrics
             val labels = KeyboardStrings.globeMenuLabels(view.inputMode.isChinese)
             val menuPopup = popup ?: LanguageMenuPopup(view).also { popup = it }
             menuPopup.show(
                 currentKey.rect,
-                view.metrics,
+                liveMetrics,
                 view.theme,
                 labels,
-                selected,
+                HIDE,
             )
+            if (view.isAttachedToWindow && !menuPopup.isShowing) {
+                cancel()
+                return@schedule
+            }
+            this.key = currentKey
+            isActive = true
+            selected = HIDE
+            cancelThresholds = tuning.gestures.languageMenuCancel.resolve(
+                landscape = liveMetrics.isLandscape,
+                keyWidthPx = currentKey.rect.width(),
+                keyHeightPx = currentKey.rect.height(),
+                visualPtPx = liveMetrics.appearance.visualPtPx,
+                contentWidthPx = liveMetrics.contentWidthPx,
+            )
+            onOpened(pointerId)
             view.feedback(FeedbackEvent.LONG_PRESS_OPEN)
         }
     }
@@ -86,7 +93,9 @@ internal class LanguageMenuController(
         if (pointerId != this.pointerId) return false
         if (!isActive) {
             val slop = view.moveSlopPx
-            if (abs(x - downX) >= slop || abs(y - downY) >= slop) {
+            val dx = x - downX
+            val dy = y - downY
+            if (dx * dx + dy * dy >= slop * slop) {
                 longPressTimer.cancel()
             }
             return false

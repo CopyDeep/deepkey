@@ -15,6 +15,9 @@ internal class LanguageMenuPopup(host: View) {
     private val overlay = OverlayPopupWindow(host, contentView, TAG)
     private var placement: LanguageMenuPlacement? = null
 
+    val isShowing: Boolean
+        get() = overlay.isShowing
+
     fun show(
         keyRect: RectF,
         metrics: KeyboardMetrics,

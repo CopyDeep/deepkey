@@ -25,7 +25,8 @@ internal object OverscrollPhysics {
         maxOverscrollPx: Float,
         resistance: Float = DEFAULT_RESISTANCE,
     ): Float {
-        val safeMax = max(0f, maxScroll)
+        if (!raw.isFinite()) return 0f
+        val safeMax = if (maxScroll.isFinite()) max(0f, maxScroll) else 0f
         if (!maxOverscrollPx.isFinite() || maxOverscrollPx <= 0f ||
             !resistance.isFinite() || resistance <= 0f
         ) {
@@ -45,7 +46,8 @@ internal object OverscrollPhysics {
         maxOverscrollPx: Float,
         resistance: Float = DEFAULT_RESISTANCE,
     ): Float {
-        val safeMax = max(0f, maxScroll)
+        if (!scroll.isFinite()) return 0f
+        val safeMax = if (maxScroll.isFinite()) max(0f, maxScroll) else 0f
         if (!maxOverscrollPx.isFinite() || maxOverscrollPx <= 0f ||
             !resistance.isFinite() || resistance <= 0f
         ) {

@@ -33,6 +33,9 @@ internal class T9PopupPainter(
 ) {
 
     private val silhouettePath = Path()
+    private val crossPath = Path()
+    private var cachedCrossCells: T9CrossPopupCells? = null
+    private var cachedCrossCornerR = -1f
     private val polyX = FloatArray(5)
     private val polyY = FloatArray(5)
     private val polyR = FloatArray(5)
@@ -49,15 +52,14 @@ internal class T9PopupPainter(
             CROSS_CORNER_RADIUS_PT * t9Metrics.scaleY,
             min(cells.center.width, cells.center.height) * 0.25f,
         )
-        buildCrossPath(silhouettePath, cells, cornerR)
+        if (cachedCrossCells != cells || cachedCrossCornerR != cornerR) {
+            cachedCrossCells = cells
+            cachedCrossCornerR = cornerR
+            buildCrossPath(crossPath, cells, cornerR)
+        }
 
         shadows.ensure(theme, metrics.appearance.elevation)
-        shadows.drawCardElevation(canvas, silhouettePath)
-
-        paints.fill.style = Paint.Style.FILL
-        paints.fill.color = theme.key
-        paints.fill.alpha = 255
-        canvas.drawPath(silhouettePath, paints.fill)
+        shadows.drawCardElevation(canvas, crossPath)
 
         // Highlight the selected cell (center or active arm) clipped to the
         // unified cross silhouette so outer corners stay seamless. When selection
@@ -65,8 +67,10 @@ internal class T9PopupPainter(
         val selectedRect = cells.rectFor(state.selection)
         if (selectedRect != null) {
             canvas.save()
-            canvas.clipPath(silhouettePath)
+            canvas.clipPath(crossPath)
+            paints.fill.style = Paint.Style.FILL
             paints.fill.color = theme.accentSelected
+            paints.fill.alpha = 255
             canvas.drawRect(
                 selectedRect.left,
                 selectedRect.top,
@@ -172,13 +176,14 @@ internal class T9PopupPainter(
                 val tipY = key.top + vertTipInset
                 val bodyBottom = tipY - vertBeak
                 val bodyTop = bodyBottom - vertBodyH
-                val tipX = key.centerX.coerceIn(bodyLeft + cornerR, bodyRight - cornerR)
+                val vertCornerR = min(cornerR, vertBodyW * 0.45f)
+                val tipX = key.centerX.coerceIn(bodyLeft + vertCornerR, bodyRight - vertCornerR)
                 setPentagon(
-                    bodyLeft, bodyTop, cornerR,
-                    bodyRight, bodyTop, cornerR,
-                    bodyRight, bodyBottom, cornerR,
+                    bodyLeft, bodyTop, vertCornerR,
+                    bodyRight, bodyTop, vertCornerR,
+                    bodyRight, bodyBottom, vertCornerR,
                     tipX, tipY, tipR,
-                    bodyLeft, bodyBottom, cornerR,
+                    bodyLeft, bodyBottom, vertCornerR,
                 )
                 textCenterX = (bodyLeft + bodyRight) * 0.5f
                 textCenterY = (bodyTop + bodyBottom) * 0.5f
@@ -190,13 +195,14 @@ internal class T9PopupPainter(
                 val tipY = key.bottom - vertTipInset
                 val bodyTop = tipY + vertBeak
                 val bodyBottom = bodyTop + vertBodyH
-                val tipX = key.centerX.coerceIn(bodyLeft + cornerR, bodyRight - cornerR)
+                val vertCornerR = min(cornerR, vertBodyW * 0.45f)
+                val tipX = key.centerX.coerceIn(bodyLeft + vertCornerR, bodyRight - vertCornerR)
                 setPentagon(
-                    bodyLeft, bodyTop, cornerR,
+                    bodyLeft, bodyTop, vertCornerR,
                     tipX, tipY, tipR,
-                    bodyRight, bodyTop, cornerR,
-                    bodyRight, bodyBottom, cornerR,
-                    bodyLeft, bodyBottom, cornerR,
+                    bodyRight, bodyTop, vertCornerR,
+                    bodyRight, bodyBottom, vertCornerR,
+                    bodyLeft, bodyBottom, vertCornerR,
                 )
                 textCenterX = (bodyLeft + bodyRight) * 0.5f
                 textCenterY = (bodyTop + bodyBottom) * 0.5f
@@ -206,11 +212,6 @@ internal class T9PopupPainter(
         buildRoundedPolygon(silhouettePath, polyX, polyY, polyR, 5)
         shadows.ensure(theme, metrics.appearance.elevation)
         shadows.drawCardElevation(canvas, silhouettePath)
-
-        paints.fill.style = Paint.Style.FILL
-        paints.fill.color = theme.key
-        paints.fill.alpha = 255
-        canvas.drawPath(silhouettePath, paints.fill)
 
         KeyboardGlyphs.drawOpticalGlyph(
             canvas = canvas,

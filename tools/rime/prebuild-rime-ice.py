@@ -51,9 +51,14 @@ RUNTIME_DIRS = (
 REQUIRED_BUILD_FILES = (
     "build/default.yaml",
     "build/rime_ice.schema.yaml",
+    "build/rime_ice.prism.bin",
     "build/rime_ice.table.bin",
+    "build/rime_ice_exact.schema.yaml",
+    "build/rime_ice_exact.prism.bin",
     "build/t9.schema.yaml",
     "build/t9.prism.bin",
+    "build/t9_exact.schema.yaml",
+    "build/t9_exact.prism.bin",
 )
 REQUIRED_RUNTIME_FILES = (
     "opencc/emoji.json",
@@ -301,12 +306,16 @@ def main() -> int:
                 f"build/rime_ice.schema.yaml is missing patched rules: {missing_rules}; "
                 "ensure rime_ice.custom.yaml was pushed before running RimeDeployBuildTest",
             )
-        for token in FORBIDDEN_SCHEMA_TOKENS:
-            if token in compiled_schema:
-                raise SystemExit(
-                    f"build/rime_ice.schema.yaml still references pruned component {token!r}; "
-                    "ensure rime_ice.custom.yaml was applied",
-                )
+        compiled_exact = (staging / "build" / "rime_ice_exact.schema.yaml").read_text(encoding="utf-8")
+        missing_exact_rules = [
+            rule for rule in patch_rules if not rule.startswith("fuzz/") and rule not in compiled_exact
+        ]
+        if missing_exact_rules:
+            raise SystemExit(
+                f"build/rime_ice_exact.schema.yaml is missing patched rules: {missing_exact_rules}",
+            )
+        if "fuzz/" in compiled_exact:
+            raise SystemExit("build/rime_ice_exact.schema.yaml must not contain fuzz/ rules")
 
         compiled_t9 = (staging / "build" / "t9.schema.yaml").read_text(encoding="utf-8")
         missing_t9_rules = [rule for rule in t9_patch_rules if rule not in compiled_t9]
@@ -315,17 +324,36 @@ def main() -> int:
                 f"build/t9.schema.yaml is missing patched rules: {missing_t9_rules}; "
                 "ensure t9.custom.yaml was pushed before running RimeDeployBuildTest",
             )
-        if "t9_processor" in compiled_t9:
+        compiled_t9_exact = (staging / "build" / "t9_exact.schema.yaml").read_text(encoding="utf-8")
+        missing_t9_exact_rules = [
+            rule for rule in t9_patch_rules if not rule.startswith("fuzz/") and rule not in compiled_t9_exact
+        ]
+        if missing_t9_exact_rules:
             raise SystemExit(
-                "build/t9.schema.yaml still references unavailable t9_processor; "
-                "ensure t9.custom.yaml was applied",
+                f"build/t9_exact.schema.yaml is missing patched rules: {missing_t9_exact_rules}",
             )
-        for token in FORBIDDEN_SCHEMA_TOKENS:
-            if token in compiled_t9:
-                raise SystemExit(
-                    f"build/t9.schema.yaml still references pruned component {token!r}; "
-                    "ensure t9.custom.yaml was applied",
-                )
+        if "fuzz/" in compiled_t9_exact:
+            raise SystemExit("build/t9_exact.schema.yaml must not contain fuzz/ rules")
+
+        for name, text in (
+            ("build/t9.schema.yaml", compiled_t9),
+            ("build/t9_exact.schema.yaml", compiled_t9_exact),
+        ):
+            if "t9_processor" in text:
+                raise SystemExit(f"{name} still references unavailable t9_processor")
+
+        for name, text in (
+            ("build/rime_ice.schema.yaml", compiled_schema),
+            ("build/rime_ice_exact.schema.yaml", compiled_exact),
+            ("build/t9.schema.yaml", compiled_t9),
+            ("build/t9_exact.schema.yaml", compiled_t9_exact),
+        ):
+            for token in FORBIDDEN_SCHEMA_TOKENS:
+                if token in text:
+                    raise SystemExit(
+                        f"{name} still references pruned component {token!r}; "
+                        "ensure schema patches were applied",
+                    )
 
         forbidden_files = [
             path.relative_to(staging).as_posix()

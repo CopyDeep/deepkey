@@ -252,6 +252,27 @@ class ClipboardHistoryStoreTest {
         }
     }
 
+    @Test
+    fun readIntoHandlesUtf8BomAndLeadingBlankLinesForV2() {
+        val file = File.createTempFile("clipboard-history", ".tsv").apply { delete() }
+        try {
+            val encoder = Base64.getEncoder()
+            val fav = encoder.encodeToString("fav-bom".toByteArray(Charsets.UTF_8))
+            val rec = encoder.encodeToString("rec-bom".toByteArray(Charsets.UTF_8))
+            file.writeText(
+                "\uFEFF\n\nv2\nF\t$fav\t200\nR\t$rec\t100\n",
+                Charsets.UTF_8,
+            )
+
+            val reloaded = ClipboardHistoryStore.load(file)
+            assertEquals(listOf("fav-bom"), reloaded.favoriteEntries().map { it.text })
+            assertEquals(listOf("rec-bom"), reloaded.recentEntries().map { it.text })
+            reloaded.close()
+        } finally {
+            file.delete()
+        }
+    }
+
     private fun newStore(): ClipboardHistoryStore {
         val file = File.createTempFile("clipboard-history", ".tsv").apply { delete() }
         return ClipboardHistoryStore.load(file)

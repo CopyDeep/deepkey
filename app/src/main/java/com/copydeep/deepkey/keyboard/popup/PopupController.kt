@@ -33,6 +33,9 @@ class PopupController(
     private val isKeyStillPressed: (pointerId: Int, key: KeyRect) -> Boolean,
     private val canOpenAccent: () -> Boolean = { true },
     private val onAccentOpened: (pointerId: Int) -> Unit = {},
+    private val resolveCurrentKey: (keyId: String) -> KeyRect? = { null },
+    private val currentMetrics: () -> KeyboardMetrics? = { null },
+    private val currentTheme: () -> KeyboardTheme? = { null },
     handler: Handler = Handler(Looper.getMainLooper()),
     private val clock: () -> Long = SystemClock::uptimeMillis,
 ) {
@@ -46,7 +49,9 @@ class PopupController(
         var released: Boolean = false,
     )
 
-    private val popup by lazy { KeyboardPopup(hostView, tuning) }
+    private var popupInstance: KeyboardPopup? = null
+    private fun requirePopup(): KeyboardPopup =
+        popupInstance ?: KeyboardPopup(hostView, tuning).also { popupInstance = it }
     private val accentTimer = DelayedTimer(handler)
     private val calloutDismissTimer = DelayedTimer(handler)
 
@@ -73,6 +78,7 @@ class PopupController(
     private var accentDragUnlocked = false
     private var accentCancelThresholds = ResolvedCancelThresholds()
     private var accentPendingPointer = -1
+    private var accentPendingX = 0f
     private var t9OverlayActive = false
 
     /**
@@ -90,7 +96,6 @@ class PopupController(
         pointerId: Int,
         key: KeyRect,
         pressX: Float,
-        pressY: Float,
         plane: Plane,
         shiftState: ShiftState,
         metrics: KeyboardMetrics,
@@ -105,7 +110,7 @@ class PopupController(
         val label = KeyLabels.labelOf(key.key, plane, shiftState)
         val row = key.key.accentRows[label]
         if (row != null) {
-            scheduleAccent(pointerId, key, row, pressX, pressY, metrics, theme)
+            scheduleAccent(pointerId, key, row, pressX, metrics, theme)
         }
 
         val currentKey = calloutKey
@@ -208,10 +213,11 @@ class PopupController(
         }
     }
 
-    /** Dismisses a released callout waiting out its minimum display timer (e.g. on plane switch). */
+    /** Dismisses released callouts and stale-plane accent/callout queues on plane switch. */
     fun dismissPendingCallout() {
-        val queued = queuedCallout
-        if (calloutKey != null && calloutPointer < 0 && (queued == null || queued.released)) {
+        cancelPendingAccent()
+        queuedCallout = null
+        if (calloutKey != null && calloutPointer < 0) {
             dismissCallout()
         }
     }
@@ -222,7 +228,7 @@ class PopupController(
         calloutKey = null
         calloutPointer = -1
         if (!t9OverlayActive && !accentActive) {
-            popup.dismiss()
+            popupInstance?.dismiss()
         }
         invalidate()
     }
@@ -240,7 +246,7 @@ class PopupController(
         calloutKey = key
         calloutPointer = pointerId
         calloutShownAtMs = clock()
-        popup.showCallout(
+        requirePopup().showCallout(
             key.rect,
             label,
             hostView.width,
@@ -268,7 +274,7 @@ class PopupController(
         calloutKey = queued.key
         calloutPointer = if (stillHeld) queued.pointerId else -1
         calloutShownAtMs = clock()
-        popup.showCallout(
+        requirePopup().showCallout(
             queued.key.rect,
             queued.label,
             hostView.width,
@@ -288,20 +294,28 @@ class PopupController(
         }
     }
 
+    /** Keeps the pending accent anchor X aligned with finger micro-drift before long-press opens. */
+    fun updatePendingAccentX(pointerId: Int, x: Float) {
+        if (accentPendingPointer == pointerId && x.isFinite()) {
+            accentPendingX = x
+        }
+    }
+
     private fun scheduleAccent(
         pointerId: Int,
         key: KeyRect,
         row: AccentRow,
         pressX: Float,
-        pressY: Float,
         metrics: KeyboardMetrics,
         theme: KeyboardTheme,
     ) {
         cancelPendingAccent()
         accentPendingPointer = pointerId
+        accentPendingX = pressX
         accentTimer.schedule(tuning.gestures.longPressMs) {
             accentPendingPointer = -1
-            if (!isKeyStillPressed(pointerId, key)) return@schedule
+            val liveKey = resolveCurrentKey(key.key.id) ?: key
+            if (!isKeyStillPressed(pointerId, liveKey)) return@schedule
             if (!canOpenAccent()) return@schedule
             val options = buildList {
                 addAll(row.left)
@@ -310,6 +324,8 @@ class PopupController(
             }
             if (options.size <= 1) return@schedule
             val selectedIndex = row.left.size
+            val liveMetrics = currentMetrics() ?: metrics
+            val liveTheme = currentTheme() ?: theme
 
             calloutDismissTimer.cancel()
             queuedCallout = null
@@ -319,36 +335,36 @@ class PopupController(
 
             accentActive = true
             accentPointer = pointerId
-            accentKey = key
+            accentKey = liveKey
             accentOptions = options
             accentSelected = selectedIndex
-            accentPressX = pressX
-            accentKeyBottom = key.rect.bottom
+            accentPressX = accentPendingX
+            accentKeyBottom = liveKey.rect.bottom
             accentDragUnlocked = false
             accentCancelThresholds = tuning.gestures.accentCancel.resolve(
-                landscape = metrics.isLandscape,
-                keyWidthPx = key.rect.width(),
-                keyHeightPx = key.rect.height(),
-                visualPtPx = metrics.appearance.visualPtPx,
-                contentWidthPx = metrics.contentWidthPx,
+                landscape = liveMetrics.isLandscape,
+                keyWidthPx = liveKey.rect.width(),
+                keyHeightPx = liveKey.rect.height(),
+                visualPtPx = liveMetrics.appearance.visualPtPx,
+                contentWidthPx = liveMetrics.contentWidthPx,
             )
 
             val geometry = PopupGeometry.computeAccentGeometry(
-                key.rect,
+                liveKey.rect,
                 hostView.width,
                 options.size,
                 selectedIndex,
-                metrics,
+                liveMetrics,
             )
             accentGeometry = geometry
 
-            popup.morphToAccents(
-                keyRect = key.rect,
+            requirePopup().morphToAccents(
+                keyRect = liveKey.rect,
                 geometry = geometry,
                 accents = options,
                 selected = selectedIndex,
-                theme = theme,
-                metrics = metrics,
+                theme = liveTheme,
+                metrics = liveMetrics,
                 showWidthBadge = row.showWidthBadge,
             )
             onAccentOpened(pointerId)
@@ -373,9 +389,8 @@ class PopupController(
         val index = g.indexAt(x, accentOptions.size)
         if (index != accentSelected) {
             accentSelected = index
-            popup.updateAccentSelection(index)
+            requirePopup().updateAccentSelection(index)
             feedback(FeedbackEvent.SELECTION_TICK)
-            invalidate()
         }
     }
 
@@ -388,7 +403,7 @@ class PopupController(
         cancelPendingAccent()
         // A cancelled slide may leave the accent window on screen; hide it so
         // the next callout starts from a clean state.
-        if (accentActive && !t9OverlayActive) popup.dismiss()
+        if (accentActive && !t9OverlayActive) popupInstance?.dismiss()
         clearAccentStateOnly()
     }
 
@@ -421,7 +436,7 @@ class PopupController(
     ) {
         clearCalloutAndAccentForT9Overlay()
         t9OverlayActive = true
-        popup.showT9CrossPopup(state, hostView.width, theme, metrics, t9Metrics)
+        requirePopup().showT9CrossPopup(state, hostView.width, theme, metrics, t9Metrics)
     }
 
     fun showT9FlickBubble(
@@ -432,14 +447,14 @@ class PopupController(
     ) {
         clearCalloutAndAccentForT9Overlay()
         t9OverlayActive = true
-        popup.showT9FlickBubble(state, hostView.width, theme, metrics, t9Metrics)
+        requirePopup().showT9FlickBubble(state, hostView.width, theme, metrics, t9Metrics)
     }
 
     fun dismissT9Overlay() {
         if (!t9OverlayActive) return
         t9OverlayActive = false
         if (calloutKey == null && !accentActive) {
-            popup.dismiss()
+            popupInstance?.dismiss()
         }
     }
 
@@ -450,7 +465,7 @@ class PopupController(
         calloutKey = null
         calloutPointer = -1
         t9OverlayActive = false
-        popup.dismiss()
+        popupInstance?.dismiss()
         invalidate()
     }
 

@@ -34,17 +34,33 @@ internal class T9LandscapePanelController(
 
     private enum class Zone { CANDIDATES, PINYIN }
 
-    var candidateScrollPx: Float = 0f
-        private set
+    private inner class VerticalColumn(
+        view: View,
+        handler: Handler,
+        tuning: KeyboardTuning,
+    ) {
+        var scrollPx: Float = 0f
+        var pressedIndex: Int = -1
+        val fling = FlingScroller(
+            view = view,
+            handler = handler,
+            axis = FlingScroller.Axis.VERTICAL,
+            fallbackFrameMs = tuning.animation.flingFrameMs,
+            gestures = tuning.gestures,
+            onScrollUpdate = { scroll ->
+                scrollPx = scroll
+                invalidate()
+            },
+        )
+    }
 
-    var pinyinScrollPx: Float = 0f
-        private set
+    private val candidateCol = VerticalColumn(view, handler, tuning)
+    private val pinyinCol = VerticalColumn(view, handler, tuning)
 
-    var pressedCandidateIndex: Int = -1
-        private set
-
-    var pressedPinyinIndex: Int = -1
-        private set
+    val candidateScrollPx: Float get() = candidateCol.scrollPx
+    val pinyinScrollPx: Float get() = pinyinCol.scrollPx
+    val pressedCandidateIndex: Int get() = candidateCol.pressedIndex
+    val pressedPinyinIndex: Int get() = pinyinCol.pressedIndex
 
     private var cachedLayout: ChinesePanelLayout? = null
     private var cachedCandidates: List<String> = emptyList()
@@ -58,35 +74,12 @@ internal class T9LandscapePanelController(
     private var downX = 0f
     private var downY = 0f
     private var scrolled = false
-
-    private val candidateFling = FlingScroller(
-        view = view,
-        handler = handler,
-        axis = FlingScroller.Axis.VERTICAL,
-        fallbackFrameMs = tuning.animation.flingFrameMs,
-        gestures = tuning.gestures,
-        onScrollUpdate = { scroll ->
-            candidateScrollPx = scroll
-            invalidate()
-        },
-    )
-
-    private val pinyinFling = FlingScroller(
-        view = view,
-        handler = handler,
-        axis = FlingScroller.Axis.VERTICAL,
-        fallbackFrameMs = tuning.animation.flingFrameMs,
-        gestures = tuning.gestures,
-        onScrollUpdate = { scroll ->
-            pinyinScrollPx = scroll
-            invalidate()
-        },
-    )
+    private var tapCancelled = false
 
     fun onCandidatesChanged() {
-        candidateFling.reset()
-        candidateScrollPx = 0f
-        pressedCandidateIndex = -1
+        candidateCol.fling.reset()
+        candidateCol.scrollPx = 0f
+        candidateCol.pressedIndex = -1
         cachedLayout = null
         if (activeZone == Zone.CANDIDATES) {
             clearTouchState()
@@ -103,58 +96,70 @@ internal class T9LandscapePanelController(
             lastPinyinMaxScrollPx = maxPinyinScrollPx(optionCount, panel.rowHeightPx, panel.heightPx)
         }
         if (optionsChanged) {
-            pinyinFling.reset()
-            pinyinScrollPx = 0f
-            pressedPinyinIndex = -1
+            pinyinCol.fling.reset()
+            pinyinCol.scrollPx = 0f
+            pinyinCol.pressedIndex = -1
             if (activeZone == Zone.PINYIN) {
                 clearTouchState()
             }
         }
         if (panel != null && selectedIndex in 0 until optionCount) {
-            pinyinScrollPx = scrollPinyinToEnsureVisible(
+            // Stop any active inertia fling so it cannot overwrite the auto-scroll
+            // back off-screen on the next animation frame.
+            pinyinCol.fling.reset()
+            pinyinCol.scrollPx = scrollPinyinToEnsureVisible(
                 index = selectedIndex,
                 optionCount = optionCount,
                 rowHeightPx = panel.rowHeightPx,
                 viewportHeightPx = panel.heightPx,
-                currentScrollPx = pinyinScrollPx,
+                currentScrollPx = pinyinCol.scrollPx,
             )
         }
     }
 
-    fun invalidateLayout() {
+    fun onMetricsChanged(panel: T9LandscapePanelMetrics?, pinyinOptionCount: Int = 0) {
+        candidateCol.fling.reset()
+        pinyinCol.fling.reset()
         cachedLayout = null
+        lastPinyinMaxScrollPx = if (panel != null) {
+            maxPinyinScrollPx(pinyinOptionCount, panel.rowHeightPx, panel.heightPx)
+        } else {
+            0f
+        }
+        candidateCol.scrollPx = 0f
+        pinyinCol.scrollPx = pinyinCol.scrollPx.coerceIn(0f, lastPinyinMaxScrollPx)
     }
 
     fun cancel() {
-        candidateFling.reset()
-        pinyinFling.reset()
+        candidateCol.fling.reset()
+        pinyinCol.fling.reset()
         val maxCand = cachedLayout?.maxScrollPx ?: 0f
-        val clampedCand = candidateScrollPx.coerceIn(0f, maxCand)
-        val clampedPinyin = pinyinScrollPx.coerceIn(0f, lastPinyinMaxScrollPx)
-        val scrollClamped = clampedCand != candidateScrollPx || clampedPinyin != pinyinScrollPx
-        candidateScrollPx = clampedCand
-        pinyinScrollPx = clampedPinyin
-        val dirty = scrollClamped || pressedCandidateIndex != -1 || pressedPinyinIndex != -1 || activePointerId != -1
-        pressedCandidateIndex = -1
-        pressedPinyinIndex = -1
+        val clampedCand = candidateCol.scrollPx.coerceIn(0f, maxCand)
+        val clampedPinyin = pinyinCol.scrollPx.coerceIn(0f, lastPinyinMaxScrollPx)
+        val scrollClamped = clampedCand != candidateCol.scrollPx || clampedPinyin != pinyinCol.scrollPx
+        candidateCol.scrollPx = clampedCand
+        pinyinCol.scrollPx = clampedPinyin
+        val dirty = scrollClamped || candidateCol.pressedIndex != -1 || pinyinCol.pressedIndex != -1 || activePointerId != -1
+        candidateCol.pressedIndex = -1
+        pinyinCol.pressedIndex = -1
         clearTouchState()
         if (dirty) invalidate()
     }
 
     fun resetForEditor() {
         cancel()
-        candidateScrollPx = 0f
-        pinyinScrollPx = 0f
+        candidateCol.scrollPx = 0f
+        pinyinCol.scrollPx = 0f
         lastPinyinMaxScrollPx = 0f
         cachedLayout = null
     }
 
     fun onDetached() {
-        candidateFling.reset()
-        pinyinFling.reset()
+        candidateCol.fling.reset()
+        pinyinCol.fling.reset()
         clearTouchState()
-        pressedCandidateIndex = -1
-        pressedPinyinIndex = -1
+        candidateCol.pressedIndex = -1
+        pinyinCol.pressedIndex = -1
     }
 
     fun candidateLayoutFor(
@@ -231,37 +236,43 @@ internal class T9LandscapePanelController(
         if (inPinyin) {
             if (!GesturePolicy.allowsPinyinBar(planeSwitchMode)) return true
             if (activePointerId >= 0) return true
-            pinyinFling.stop()
+            pinyinCol.fling.stop()
             if (pinyinOptions.isEmpty()) return true
-            val hit = pinyinIndexAt(y, panel, pinyinOptions.size, pinyinScrollPx)
-            activePointerId = pointerId
-            activeZone = Zone.PINYIN
-            downX = x
-            downY = y
-            scrolled = false
-            pressedPinyinIndex = hit
-            pinyinFling.startTracking(event)
-            onChordInteraction()
-            invalidate()
+            val hit = pinyinIndexAt(y, panel, pinyinOptions.size, pinyinCol.scrollPx)
+            beginColumnPress(pointerId, Zone.PINYIN, pinyinCol, x, y, hit, event, onChordInteraction)
             return true
         } else {
             if (!GesturePolicy.allowsCandidateStrip(planeSwitchMode)) return true
             if (activePointerId >= 0) return true
-            candidateFling.stop()
+            candidateCol.fling.stop()
             if (candidates.isEmpty()) return true
             val layout = candidateLayoutFor(panel, metrics, stripMode, candidates) ?: return true
-            val hit = layout.indexAt(x, y - panel.topPx, candidateScrollPx)
-            activePointerId = pointerId
-            activeZone = Zone.CANDIDATES
-            downX = x
-            downY = y
-            scrolled = false
-            pressedCandidateIndex = hit
-            candidateFling.startTracking(event)
-            onChordInteraction()
-            invalidate()
+            val hit = layout.indexAt(x, y - panel.topPx, candidateCol.scrollPx)
+            beginColumnPress(pointerId, Zone.CANDIDATES, candidateCol, x, y, hit, event, onChordInteraction)
             return true
         }
+    }
+
+    private fun beginColumnPress(
+        pointerId: Int,
+        zone: Zone,
+        col: VerticalColumn,
+        x: Float,
+        y: Float,
+        hitIndex: Int,
+        event: MotionEvent,
+        onChordInteraction: () -> Unit,
+    ) {
+        activePointerId = pointerId
+        activeZone = zone
+        downX = x
+        downY = y
+        scrolled = false
+        tapCancelled = false
+        col.pressedIndex = hitIndex
+        col.fling.startTracking(event)
+        onChordInteraction()
+        invalidate()
     }
 
     fun onMove(
@@ -281,97 +292,96 @@ internal class T9LandscapePanelController(
         val y = event.getY(idx)
         when (zone) {
             Zone.CANDIDATES -> {
-                candidateFling.addMovement(event)
                 val layout = candidateLayoutFor(panel, metrics, stripMode, candidates)
-                val maxScroll = layout?.maxScrollPx ?: 0f
-                var dirty = false
-                if (!scrolled && abs(y - downY) >= moveSlopPx && abs(y - downY) >= abs(x - downX)) {
-                    scrolled = true
-                    candidateFling.beginDrag(
-                        currentScrollPx = candidateScrollPx,
-                        downCoordPx = downY,
-                        currentCoordPx = y,
-                        slopPx = moveSlopPx,
-                        maxScrollPx = maxScroll,
-                        viewportSpanPx = panel.heightPx,
-                    )
-                    if (pressedCandidateIndex != -1) {
-                        pressedCandidateIndex = -1
-                        dirty = true
-                    }
-                }
-                if (scrolled) {
-                    val next = candidateFling.dragTo(
-                        coordPx = y,
-                        maxScrollPx = maxScroll,
-                        viewportSpanPx = panel.heightPx,
-                    )
-                    if (next != candidateScrollPx) {
-                        candidateScrollPx = next
-                        dirty = true
-                    }
-                } else {
-                    val hit = if (layout != null &&
-                        x in panel.leftPx..panel.candidateRightPx &&
-                        y in panel.topPx..panel.bottomPx
-                    ) {
-                        layout.indexAt(x, y - panel.topPx, candidateScrollPx)
-                    } else {
-                        -1
-                    }
-                    if (hit != pressedCandidateIndex) {
-                        pressedCandidateIndex = hit
-                        dirty = true
-                    }
-                }
-                if (dirty) invalidate()
+                handleColumnMove(
+                    col = candidateCol,
+                    event = event,
+                    x = x,
+                    y = y,
+                    leftPx = panel.leftPx,
+                    rightPx = panel.candidateRightPx,
+                    panel = panel,
+                    maxScroll = layout?.maxScrollPx ?: 0f,
+                    moveSlopPx = moveSlopPx,
+                    hitAt = { layout?.indexAt(x, y - panel.topPx, candidateCol.scrollPx) ?: -1 },
+                )
             }
 
             Zone.PINYIN -> {
-                pinyinFling.addMovement(event)
-                val maxScroll = maxPinyinScrollPx(pinyinOptions.size, panel.rowHeightPx, panel.heightPx)
-                var dirty = false
-                if (!scrolled && abs(y - downY) >= moveSlopPx && abs(y - downY) >= abs(x - downX)) {
-                    scrolled = true
-                    pinyinFling.beginDrag(
-                        currentScrollPx = pinyinScrollPx,
-                        downCoordPx = downY,
-                        currentCoordPx = y,
-                        slopPx = moveSlopPx,
-                        maxScrollPx = maxScroll,
-                        viewportSpanPx = panel.heightPx,
-                    )
-                    if (pressedPinyinIndex != -1) {
-                        pressedPinyinIndex = -1
-                        dirty = true
-                    }
-                }
-                if (scrolled) {
-                    val next = pinyinFling.dragTo(
-                        coordPx = y,
-                        maxScrollPx = maxScroll,
-                        viewportSpanPx = panel.heightPx,
-                    )
-                    if (next != pinyinScrollPx) {
-                        pinyinScrollPx = next
-                        dirty = true
-                    }
-                } else {
-                    val hit = if (x in panel.pinyinLeftPx..panel.rightPx &&
-                        y in panel.topPx..panel.bottomPx
-                    ) {
-                        pinyinIndexAt(y, panel, pinyinOptions.size, pinyinScrollPx)
-                    } else {
-                        -1
-                    }
-                    if (hit != pressedPinyinIndex) {
-                        pressedPinyinIndex = hit
-                        dirty = true
-                    }
-                }
-                if (dirty) invalidate()
+                handleColumnMove(
+                    col = pinyinCol,
+                    event = event,
+                    x = x,
+                    y = y,
+                    leftPx = panel.pinyinLeftPx,
+                    rightPx = panel.rightPx,
+                    panel = panel,
+                    maxScroll = maxPinyinScrollPx(pinyinOptions.size, panel.rowHeightPx, panel.heightPx),
+                    moveSlopPx = moveSlopPx,
+                    hitAt = { pinyinIndexAt(y, panel, pinyinOptions.size, pinyinCol.scrollPx) },
+                )
             }
         }
+    }
+
+    private inline fun handleColumnMove(
+        col: VerticalColumn,
+        event: MotionEvent,
+        x: Float,
+        y: Float,
+        leftPx: Float,
+        rightPx: Float,
+        panel: T9LandscapePanelMetrics,
+        maxScroll: Float,
+        moveSlopPx: Float,
+        hitAt: () -> Int,
+    ) {
+        col.fling.addMovement(event)
+        var dirty = false
+        if (!scrolled && abs(y - downY) >= moveSlopPx && abs(y - downY) >= abs(x - downX)) {
+            scrolled = true
+            col.fling.beginDrag(
+                currentScrollPx = col.scrollPx,
+                downCoordPx = downY,
+                currentCoordPx = y,
+                slopPx = moveSlopPx,
+                maxScrollPx = maxScroll,
+                viewportSpanPx = panel.heightPx,
+            )
+            if (col.pressedIndex != -1) {
+                col.pressedIndex = -1
+                dirty = true
+            }
+        }
+        if (scrolled) {
+            val next = col.fling.dragTo(
+                coordPx = y,
+                maxScrollPx = maxScroll,
+                viewportSpanPx = panel.heightPx,
+            )
+            if (next != col.scrollPx) {
+                col.scrollPx = next
+                dirty = true
+            }
+        } else if (!tapCancelled) {
+            val slidOutHorizontally = abs(x - downX) >= moveSlopPx ||
+                x !in leftPx..rightPx ||
+                y !in panel.topPx..panel.bottomPx
+            if (slidOutHorizontally) {
+                tapCancelled = true
+                if (col.pressedIndex != -1) {
+                    col.pressedIndex = -1
+                    dirty = true
+                }
+            } else {
+                val hit = hitAt()
+                if (hit != col.pressedIndex) {
+                    col.pressedIndex = hit
+                    dirty = true
+                }
+            }
+        }
+        if (dirty) invalidate()
     }
 
     fun onUp(
@@ -385,36 +395,18 @@ internal class T9LandscapePanelController(
         if (activePointerId < 0) return false
         val pointerId = event.getPointerId(event.actionIndex)
         if (pointerId != activePointerId) return false
-        val wasScrolled = scrolled
-        val candHit = pressedCandidateIndex
-        val pinyinHit = pressedPinyinIndex
         when (zone) {
-            Zone.CANDIDATES -> {
-                candidateFling.addMovement(event)
-                val velocity = candidateFling.dominantAxisVelocity(pointerId)
-                candidateFling.recycleTracker()
-                val maxScroll = cachedLayout?.maxScrollPx ?: 0f
-                pressedCandidateIndex = -1
-                clearTouchState()
-                invalidate()
-                if (!wasScrolled && candHit >= 0) {
-                    onCandidateSelected(candHit)
-                } else if (wasScrolled && panel != null) {
-                    candidateFling.endDrag(
-                        currentScrollPx = candidateScrollPx,
-                        velocityPxPerSec = velocity,
-                        maxScrollPx = maxScroll,
-                        viewportSpanPx = panel.heightPx,
-                    )
-                } else {
-                    candidateFling.springBackIfOverscrolled(candidateScrollPx, maxScroll)
-                }
-            }
+            Zone.CANDIDATES -> handleColumnUp(
+                col = candidateCol,
+                event = event,
+                pointerId = pointerId,
+                panel = panel,
+                maxScroll = cachedLayout?.maxScrollPx ?: 0f,
+                validHit = { it >= 0 },
+                onSelected = onCandidateSelected,
+            )
 
             Zone.PINYIN -> {
-                pinyinFling.addMovement(event)
-                val velocity = pinyinFling.dominantAxisVelocity(pointerId)
-                pinyinFling.recycleTracker()
                 val maxScroll = if (panel != null) {
                     maxPinyinScrollPx(pinyinCount, panel.rowHeightPx, panel.heightPx).also {
                         lastPinyinMaxScrollPx = it
@@ -422,24 +414,50 @@ internal class T9LandscapePanelController(
                 } else {
                     0f
                 }
-                pressedPinyinIndex = -1
-                clearTouchState()
-                invalidate()
-                if (!wasScrolled && pinyinHit in 0 until pinyinCount) {
-                    onPinyinSelected(pinyinHit)
-                } else if (wasScrolled && panel != null) {
-                    pinyinFling.endDrag(
-                        currentScrollPx = pinyinScrollPx,
-                        velocityPxPerSec = velocity,
-                        maxScrollPx = maxScroll,
-                        viewportSpanPx = panel.heightPx,
-                    )
-                } else {
-                    pinyinFling.springBackIfOverscrolled(pinyinScrollPx, maxScroll)
-                }
+                handleColumnUp(
+                    col = pinyinCol,
+                    event = event,
+                    pointerId = pointerId,
+                    panel = panel,
+                    maxScroll = maxScroll,
+                    validHit = { it in 0 until pinyinCount },
+                    onSelected = onPinyinSelected,
+                )
             }
         }
         return true
+    }
+
+    private inline fun handleColumnUp(
+        col: VerticalColumn,
+        event: MotionEvent,
+        pointerId: Int,
+        panel: T9LandscapePanelMetrics?,
+        maxScroll: Float,
+        validHit: (Int) -> Boolean,
+        onSelected: (Int) -> Unit,
+    ) {
+        val wasScrolled = scrolled
+        val hit = col.pressedIndex
+        col.fling.addMovement(event)
+        val velocity = col.fling.dominantAxisVelocity(pointerId)
+        col.fling.recycleTracker()
+        col.pressedIndex = -1
+        clearTouchState()
+        invalidate()
+        if (!wasScrolled && validHit(hit)) {
+            col.fling.springBackIfOverscrolled(col.scrollPx, maxScroll)
+            onSelected(hit)
+        } else if (wasScrolled && panel != null) {
+            col.fling.endDrag(
+                currentScrollPx = col.scrollPx,
+                velocityPxPerSec = velocity,
+                maxScrollPx = maxScroll,
+                viewportSpanPx = panel.heightPx,
+            )
+        } else {
+            col.fling.springBackIfOverscrolled(col.scrollPx, maxScroll)
+        }
     }
 
     fun candidateCellRectForTest(
@@ -450,7 +468,7 @@ internal class T9LandscapePanelController(
         candidates: List<String>,
     ): RectF? {
         val layout = candidateLayoutFor(panel, metrics, stripMode, candidates) ?: return null
-        val cell = layout.cells.firstOrNull { it.index == index } ?: return null
+        val cell = layout.cells.getOrNull(index) ?: return null
         val bounds = layout.cellBounds(cell, candidateScrollPx)
         return RectF(
             bounds.left,
@@ -470,6 +488,7 @@ internal class T9LandscapePanelController(
         activePointerId = -1
         activeZone = null
         scrolled = false
+        tapCancelled = false
     }
 
     companion object {

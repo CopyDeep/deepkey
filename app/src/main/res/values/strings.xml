@@ -1,25 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DeepKey</string>
-    <string name="ime_name">DeepKey</string>
+    <string name="app_name" translatable="false">DeepKey</string>
+    <string name="ime_name" translatable="false">DeepKey</string>
     <string name="subtype_en_us">English (US)</string>
 
     <string name="subpage_back">‹ Back</string>
 
-    <string name="app_version_badge">v%1$s</string>
+    <string name="app_version_badge" translatable="false">v%1$s</string>
     <string name="app_intro">Light, offline, iOS-style Android keyboard.</string>
     <string name="about_version_label">Version</string>
     <string name="about_license_label">License</string>
-    <string name="about_license_value">GNU GPL v3.0</string>
+    <string name="about_license_value" translatable="false">GNU GPL v3.0</string>
 
     <string name="enable_keyboard">Enable Keyboard</string>
 
-    <string name="settings_section_manage">Settings</string>
+    <string name="settings_section_manage">General</string>
     <string name="settings_section_about">About</string>
-    <string name="keyboards_setting_title">Keyboard Options</string>
-    <string name="keyboards_badge_both">EN / ZH</string>
-    <string name="keyboards_badge_en">English (EN)</string>
-    <string name="keyboards_dialog_title">Keyboard Options</string>
+    <string name="keyboards_setting_title">Keyboards</string>
+    <string name="keyboards_badge_qwerty">EN / QWERTY</string>
+    <string name="keyboards_badge_t9">EN / 9-Key</string>
+    <string name="keyboards_badge_en">English</string>
+    <string name="keyboards_dialog_title">Keyboards</string>
     <string name="keyboards_dialog_subtitle">English QWERTY stays enabled. Pick at most one Simplified Chinese layout.</string>
     <string name="keyboards_section_english">English</string>
     <string name="keyboards_section_chinese">Simplified Chinese</string>
@@ -28,17 +29,7 @@
     <string name="chinese_qwerty_keyboard_title">Chinese Pinyin (QWERTY)</string>
     <string name="chinese_t9_keyboard_title">Chinese Pinyin (9-Key)</string>
 
-    <string name="keyboard_feedback_setting_title">Keyboard Feedback</string>
-    <string name="keyboard_feedback_badge_both">Sound · Haptic</string>
-    <string name="keyboard_feedback_badge_sound">Sound</string>
-    <string name="keyboard_feedback_badge_haptic">Haptic</string>
-    <string name="keyboard_feedback_badge_off">Off</string>
-    <string name="keyboard_feedback_dialog_title">Keyboard Feedback</string>
-    <string name="keyboard_feedback_dialog_subtitle">Choose sound and haptic feedback for key presses.</string>
-    <string name="keyboard_feedback_sound_title">Sound</string>
-    <string name="keyboard_feedback_haptic_title">Haptic</string>
-
-    <string name="keyboard_settings_title">Keyboard Appearance</string>
+    <string name="keyboard_settings_title">Keyboard Settings</string>
     <string name="keyboard_settings_default_badge">Default</string>
     <string name="keyboard_settings_custom_badge">Custom</string>
     <string name="personal_data_title">Local Data</string>
@@ -46,13 +37,13 @@
 
     <string name="app_language_title">App Language</string>
     <string name="app_language_badge_system">Follow System</string>
-    <string name="app_language_badge_zh">简体中文</string>
-    <string name="app_language_badge_en">English</string>
+    <string name="app_language_badge_zh" translatable="false">简体中文</string>
+    <string name="app_language_badge_en" translatable="false">English</string>
     <string name="app_language_dialog_title">App Language</string>
     <string name="app_language_dialog_subtitle">Applies to app screens only; keyboard layouts stay unchanged.</string>
     <string name="app_language_follow_system">Follow System</string>
-    <string name="app_language_chinese">简体中文</string>
-    <string name="app_language_english">English</string>
+    <string name="app_language_chinese" translatable="false">简体中文</string>
+    <string name="app_language_english" translatable="false">English</string>
 
     <string name="licenses_title">Open Source Licenses</string>
     <string name="licenses_intro">Open source under GNU GPL v3.0. Tap any item to read its full license offline.</string>
@@ -62,44 +53,52 @@
     <string name="licenses_footer_assets">Fonts, Emoji, and key sounds are provided by the system; icon and kaomoji assets are licensed under GPL-3.0.</string>
     <string name="licenses_read_failed">Unable to load license text</string>
 
-    <string name="license_item_deepkey_title">DeepKey</string>
+    <string name="license_item_deepkey_title" translatable="false">DeepKey</string>
     <string name="license_item_deepkey_desc">Keyboard client, rendering, and gesture engine</string>
-    <string name="license_item_wmkeyboard_title">wmkeyboard</string>
+    <string name="license_item_wmkeyboard_title" translatable="false">wmkeyboard</string>
     <string name="license_item_wmkeyboard_desc">librime JNI bridge reference</string>
     <string name="license_item_androidx_kotlin_title">AndroidX &amp; Kotlin</string>
     <string name="license_item_androidx_kotlin_desc">Core AndroidX and Kotlin runtime libraries</string>
     <string name="license_item_rime_ice_title">rime-ice</string>
     <string name="license_item_rime_ice_desc">Simplified Pinyin schema &amp; dictionaries (THUOCL, Tencent vectors, rime-essay)</string>
-    <string name="license_item_librime_title">librime 1.18.0</string>
+    <string name="license_item_librime_title" translatable="false">librime 1.18.0</string>
     <string name="license_item_librime_desc">Rime input method engine</string>
-    <string name="license_item_leveldb_title">LevelDB</string>
+    <string name="license_item_leveldb_title" translatable="false">LevelDB</string>
     <string name="license_item_leveldb_desc">Local user dictionary storage</string>
-    <string name="license_item_marisa_title">marisa-trie</string>
+    <string name="license_item_marisa_title" translatable="false">marisa-trie</string>
     <string name="license_item_marisa_desc">Static dictionary index</string>
-    <string name="license_item_opencc_title">OpenCC</string>
+    <string name="license_item_opencc_title" translatable="false">OpenCC</string>
     <string name="license_item_opencc_desc">Chinese character conversion</string>
-    <string name="license_item_yaml_title">yaml-cpp</string>
+    <string name="license_item_yaml_title" translatable="false">yaml-cpp</string>
     <string name="license_item_yaml_desc">YAML schema parser</string>
-    <string name="license_item_boost_title">Boost 1.92.0</string>
+    <string name="license_item_boost_title" translatable="false">Boost 1.92.0</string>
     <string name="license_item_boost_desc">C++ headers for librime</string>
-    <string name="license_item_zh_predict_title">rime-predict-zh</string>
+    <string name="license_item_zh_predict_title" translatable="false">rime-predict-zh</string>
     <string name="license_item_zh_predict_desc">Simplified Chinese next-word prediction table</string>
-    <string name="license_item_tatoeba_title">Tatoeba</string>
+    <string name="license_item_tatoeba_title" translatable="false">Tatoeba</string>
     <string name="license_item_tatoeba_desc">Conversational English word &amp; bigram frequencies</string>
-    <string name="license_item_aosp_latinime_title">AOSP LatinIME</string>
+    <string name="license_item_aosp_latinime_title" translatable="false">AOSP LatinIME</string>
     <string name="license_item_aosp_latinime_desc">English vocabulary, casing, and offensive-word filter</string>
-    <string name="license_item_ngram_title">Google Books Ngram</string>
+    <string name="license_item_ngram_title" translatable="false">Google Books Ngram</string>
     <string name="license_item_ngram_desc">English long-tail word &amp; bigram frequency fallback</string>
-    <string name="license_item_unicode_title">Unicode 17.0 Emoji</string>
+    <string name="license_item_unicode_title" translatable="false">Unicode 17.0 Emoji</string>
     <string name="license_item_unicode_desc">Standard emoji catalog</string>
 
-    <string name="keyboard_settings_intro">Set keyboard bottom spacing and font sizes. Changes apply immediately.</string>
+    <string name="keyboard_settings_intro">Adjust keyboard feedback, features, bottom spacing, and font sizes. Changes apply immediately.</string>
     <string name="settings_reset">Reset</string>
+    <string name="settings_section_feedback">Keyboard Feedback</string>
+    <string name="setting_key_sound_title">Sound</string>
+    <string name="setting_haptic_feedback_title">Haptic</string>
+    <string name="settings_section_features">Features</string>
+    <string name="setting_quick_paste_title">Quick Paste</string>
+    <string name="setting_quick_paste_sub">Show paste capsule above keyboard; hidden in passwords</string>
+    <string name="setting_fuzzy_pinyin_title">Fuzzy Pinyin</string>
+    <string name="setting_fuzzy_pinyin_sub">Match zh/z, ch/c, sh/s, and en/eng, in/ing</string>
     <string name="settings_section_layout">Bottom Spacing</string>
     <string name="bottom_spacing_title">Portrait</string>
     <string name="landscape_bottom_spacing_title">Landscape</string>
     <string name="bottom_spacing_auto">Auto · %d pt</string>
-    <string name="bottom_spacing_custom">%d pt</string>
+    <string name="bottom_spacing_custom" translatable="false">%d pt</string>
 
     <string name="settings_section_typography">Font Size</string>
     <string name="key_font_scale_title">Key Labels</string>
@@ -107,12 +106,12 @@
     <string name="zh_candidate_font_scale_title">Chinese Candidates</string>
     <string name="zh_candidate_font_scale_sub">Includes panel &amp; kaomoji</string>
     <string name="font_scale_default">Default · %d%%</string>
-    <string name="font_scale_custom">%d%%</string>
+    <string name="font_scale_custom" translatable="false">%d%%</string>
 
-    <string name="settings_reset_all">Reset Appearance</string>
-    <string name="settings_reset_all_confirm">Reset bottom spacing and font sizes to defaults?</string>
+    <string name="settings_reset_all">Reset Keyboard Settings</string>
+    <string name="settings_reset_all_confirm">Reset feedback, features, bottom spacing, and font sizes to defaults?</string>
     <string name="settings_reset_all_positive">Reset</string>
-    <string name="settings_reset_all_done">Appearance reset</string>
+    <string name="settings_reset_all_done">Keyboard settings reset</string>
 
     <string name="data_overview_intro">All learned data and history stay on this device. Tap an item to inspect or reset; resetting keeps built-in dictionaries and settings intact.</string>
     <string name="data_english_title">English Dictionary</string>
@@ -131,7 +130,7 @@
         <item quantity="one">%d pair</item>
         <item quantity="other">%d pairs</item>
     </plurals>
-    <string name="data_english_summary">%1$s · %2$s</string>
+    <string name="data_english_summary" translatable="false">%1$s · %2$s</string>
     <string name="data_chinese_summary">~%s</string>
     <string name="data_chinese_summary_both">~%1$s · %2$s</string>
     <plurals name="data_count_predictions">
@@ -157,7 +156,7 @@
 
     <string name="data_detail_empty_badge">Empty</string>
     <string name="data_empty_headline">No Data</string>
-    <string name="data_detail_english_subtitle">%1$s · %2$s</string>
+    <string name="data_detail_english_subtitle" translatable="false">%1$s · %2$s</string>
     <string name="data_stat_en_words">Words</string>
     <string name="data_stat_en_bigrams">Pairs</string>
     <string name="data_detail_en_words_header">Frequent Words</string>
@@ -231,13 +230,13 @@
     <string name="author_info_title">Author Info</string>
     <string name="author_info_subtitle">Long-press any item to copy.</string>
     <string name="author_info_name_label">Author</string>
-    <string name="author_info_name_value">CopyDeep</string>
+    <string name="author_info_name_value" translatable="false">CopyDeep</string>
     <string name="author_info_email_label">Email</string>
-    <string name="author_info_email_value">realchiny57733@icloud.com</string>
-    <string name="author_info_github_label">GitHub</string>
-    <string name="author_info_github_value">https://github.com/CopyDeep</string>
+    <string name="author_info_email_value" translatable="false">realchiny57733@icloud.com</string>
+    <string name="author_info_github_label" translatable="false">GitHub</string>
+    <string name="author_info_github_value" translatable="false">https://github.com/CopyDeep</string>
     <string name="author_info_bilibili_label">Bilibili</string>
-    <string name="author_info_bilibili_value">https://space.bilibili.com/44988197</string>
+    <string name="author_info_bilibili_value" translatable="false">https://space.bilibili.com/44988197</string>
     <string name="author_info_note_label">Author\'s Note</string>
     <string name="author_info_note_value">The past fades like smoke; in these words, we meet.</string>
     <string name="author_info_copied">Copied %1$s</string>
@@ -245,7 +244,7 @@
     <string name="subpage_back_a11y">Back</string>
     <string name="settings_reset_item_a11y">Reset %1$s</string>
     <string name="data_dialog_clear_failed">Failed to clear data; please try again</string>
-    <string name="data_emoji_count_badge">×%d</string>
-    <string name="data_clipboard_rank">#%d</string>
-    <string name="data_clipboard_meta_format">%1$s · %2$s</string>
+    <string name="data_emoji_count_badge" translatable="false">×%d</string>
+    <string name="data_clipboard_rank" translatable="false">#%d</string>
+    <string name="data_clipboard_meta_format" translatable="false">%1$s · %2$s</string>
 </resources>

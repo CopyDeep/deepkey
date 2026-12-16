@@ -247,4 +247,34 @@ class QuickTypeFadeControllerTest {
         assertFalse(controller.isActive)
         assertEquals(-1L, fake.startedDuration)
     }
+
+    @Test
+    fun literalOnlyUpdateDuringActiveCompletionFadeKeepsFadeRunningSmoothly() {
+        val fake = FakeAnimator()
+        val controller = QuickTypeFadeController(
+            selectionDurationMs = 180L,
+            typingDurationMs = 120L,
+            invalidate = {},
+            runAnimation = fake::run,
+            cancelAnimation = fake::cancel,
+        )
+
+        // Start a fade on slot 2 ("have" -> "her") while slot 0 snaps ("“h”" -> "“he”").
+        controller.onSuggestionsChanged(
+            listOf("“h”", "hello", "have"),
+            listOf("“he”", "hello", "her"),
+        )
+        fake.step(0.4f)
+        assertTrue(controller.isActive)
+
+        // Next keystroke only changes literal slot 0; completion slots 1..2 stay identical.
+        controller.onSuggestionsChanged(
+            listOf("“he”", "hello", "her"),
+            listOf("“hel”", "hello", "her"),
+        )
+        assertTrue("ongoing completion fade must not snap abruptly", controller.isActive)
+        assertEquals(0.4f, controller.progress, 0.0001f)
+        assertEquals(0, controller.snappedSlot)
+        assertEquals(0, fake.cancelCount)
+    }
 }

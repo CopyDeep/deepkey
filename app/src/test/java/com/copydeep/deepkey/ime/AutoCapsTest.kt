@@ -32,12 +32,23 @@ class AutoCapsTest {
     }
 
     @Test
-    fun afterSentenceTerminatorIsUppercase() {
-        assertTrue(capsSentences("Hello."))
+    fun afterSentenceTerminatorRequiresWhitespaceOrNewline() {
+        assertFalse(capsSentences("Hello."))
+        assertFalse(capsSentences("github."))
+        assertFalse(capsSentences("Hello?"))
+        assertFalse(capsSentences("Hello!"))
+        assertFalse(capsSentences("Hello..."))
         assertTrue(capsSentences("Hello. "))
         assertTrue(capsSentences("Hello! "))
-        assertTrue(capsSentences("Hello?"))
+        assertTrue(capsSentences("Hello? "))
         assertTrue(capsSentences("Hello.\n"))
+    }
+
+    @Test
+    fun combinedSentenceAndWordFlagsHonorBoth() {
+        val combined = sentences or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        assertTrue(AutoCaps.shouldCapitalize(combined, "Hello "))
+        assertFalse(AutoCaps.shouldCapitalize(combined, "Hello"))
     }
 
     @Test

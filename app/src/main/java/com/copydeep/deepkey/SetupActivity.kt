@@ -13,25 +13,24 @@ import android.widget.TextView
 import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.ime.UserDataManager
 import com.copydeep.deepkey.ime.chinese.RimeAssets
+import com.copydeep.deepkey.keyboard.style.ChineseLayout
 import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
 import com.copydeep.deepkey.ui.chrome.AppLanguageManager
 import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
 import com.copydeep.deepkey.ui.chrome.AuthorInfoDialog
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
-import com.copydeep.deepkey.ui.chrome.KeyboardFeedbackDialog
 import com.copydeep.deepkey.ui.chrome.KeyboardLanguagesDialog
 import kotlin.math.roundToInt
 
 /**
  * Primary DeepKey launch and setup screen: displays app info, enablement entry,
- * Settings group (App Language, Keyboards, Keyboard Feedback, Keyboard
- * Appearance, Local Data), and About group (Author Info, Open Source Licenses).
+ * General group (App Language, Keyboards, Keyboard Settings, Local Data), and
+ * About group (Author Info, Open Source Licenses).
  */
 class SetupActivity : AppLocaleActivity() {
 
     private lateinit var settingsStore: KeyboardSettingsStore
     private lateinit var keyboardsSummary: TextView
-    private lateinit var keyboardFeedbackSummary: TextView
     private lateinit var keyboardSettingsSummary: TextView
     private lateinit var personalDataSummary: TextView
     private lateinit var appLanguageSummary: TextView
@@ -43,7 +42,6 @@ class SetupActivity : AppLocaleActivity() {
         IosScreenChrome.applyScrollRootWindowInsets(
             scrollView = findViewById(R.id.setup_scroll),
             content = findViewById(R.id.setup_content),
-            includeIme = false,
         )
 
         settingsStore = KeyboardSettingsStore(this)
@@ -83,7 +81,6 @@ class SetupActivity : AppLocaleActivity() {
         }
 
         keyboardsSummary = findViewById(R.id.keyboards_summary)
-        keyboardFeedbackSummary = findViewById(R.id.keyboard_feedback_summary)
         keyboardSettingsSummary = findViewById(R.id.keyboard_settings_summary)
         personalDataSummary = findViewById(R.id.personal_data_summary)
         appLanguageSummary = findViewById(R.id.app_language_value)
@@ -98,16 +95,6 @@ class SetupActivity : AppLocaleActivity() {
                             onError = { error -> Log.w(TAG, "prebuilt rime unavailable: $error") },
                         )
                     }
-                    if (!isDestroyed && !isFinishing) {
-                        refreshSettingsAndLanguageBadges()
-                    }
-                }
-            }
-        }
-
-        findViewById<View>(R.id.open_keyboard_feedback).setOnClickListener {
-            showManagedDialog {
-                KeyboardFeedbackDialog.show(this, settingsStore) {
                     if (!isDestroyed && !isFinishing) {
                         refreshSettingsAndLanguageBadges()
                     }
@@ -164,25 +151,15 @@ class SetupActivity : AppLocaleActivity() {
     private fun refreshSettingsAndLanguageBadges() {
         val settings = settingsStore.load()
         keyboardsSummary.setText(
-            if (settings.chineseEnabled) {
-                R.string.keyboards_badge_both
-            } else {
-                R.string.keyboards_badge_en
-            },
-        )
-
-        keyboardFeedbackSummary.setText(
-            when {
-                settings.keySoundEnabled && settings.hapticFeedbackEnabled ->
-                    R.string.keyboard_feedback_badge_both
-                settings.keySoundEnabled -> R.string.keyboard_feedback_badge_sound
-                settings.hapticFeedbackEnabled -> R.string.keyboard_feedback_badge_haptic
-                else -> R.string.keyboard_feedback_badge_off
+            when (settings.chineseLayout) {
+                ChineseLayout.QWERTY -> R.string.keyboards_badge_qwerty
+                ChineseLayout.T9 -> R.string.keyboards_badge_t9
+                null -> R.string.keyboards_badge_en
             },
         )
 
         keyboardSettingsSummary.setText(
-            if (IosScreenChrome.hasCustomizedAppearance(this, settings)) {
+            if (IosScreenChrome.hasCustomizedKeyboardSettings(this, settings)) {
                 R.string.keyboard_settings_custom_badge
             } else {
                 R.string.keyboard_settings_default_badge

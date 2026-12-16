@@ -6,7 +6,6 @@ import android.graphics.RectF
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.theme.KeyShapePaths
 import com.copydeep.deepkey.keyboard.theme.KeyboardPaints
-import com.copydeep.deepkey.keyboard.theme.KeyboardText
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import kotlin.math.max
 import kotlin.math.min
@@ -209,13 +208,7 @@ class ChinesePanelPainter(
             )
         }
         val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-        val x = KeyboardText.inkCenteredX(
-            paints.text,
-            display,
-            rect.centerX(),
-            paints.textBounds,
-            textWidth,
-        )
+        val x = rect.centerX() + layout.displayInkOffsets[cell.index]
         canvas.save()
         canvas.clipRect(
             rect.left + textInset,

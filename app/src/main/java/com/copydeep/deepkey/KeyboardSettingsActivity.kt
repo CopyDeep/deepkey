@@ -1,10 +1,15 @@
 package com.copydeep.deepkey
 
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.View
+import android.widget.CheckBox
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
@@ -15,13 +20,13 @@ import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 import kotlin.math.roundToInt
 
 /**
- * Secondary screen for keyboard appearance customization (portrait/landscape
- * bottom spacing and key/candidate font sizes).
+ * Secondary screen for keyboard settings (interaction toggles, portrait and
+ * landscape bottom spacing, and key/candidate font sizes).
  */
 class KeyboardSettingsActivity : AppLocaleActivity() {
 
     private lateinit var settingsStore: KeyboardSettingsStore
-    private val sliderSyncs = mutableListOf<(KeyboardSettings) -> Unit>()
+    private val settingsSyncs = mutableListOf<(KeyboardSettings) -> Unit>()
     private lateinit var resetAllRow: View
     private var isButtonNavigation = false
 
@@ -33,17 +38,17 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         IosScreenChrome.applySubpageWindowInsets(
             root = findViewById(R.id.subpage_root),
             content = findViewById(R.id.settings_content),
-            includeIme = false,
         )
 
         settingsStore = KeyboardSettingsStore(this)
         isButtonNavigation = KeyboardEnvironment.isButtonNavigation(this)
         resetAllRow = findViewById(R.id.settings_reset_all_row)
 
+        bindInteractionToggles()
         bindAllSettingsSliders()
         resetAllRow.setOnClickListener {
             val current = settingsStore.load()
-            if (!IosScreenChrome.hasCustomizedAppearance(this, current, isButtonNavigation)) {
+            if (!IosScreenChrome.hasCustomizedKeyboardSettings(this, current, isButtonNavigation)) {
                 return@setOnClickListener
             }
             showManagedDialog {
@@ -53,7 +58,7 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
                     messageRes = R.string.settings_reset_all_confirm,
                     positiveRes = R.string.settings_reset_all_positive,
                 ) {
-                    settingsStore.resetAppearance()
+                    settingsStore.resetKeyboardSettings()
                     syncSettingsUi()
                     Toast.makeText(this, R.string.settings_reset_all_done, Toast.LENGTH_SHORT).show()
                 }
@@ -67,6 +72,89 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         if (isRecreatingForLocale) return
         isButtonNavigation = KeyboardEnvironment.isButtonNavigation(this)
         syncSettingsUi()
+    }
+
+    private fun bindInteractionToggles() {
+        bindToggleRow(
+            rowId = R.id.setting_key_sound_row,
+            titleId = R.id.setting_key_sound_title,
+            checkId = R.id.setting_key_sound_check,
+            read = { it.keySoundEnabled },
+            save = { settingsStore.saveKeySoundEnabled(it) },
+        )
+        bindToggleRow(
+            rowId = R.id.setting_haptic_feedback_row,
+            titleId = R.id.setting_haptic_feedback_title,
+            checkId = R.id.setting_haptic_feedback_check,
+            read = { it.hapticFeedbackEnabled },
+            save = { settingsStore.saveHapticFeedbackEnabled(it) },
+        )
+        bindToggleRow(
+            rowId = R.id.setting_quick_paste_row,
+            titleId = R.id.setting_quick_paste_title,
+            checkId = R.id.setting_quick_paste_check,
+            read = { it.clipboardCapsuleEnabled },
+            save = { settingsStore.saveClipboardCapsuleEnabled(it) },
+        )
+        bindToggleRow(
+            rowId = R.id.setting_fuzzy_pinyin_row,
+            titleId = R.id.setting_fuzzy_pinyin_title,
+            checkId = R.id.setting_fuzzy_pinyin_check,
+            read = { it.fuzzyPinyinEnabled },
+            save = { settingsStore.saveFuzzyPinyinEnabled(it) },
+        )
+    }
+
+    private fun bindToggleRow(
+        rowId: Int,
+        titleId: Int,
+        checkId: Int,
+        read: (KeyboardSettings) -> Boolean,
+        save: (Boolean) -> Unit,
+    ) {
+        val row = findViewById<View>(rowId)
+        val title = findViewById<TextView>(titleId)
+        val check = findViewById<TextView>(checkId)
+        var isChecked = false
+
+        fun applyChecked(checked: Boolean) {
+            isChecked = checked
+            row.isSelected = checked
+            title.typeface = if (checked) IosScreenChrome.MEDIUM_TYPEFACE else Typeface.DEFAULT
+            title.setTextColor(getColor(if (checked) R.color.ios_accent else R.color.ios_text_primary))
+            check.visibility = if (checked) View.VISIBLE else View.INVISIBLE
+        }
+
+        ViewCompat.setAccessibilityDelegate(
+            row,
+            object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(
+                    host: View,
+                    info: AccessibilityNodeInfoCompat,
+                ) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = CheckBox::class.java.name
+                    info.isCheckable = true
+                    info.setChecked(
+                        if (isChecked) {
+                            AccessibilityNodeInfoCompat.CHECKED_STATE_TRUE
+                        } else {
+                            AccessibilityNodeInfoCompat.CHECKED_STATE_FALSE
+                        },
+                    )
+                }
+            },
+        )
+
+        val sync: (KeyboardSettings) -> Unit = { settings -> applyChecked(read(settings)) }
+        settingsSyncs += sync
+
+        row.setOnClickListener {
+            save(!read(settingsStore.load()))
+            val updated = settingsStore.load()
+            sync(updated)
+            refreshResetAllState(updated)
+        }
     }
 
     private fun bindAllSettingsSliders() {
@@ -158,16 +246,12 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
                     getString(R.string.bottom_spacing_custom, override.roundToInt())
                 }
             },
-            saveProgress = { progress ->
+            progressToOverride = { progress ->
                 val pt = progressToPt(progress)
-                if (pt == autoDefaultPt().roundToInt()) {
-                    reset()
-                    null
-                } else {
-                    val value = pt.toFloat()
-                    savePt(value)
-                    value
-                }
+                if (pt == autoDefaultPt().roundToInt()) null else pt.toFloat()
+            },
+            saveOverride = { override ->
+                if (override == null) reset() else savePt(override)
             },
             reset = reset,
         )
@@ -202,16 +286,16 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
                     getString(R.string.font_scale_custom, KeyboardSettings.fontScaleToPercent(override))
                 }
             },
-            saveProgress = { progress ->
+            progressToOverride = { progress ->
                 val percent = KeyboardSettings.fontProgressToPercent(progress)
                 if (percent == KeyboardSettings.DEFAULT_FONT_PERCENT) {
-                    reset()
                     null
                 } else {
-                    val scale = KeyboardSettings.fontProgressToScale(progress)
-                    saveScale(scale)
-                    scale
+                    KeyboardSettings.fontProgressToScale(progress)
                 }
+            },
+            saveOverride = { override ->
+                if (override == null) reset() else saveScale(override)
             },
             reset = reset,
         )
@@ -227,7 +311,8 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         isDefault: (Float) -> Boolean,
         toProgress: (Float?) -> Int,
         formatLabel: (Float?) -> String,
-        saveProgress: (Int) -> Float?,
+        progressToOverride: (Int) -> Float?,
+        saveOverride: (Float?) -> Unit,
         reset: () -> Unit,
     ) {
         val valueView = findViewById<TextView>(valueId)
@@ -249,8 +334,9 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
             seekBar.progress = toProgress(override)
             updateLabel(override)
         }
-        sliderSyncs += sync
+        settingsSyncs += sync
 
+        var tracking = false
         seekBar.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(
@@ -259,14 +345,25 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
                     fromUser: Boolean,
                 ) {
                     if (!fromUser) return
-                    val saved = saveProgress(progress)
-                    updateLabel(saved)
-                    refreshResetAllState(settingsStore.load())
+                    val override = progressToOverride(progress)
+                    updateLabel(override)
+                    if (!tracking) {
+                        saveOverride(override)
+                        refreshResetAllState(settingsStore.load())
+                    }
                 }
 
-                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar) {
+                    tracking = true
+                }
 
-                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar) {
+                    tracking = false
+                    val override = progressToOverride(seekBar.progress)
+                    updateLabel(override)
+                    saveOverride(override)
+                    refreshResetAllState(settingsStore.load())
+                }
             },
         )
         resetAction.setOnClickListener {
@@ -279,14 +376,14 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
 
     private fun syncSettingsUi() {
         val settings = settingsStore.load()
-        for (sync in sliderSyncs) {
+        for (sync in settingsSyncs) {
             sync(settings)
         }
         refreshResetAllState(settings)
     }
 
     private fun refreshResetAllState(settings: KeyboardSettings) {
-        resetAllRow.isEnabled = IosScreenChrome.hasCustomizedAppearance(
+        resetAllRow.isEnabled = IosScreenChrome.hasCustomizedKeyboardSettings(
             context = this,
             settings = settings,
             isButtonNavigation = isButtonNavigation,

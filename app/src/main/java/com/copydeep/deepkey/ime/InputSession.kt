@@ -6,7 +6,6 @@ import com.copydeep.deepkey.ime.chinese.ChineseEngine
 import com.copydeep.deepkey.ime.chinese.ChineseSchema
 import com.copydeep.deepkey.ime.chinese.ComposingState
 import com.copydeep.deepkey.ime.prediction.Capitalization
-import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.ime.prediction.Suggestion
 import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
@@ -38,6 +37,9 @@ class InputSession(
     /** Current Chinese composing state, or null when not composing. */
     val chineseComposing: ComposingState?
         get() = chinese.composing
+
+    /** Full literal reading to commit when ending Chinese composing without picking a candidate. */
+    fun chineseLiteralText(): String? = chinese.literalText()
 
     fun updateEditorPolicy(info: EditorInfo) {
         eligible = SuggestionEligibility.showsSuggestions(info.inputType)
@@ -76,15 +78,15 @@ class InputSession(
         predictor?.recordWordBefore(before)
     }
 
-    fun clearEnglishHistory(): Boolean = predictor?.clearHistory() ?: false
-
-    fun englishHistorySnapshot(): EnglishHistorySnapshot? =
-        predictor?.historySnapshot()
-
     val chineseSchema: ChineseSchema
         get() = chinese.schema
 
     fun setChineseSchema(schema: ChineseSchema): Boolean = chinese.setSchema(schema)
+
+    fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean = chinese.setFuzzyPinyinEnabled(enabled)
+
+    fun configureChinese(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean =
+        chinese.configure(schema, fuzzyPinyin)
 
     fun inputChinese(letter: Char): ComposingState? = chinese.input(letter)
 
@@ -120,7 +122,6 @@ class InputSession(
     }
 
     fun close() {
-        predictor?.close()
         predictor = null
     }
 }

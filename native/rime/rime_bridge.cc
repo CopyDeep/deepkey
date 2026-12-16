@@ -73,12 +73,18 @@ bool Start(const Paths& paths) {
     FillTraits(&traits, paths);
     api()->setup(&traits);
     api()->initialize(&traits);
+    try {
+        // The installation id the user dictionaries are keyed by. Nothing else of
+        // the maintenance pass: schemas are compiled by an explicit deploy, never
+        // behind the keyboard's back.
+        rime::LoadModules(rime::kDeployerModules);
+        rime::Service::instance().deployer().RunTask("installation_update");
+    } catch (...) {
+        api()->finalize();
+        g_state = Lifecycle::kStopped;
+        throw;
+    }
     g_state = Lifecycle::kStarted;
-    // The installation id the user dictionaries are keyed by. Nothing else of
-    // the maintenance pass: schemas are compiled by an explicit deploy, never
-    // behind the keyboard's back.
-    rime::LoadModules(rime::kDeployerModules);
-    rime::Service::instance().deployer().RunTask("installation_update");
     return true;
 }
 
@@ -151,7 +157,6 @@ bool SetInput(uint64_t session, const std::string& input) {
 }
 
 bool GetMenu(uint64_t session, size_t limit, Menu* menu, bool include_comments) {
-    static constexpr size_t kMaxMenuComments = 8;
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!menu) return false;
     menu->start = 0;
@@ -175,9 +180,19 @@ bool GetMenu(uint64_t session, size_t limit, Menu* menu, bool include_comments) 
     // punctuation key inside the input splits it) commit as their best guess
     // along with whatever is picked here, so each candidate carries them.
     std::string guessed;
+    std::string guessed_comment;
     for (const rime::Segment& seg : composition) {
         if (&seg == &segment || seg.start < chosen || seg.status >= rime::Segment::kSelected) continue;
-        if (auto cand = seg.GetSelectedCandidate()) guessed += cand->text();
+        if (auto cand = seg.GetSelectedCandidate()) {
+            guessed += cand->text();
+            if (include_comments) {
+                const std::string& seg_comment = cand->comment();
+                if (!seg_comment.empty()) {
+                    if (!guessed_comment.empty()) guessed_comment += ' ';
+                    guessed_comment += seg_comment;
+                }
+            }
+        }
     }
     const size_t count = segment.menu->Prepare(limit);
     const size_t n = std::min(count, limit);
@@ -194,7 +209,13 @@ bool GetMenu(uint64_t session, size_t limit, Menu* menu, bool include_comments) 
             menu->texts.push_back(guessed + cand->text());
         }
         if (i < comment_limit) {
-            menu->comments.push_back(cand->comment());
+            if (guessed_comment.empty()) {
+                menu->comments.push_back(cand->comment());
+            } else if (cand->comment().empty()) {
+                menu->comments.push_back(guessed_comment);
+            } else {
+                menu->comments.push_back(guessed_comment + ' ' + cand->comment());
+            }
         }
         menu->ends.push_back(static_cast<int32_t>(cand->end()));
     }

@@ -4,7 +4,9 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Handler
+import android.os.SystemClock
 import com.copydeep.deepkey.ime.StoragePaths
+import com.copydeep.deepkey.ime.UserDataManager
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 import java.util.concurrent.Executor
@@ -19,6 +21,9 @@ internal class ClipboardCoordinator(
     private val ioExecutor: Executor,
     private val viewProvider: () -> KeyboardView?,
     private val isKeyboardShown: () -> Boolean,
+    private val isCapsuleEnabled: () -> Boolean = { true },
+    private val onNewClip: (String) -> Unit = {},
+    private val onCapsuleInvalidated: () -> Unit = {},
 ) {
 
     private val clipboardManager: ClipboardManager? =
@@ -28,6 +33,12 @@ internal class ClipboardCoordinator(
 
     private var lastClipText: String? = null
     private var lastClipTimestamp: Long = 0L
+    private var storeHydrated = false
+    private var pendingInitialSync = false
+    private val capsuleState = ClipboardCapsuleState(
+        nowElapsedMs = SystemClock::elapsedRealtime,
+        nowWallMs = System::currentTimeMillis,
+    )
     @Volatile
     private var closed = false
 
@@ -37,19 +48,28 @@ internal class ClipboardCoordinator(
         onLoaded = {
             handler.post {
                 if (closed) return@post
+                storeHydrated = true
                 if (lastClipText == null) {
-                    lastClipText = store.mostRecentText()
+                    val persisted = store.mostRecentText()
+                    if (persisted != null) {
+                        lastClipText = persisted
+                        lastClipTimestamp = TIMESTAMP_HYDRATED_UNKNOWN
+                    }
                 }
                 val view = viewProvider()
                 if (view != null && view.isClipboardPageActive) {
                     syncEntriesToView()
+                }
+                if (pendingInitialSync) {
+                    pendingInitialSync = false
+                    syncFromSystem(fromListener = false, notifyIfCaptured = true)
                 }
             }
         },
     )
 
     private val listener =
-        ClipboardManager.OnPrimaryClipChangedListener { syncFromSystem() }
+        ClipboardManager.OnPrimaryClipChangedListener { syncFromSystem(fromListener = true) }
 
     private var attached = false
 
@@ -59,13 +79,13 @@ internal class ClipboardCoordinator(
         attached = true
     }
 
-    fun close() {
+    fun close(async: Boolean = false) {
         closed = true
         if (attached) {
             clipboardManager?.removePrimaryClipChangedListener(listener)
             attached = false
         }
-        store.close()
+        store.close(async = async)
     }
 
     /** Pushes stored recent and favorite lists to the clipboard page. */
@@ -82,26 +102,79 @@ internal class ClipboardCoordinator(
      * by the process-level clipboard listener (including while hidden) and on
      * input-view start to catch copies made while the IME process was not alive.
      */
-    fun syncFromSystem() {
+    fun syncFromSystem(
+        fromListener: Boolean = false,
+        notifyIfCaptured: Boolean = fromListener,
+    ) {
+        if (closed) return
+        if (!fromListener && !storeHydrated) {
+            pendingInitialSync = true
+            return
+        }
         val clip = readClipboard()
         if (clip == null) {
             // Sensitive, non-text, oversized, or cleared clip replaced the system
-            // clipboard; reset dedup state so re-copying an earlier text is captured.
+            // clipboard; reset dedup state so re-copying an earlier text is captured,
+            // and drop any stale pending quick-paste capsule.
             lastClipText = null
             lastClipTimestamp = 0L
+            invalidatePendingCapsule()
             return
         }
-        if (clip.text == lastClipText &&
-            (clip.timestamp == 0L || clip.timestamp == lastClipTimestamp)
-        ) {
+        val alreadySeen = clip.text == lastClipText && (
+            clip.timestamp == 0L ||
+                clip.timestamp == lastClipTimestamp ||
+                (!fromListener && lastClipTimestamp == TIMESTAMP_HYDRATED_UNKNOWN)
+            )
+        if (alreadySeen) {
+            if (clip.timestamp != 0L && lastClipTimestamp == TIMESTAMP_HYDRATED_UNKNOWN) {
+                lastClipTimestamp = clip.timestamp
+            }
             return
         }
         lastClipText = clip.text
         lastClipTimestamp = clip.timestamp
         store.record(clip.text)
+        if (capsuleState.onClipCaptured(
+                text = clip.text,
+                clipTimestampMs = clip.timestamp,
+                fromListener = fromListener,
+                enabled = isCapsuleEnabled(),
+            ) && notifyIfCaptured
+        ) {
+            onNewClip(clip.text)
+        }
         val view = viewProvider()
         if (isKeyboardShown() && view != null && view.isClipboardPageActive) {
             syncEntriesToView()
+        }
+    }
+
+    /** Returns the latest unconsumed fresh clip eligible for the floating capsule. */
+    fun pendingCapsuleText(): String? = capsuleState.pendingText(enabled = isCapsuleEnabled())
+
+    /** Marks the active capsule clip consumed (tapped to paste or dismissed via `x`). */
+    fun consumePendingCapsule() {
+        capsuleState.consume()
+    }
+
+    /** Marks the active capsule clip consumed when the user pasted the exact same text from the clipboard page. */
+    fun consumePendingCapsuleIfMatches(text: String) {
+        if (capsuleState.consumeIfMatches(text)) {
+            onCapsuleInvalidated()
+        }
+    }
+
+    /** Clears any active/pending capsule immediately when the user turns Quick Paste off. */
+    fun onCapsuleSettingChanged(enabled: Boolean) {
+        if (!enabled) {
+            invalidatePendingCapsule()
+        }
+    }
+
+    private fun invalidatePendingCapsule() {
+        if (capsuleState.invalidate()) {
+            onCapsuleInvalidated()
         }
     }
 
@@ -115,7 +188,7 @@ internal class ClipboardCoordinator(
     fun clearAllAsync(onComplete: (Boolean) -> Unit) {
         ioExecutor.execute {
             val cleared = store.clearAll()
-            handler.post {
+            UserDataManager.postMain {
                 if (!closed) onClearedAllOnMain()
                 onComplete(cleared)
             }
@@ -131,6 +204,7 @@ internal class ClipboardCoordinator(
         val current = readClipboard()
         lastClipText = current?.text
         lastClipTimestamp = current?.timestamp ?: 0L
+        invalidatePendingCapsule()
         syncEntriesToView()
     }
 
@@ -140,6 +214,9 @@ internal class ClipboardCoordinator(
             ClipboardTab.FAVORITES -> store.clearFavorites()
         }
         if (removed > 0) {
+            if (tab == ClipboardTab.RECENT) {
+                invalidatePendingCapsule()
+            }
             syncEntriesToView()
             showToast { KeyboardStrings.clipboardToastCleared(it) }
         }
@@ -151,6 +228,9 @@ internal class ClipboardCoordinator(
             ClipboardTab.FAVORITES -> store.deleteFavorite(text)
         }
         if (removed) {
+            if (tab == ClipboardTab.RECENT) {
+                consumePendingCapsuleIfMatches(text)
+            }
             syncEntriesToView()
             showToast { KeyboardStrings.clipboardToastDeleted(it) }
         }
@@ -182,18 +262,14 @@ internal class ClipboardCoordinator(
 
     private fun readClipboard(): SystemClip? = runCatching {
         val manager = clipboardManager ?: return@runCatching null
-        val description = manager.primaryClipDescription ?: return@runCatching null
-        if (description.extras?.getBoolean(EXTRA_IS_SENSITIVE, false) == true) {
-            return@runCatching null
-        }
-        // Only text clips are useful here; ignoring images/URIs also avoids
-        // resolving a content URI on the main thread.
-        if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
-            !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
-        ) {
-            return@runCatching null
-        }
+        // Cheap pre-filter avoids pulling large non-text/sensitive ClipData over Binder.
+        val peekDescription = manager.primaryClipDescription ?: return@runCatching null
+        if (!isAllowedTextDescription(peekDescription)) return@runCatching null
         val clip = manager.primaryClip ?: return@runCatching null
+        // Re-verify sensitivity, MIME type, and timestamp directly on the fetched
+        // ClipData to close the TOCTOU window between the two Binder IPCs.
+        val description = clip.description ?: return@runCatching null
+        if (!isAllowedTextDescription(description)) return@runCatching null
         if (clip.itemCount == 0) return@runCatching null
         val item = clip.getItemAt(0)
         val text = item.text?.toString()
@@ -204,9 +280,19 @@ internal class ClipboardCoordinator(
         SystemClip(text = text, timestamp = description.timestamp)
     }.getOrNull()
 
+    private fun isAllowedTextDescription(description: ClipDescription): Boolean {
+        if (description.extras?.getBoolean(EXTRA_IS_SENSITIVE, false) == true) {
+            return false
+        }
+        return description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+            description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+    }
+
     private companion object {
         // Matches ClipDescription.EXTRA_IS_SENSITIVE (API 33+) and the
         // de-facto convention used by password managers on API 28..32.
         const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        /** Sentinel marking `lastClipText` hydrated from disk without a system clip timestamp. */
+        const val TIMESTAMP_HYDRATED_UNKNOWN = -1L
     }
 }

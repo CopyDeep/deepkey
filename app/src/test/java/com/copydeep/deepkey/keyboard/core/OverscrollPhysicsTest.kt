@@ -53,4 +53,12 @@ class OverscrollPhysicsTest {
         assertEquals(200f, OverscrollPhysics.damp(260f, 200f, -10f), 0.0001f)
         assertEquals(0f, OverscrollPhysics.damp(-50f, 200f, Float.NaN), 0.0001f)
     }
+
+    @Test
+    fun nonFiniteInputsNeverPropagateNaNOrInfinity() {
+        assertEquals(0f, OverscrollPhysics.damp(Float.NaN, 200f, 100f), 0.0001f)
+        assertEquals(0f, OverscrollPhysics.damp(Float.POSITIVE_INFINITY, 200f, 100f), 0.0001f)
+        assertEquals(0f, OverscrollPhysics.undamp(Float.NaN, 200f, 100f), 0.0001f)
+        assertEquals(0f, OverscrollPhysics.undamp(Float.NEGATIVE_INFINITY, 200f, 100f), 0.0001f)
+    }
 }

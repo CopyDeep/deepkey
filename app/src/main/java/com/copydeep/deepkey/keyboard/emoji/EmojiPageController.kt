@@ -161,10 +161,10 @@ internal class EmojiPageController(private val view: KeyboardView) {
     fun currentAnchor(): Pair<EmojiCategory, Int> =
         layout?.visibleAnchor(scrollPx) ?: (EmojiCategory.SMILEYS_PEOPLE to 0)
 
-    fun cancel() {
+    fun cancel(notifyDeleteEnded: Boolean = true) {
         tapFeedback.cancel()
         fling.reset()
-        deleteRepeat.cancel()
+        deleteRepeat.cancel(notifyEnded = notifyDeleteEnded)
         pointerId = -1
         startedOnControl = false
         pressedControl = null

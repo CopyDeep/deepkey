@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.util.Locale
 
 /**
  * Lexicon backed by the small TSV assets in `assets/prediction/`.
@@ -23,8 +22,9 @@ import java.util.Locale
  */
 class AssetLexicon private constructor(
     private val sortedWords: Array<WordEntry>,
-    private val bigrams: Map<String, List<WordEntry>>,
-    private val contractionLookup: Map<String, List<WordEntry>>,
+    private val bigrams: Map<String, Array<WordEntry>>,
+    private val contractionLookup: Map<String, Array<WordEntry>>,
+    private val singleLetterTop: Array<Array<WordEntry>>,
 ) : Lexicon {
 
     val isEmpty: Boolean
@@ -32,7 +32,14 @@ class AssetLexicon private constructor(
 
     override fun completions(prefix: String, limit: Int): List<WordEntry> {
         if (prefix.isEmpty() || limit <= 0 || sortedWords.isEmpty()) return emptyList()
-        val lower = prefix.lowercase(Locale.ROOT)
+        val lower = asciiLower(prefix)
+        if (lower.length == 1 && limit <= SINGLE_LETTER_TOP_LIMIT) {
+            val idx = lower[0] - 'a'
+            if (idx in 0 until ALPHABET_SIZE) {
+                val cached = singleLetterTop[idx]
+                return if (cached.size <= limit) cached.asList() else cached.asList().subList(0, limit)
+            }
+        }
         val top = ArrayList<WordEntry>(limit)
         val start = lowerBound(lower)
         var i = start
@@ -55,7 +62,8 @@ class AssetLexicon private constructor(
 
     override fun nextWords(word: String, limit: Int): List<WordEntry> {
         if (word.isEmpty() || limit <= 0) return emptyList()
-        return bigrams[word.lowercase(Locale.ROOT)]?.take(limit).orEmpty()
+        val items = bigrams[asciiLower(word)] ?: return emptyList()
+        return if (items.size <= limit) items.asList() else items.asList().subList(0, limit)
     }
 
     /** First index whose word is >= [prefix] in lexicographical order. */
@@ -93,6 +101,8 @@ class AssetLexicon private constructor(
         private const val WORDS_ASSET = "prediction/en_words.tsv"
         private const val BIGRAMS_ASSET = "prediction/en_bigrams.tsv"
         private const val MAX_BIGRAMS_PER_WORD = 8
+        private const val ALPHABET_SIZE = 26
+        private const val SINGLE_LETTER_TOP_LIMIT = 18
         private const val EXPECTED_WORDS = 32_000
         private const val EXPECTED_BIGRAM_MAP_CAPACITY = 16_384
         private const val READER_BUFFER_CHARS = 32 * 1024
@@ -136,7 +146,12 @@ class AssetLexicon private constructor(
                 .sortedBy { it.word }
                 .toList()
                 .toTypedArray()
-            return AssetLexicon(array, bigrams, buildContractionLookup(array))
+            return AssetLexicon(
+                sortedWords = array,
+                bigrams = bigrams.mapValues { it.value.toTypedArray() },
+                contractionLookup = buildContractionLookup(array),
+                singleLetterTop = buildSingleLetterTop(array),
+            )
         }
 
         internal fun parse(
@@ -144,8 +159,14 @@ class AssetLexicon private constructor(
             bigramsReader: BufferedReader,
         ): AssetLexicon {
             val sortedWords = parseWords(wordsReader)
-            val bigrams = parseBigrams(bigramsReader)
-            return AssetLexicon(sortedWords, bigrams, buildContractionLookup(sortedWords))
+            val internPool = buildInternPool(sortedWords)
+            val bigrams = parseBigrams(bigramsReader, internPool)
+            return AssetLexicon(
+                sortedWords = sortedWords,
+                bigrams = bigrams,
+                contractionLookup = buildContractionLookup(sortedWords),
+                singleLetterTop = buildSingleLetterTop(sortedWords),
+            )
         }
 
         fun load(context: Context): AssetLexicon {
@@ -158,16 +179,25 @@ class AssetLexicon private constructor(
                 emptyArray()
             }
 
+            val internPool = buildInternPool(sortedWords)
             val bigrams = try {
                 context.assets.open(BIGRAMS_ASSET).use { stream ->
-                    parseBigrams(BufferedReader(InputStreamReader(stream, Charsets.UTF_8), READER_BUFFER_CHARS))
+                    parseBigrams(
+                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8), READER_BUFFER_CHARS),
+                        internPool,
+                    )
                 }
             } catch (error: Exception) {
                 Log.w(TAG, "could not load $BIGRAMS_ASSET", error)
                 emptyMap()
             }
 
-            return AssetLexicon(sortedWords, bigrams, buildContractionLookup(sortedWords))
+            return AssetLexicon(
+                sortedWords = sortedWords,
+                bigrams = bigrams,
+                contractionLookup = buildContractionLookup(sortedWords),
+                singleLetterTop = buildSingleLetterTop(sortedWords),
+            )
         }
 
         private fun parseWords(reader: BufferedReader): Array<WordEntry> {
@@ -214,8 +244,25 @@ class AssetLexicon private constructor(
             return array
         }
 
-        private fun parseBigrams(reader: BufferedReader): Map<String, List<WordEntry>> {
-            val bigrams = HashMap<String, List<WordEntry>>(EXPECTED_BIGRAM_MAP_CAPACITY)
+        private fun buildInternPool(sortedWords: Array<WordEntry>): HashMap<String, String> {
+            val pool = HashMap<String, String>((sortedWords.size * 2).coerceAtLeast(64))
+            for (entry in sortedWords) {
+                pool.putIfAbsent(entry.word, entry.word)
+                if (entry.display !== entry.word) {
+                    pool.putIfAbsent(entry.display, entry.display)
+                }
+            }
+            return pool
+        }
+
+        private fun intern(pool: HashMap<String, String>, value: String): String =
+            pool.putIfAbsent(value, value) ?: value
+
+        private fun parseBigrams(
+            reader: BufferedReader,
+            internPool: HashMap<String, String>,
+        ): Map<String, Array<WordEntry>> {
+            val rawBigrams = HashMap<String, List<WordEntry>>(EXPECTED_BIGRAM_MAP_CAPACITY)
             var dirtyKeys: HashSet<String>? = null
 
             while (true) {
@@ -223,7 +270,7 @@ class AssetLexicon private constructor(
                 val len = line.length
                 val firstTab = line.indexOf('\t')
                 if (firstTab <= 0 || firstTab >= len - 1) continue
-                val previous = asciiLower(line.substring(0, firstTab))
+                val previous = intern(internPool, asciiLower(line.substring(0, firstTab)))
 
                 // Fast path: pre-grouped line `prev\tdisp1\tscore1[\tdisp2\tscore2...]`.
                 var pos = firstTab + 1
@@ -239,8 +286,9 @@ class AssetLexicon private constructor(
                     val scoreEnd = line.indexOf('\t', scoreStart).let { if (it < 0) len else it }
                     val count = parsePositiveLong(line, scoreStart, scoreEnd)
                     if (count > 0L) {
-                        val display = line.substring(pos, dispEnd)
-                        val word = asciiLower(display)
+                        val display = intern(internPool, line.substring(pos, dispEnd))
+                        val rawLower = asciiLower(display)
+                        val word = if (rawLower === display) display else intern(internPool, rawLower)
                         val entry = WordEntry(word, count, display)
                         if (count > prevCount) descending = false
                         prevCount = count
@@ -262,17 +310,17 @@ class AssetLexicon private constructor(
                     pos = scoreEnd + 1
                 }
 
-                val existing = bigrams[previous]
+                val existing = rawBigrams[previous]
                 if (existing == null) {
                     if (entries != null) {
                         if (!descending) entries.sortByDescending { it.count }
-                        if (entries.size > MAX_BIGRAMS_PER_WORD) {
-                            bigrams[previous] = ArrayList(entries.subList(0, MAX_BIGRAMS_PER_WORD))
+                        rawBigrams[previous] = if (entries.size > MAX_BIGRAMS_PER_WORD) {
+                            entries.subList(0, MAX_BIGRAMS_PER_WORD)
                         } else {
-                            bigrams[previous] = entries
+                            entries
                         }
                     } else if (single != null) {
-                        bigrams[previous] = listOf(single)
+                        rawBigrams[previous] = listOf(single)
                     }
                 } else {
                     // Fallback merge for legacy ungrouped 3-column files.
@@ -282,14 +330,14 @@ class AssetLexicon private constructor(
                     } else if (single != null) {
                         merged.add(single)
                     }
-                    bigrams[previous] = merged
+                    rawBigrams[previous] = merged
                     val dirty = dirtyKeys ?: HashSet<String>().also { dirtyKeys = it }
                     dirty.add(previous)
                 }
             }
 
             dirtyKeys?.forEach { key ->
-                val list = bigrams[key] ?: return@forEach
+                val list = rawBigrams[key] ?: return@forEach
                 val dedup = HashMap<String, WordEntry>(list.size)
                 for (entry in list) {
                     val prev = dedup[entry.word]
@@ -297,14 +345,18 @@ class AssetLexicon private constructor(
                         dedup[entry.word] = entry
                     }
                 }
-                bigrams[key] = dedup.values
+                rawBigrams[key] = dedup.values
                     .sortedByDescending { it.count }
                     .take(MAX_BIGRAMS_PER_WORD)
             }
-            return bigrams
+            val compact = HashMap<String, Array<WordEntry>>(rawBigrams.size)
+            rawBigrams.forEach { (key, list) ->
+                compact[key] = list.toTypedArray()
+            }
+            return compact
         }
 
-        private fun buildContractionLookup(sortedWords: Array<WordEntry>): Map<String, List<WordEntry>> {
+        private fun buildContractionLookup(sortedWords: Array<WordEntry>): Map<String, Array<WordEntry>> {
             val contractions = HashMap<String, ArrayList<WordEntry>>(128)
             for (entry in sortedWords) {
                 if (!isContraction(entry.word)) continue
@@ -313,10 +365,42 @@ class AssetLexicon private constructor(
                     contractions.getOrPut(stripped) { ArrayList(2) }.add(entry)
                 }
             }
-            for (list in contractions.values) {
+            val compact = HashMap<String, Array<WordEntry>>(contractions.size)
+            contractions.forEach { (key, list) ->
                 if (list.size > 1) list.sortByDescending { it.count }
+                compact[key] = list.toTypedArray()
             }
-            return contractions
+            return compact
+        }
+
+        /** Precomputes Top-[SINGLE_LETTER_TOP_LIMIT] words for each `'a'..'z'` initial in one pass. */
+        private fun buildSingleLetterTop(sortedWords: Array<WordEntry>): Array<Array<WordEntry>> {
+            val buckets = Array(ALPHABET_SIZE) { ArrayList<WordEntry>(SINGLE_LETTER_TOP_LIMIT) }
+            for (entry in sortedWords) {
+                val first = entry.word.firstOrNull() ?: continue
+                val idx = first - 'a'
+                if (idx !in 0 until ALPHABET_SIZE) continue
+                val top = buckets[idx]
+                if (top.size == SINGLE_LETTER_TOP_LIMIT &&
+                    entry.count <= top[SINGLE_LETTER_TOP_LIMIT - 1].count
+                ) {
+                    continue
+                }
+                var pos = top.size
+                while (pos > 0 && entry.count > top[pos - 1].count) {
+                    pos--
+                }
+                if (top.size < SINGLE_LETTER_TOP_LIMIT) {
+                    top.add(pos, entry)
+                } else {
+                    top.removeAt(SINGLE_LETTER_TOP_LIMIT - 1)
+                    top.add(pos, entry)
+                }
+            }
+            return Array(ALPHABET_SIZE) { idx ->
+                val list = buckets[idx]
+                if (list.isEmpty()) emptyArray() else list.toTypedArray()
+            }
         }
 
         private fun stripApostrophes(word: String): String {
@@ -329,20 +413,6 @@ class AssetLexicon private constructor(
                 if (ch != '\'') out.append(ch)
             }
             return out.toString()
-        }
-
-        /**
-         * Returns [text] unchanged (zero allocation) when already lowercase ASCII,
-         * avoiding `String.lowercase(Locale.ROOT)` overhead on pre-normalized assets.
-         */
-        private fun asciiLower(text: String): String {
-            for (i in 0 until text.length) {
-                val c = text[i]
-                if (c in 'A'..'Z' || c.code >= 0x80) {
-                    return text.lowercase(Locale.ROOT)
-                }
-            }
-            return text
         }
 
         /** Parses a positive base-10 integer in `s[start until end]`, or returns -1L on invalid input. */

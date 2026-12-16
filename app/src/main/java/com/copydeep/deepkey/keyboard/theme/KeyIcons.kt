@@ -17,6 +17,13 @@ import kotlin.math.sqrt
  */
 object KeyIcons {
 
+    private val STAR_COS = FloatArray(10) { i ->
+        kotlin.math.cos(-Math.PI / 2.0 + i * Math.PI / 5.0).toFloat()
+    }
+    private val STAR_SIN = FloatArray(10) { i ->
+        kotlin.math.sin(-Math.PI / 2.0 + i * Math.PI / 5.0).toFloat()
+    }
+
     /** Pressed alpha used for full-page bottom-bar outline icons and labels. */
     const val PRESSED_ALPHA = 140
 
@@ -416,10 +423,9 @@ object KeyIcons {
 
         path.reset()
         for (i in 0 until 10) {
-            val angle = -Math.PI / 2.0 + i * Math.PI / 5.0
             val r = if (i % 2 == 0) outerR else innerR
-            val px = centerX + (r * kotlin.math.cos(angle)).toFloat()
-            val py = cy + (r * kotlin.math.sin(angle)).toFloat()
+            val px = centerX + r * STAR_COS[i]
+            val py = cy + r * STAR_SIN[i]
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
         path.close()

@@ -193,15 +193,15 @@ data class T9Metrics(
          */
         const val MAX_PORTRAIT_T9_HEIGHT_RATIO = 0.42f
 
-        /** Largest portrait T9 key height (in dp) allowed for [displayHeightDp]. */
-        fun maxPortraitKeyHeightDp(displayHeightDp: Float): Float {
+        /** Largest portrait T9 key height (in physical px) allowed for [displayHeightPx]. */
+        fun maxPortraitKeyHeightPx(displayHeightPx: Float): Float {
             val units = (
                 PINYIN_BAR_HEIGHT_PT +
                     CANDIDATE_BAR_HEIGHT_PT +
                     KEY_AREA_HEIGHT_PT +
                     BOTTOM_AREA_HEIGHT_PT
                 ) / KEY_HEIGHT_PT
-            return displayHeightDp * MAX_PORTRAIT_T9_HEIGHT_RATIO / units
+            return displayHeightPx * MAX_PORTRAIT_T9_HEIGHT_RATIO / units
         }
 
         fun computePortrait(
@@ -210,15 +210,13 @@ data class T9Metrics(
         ): T9Metrics {
             val contentWidth = max(environment.windowWidthPx, 1).toFloat()
             val scaleX = contentWidth / REFERENCE_WIDTH_PT
-            val density = environment.safeDensity
 
-            val widthBasedKeyHeightDp = KEY_HEIGHT_PT * environment.widthDp / REFERENCE_WIDTH_PT
-            val maxKeyHeightDp = maxPortraitKeyHeightDp(environment.displayHeightPx / density)
-            val keyHeightDp = max(
-                AdaptivePolicy.MIN_RATIO_KEY_HEIGHT_DP,
-                min(widthBasedKeyHeightDp, maxKeyHeightDp),
-            )
-            val keyHeightPx = keyHeightDp * density
+            // Mirror PortraitStyle in physical pixels so T9 stays DPI-immune,
+            // honors the 42% cap, and keeps its 217pt key area taller than
+            // QWERTY's 213pt symbol block at every narrow window width.
+            val widthBasedKeyHeightPx = KEY_HEIGHT_PT * contentWidth / REFERENCE_WIDTH_PT
+            val maxKeyHeightPx = maxPortraitKeyHeightPx(environment.displayHeightPx.toFloat())
+            val keyHeightPx = max(1f, min(widthBasedKeyHeightPx, maxKeyHeightPx))
             val scaleY = keyHeightPx / KEY_HEIGHT_PT
 
             val pinyinBarHeight = if (suggestionBarVisible) PINYIN_BAR_HEIGHT_PT * scaleY else 0f

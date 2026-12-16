@@ -193,24 +193,6 @@
             <View style="@style/IosDivider" />
 
             <LinearLayout
-                android:id="@+id/open_keyboard_feedback"
-                style="@style/IosNavRow"
-                android:background="@drawable/bg_ios_card_middle_ripple">
-
-                <TextView
-                    style="@style/IosNavRowTitle"
-                    android:text="@string/keyboard_feedback_setting_title" />
-
-                <TextView
-                    android:id="@+id/keyboard_feedback_summary"
-                    style="@style/IosNavRowValue" />
-
-                <TextView style="@style/IosNavChevron" />
-            </LinearLayout>
-
-            <View style="@style/IosDivider" />
-
-            <LinearLayout
                 android:id="@+id/open_keyboard_settings"
                 style="@style/IosNavRow"
                 android:background="@drawable/bg_ios_card_middle_ripple">

@@ -184,5 +184,33 @@ class AssetLexiconTest {
         assertTrue(lexicon.completions("hel", 10).any { it.word == "hello" })
         assertTrue(lexicon.completions("dont", 10).any { it.display == "don't" })
         assertTrue(lexicon.nextWords("i", 10).any { it.word == "don't" })
+
+        // Single-letter precomputed table matches top-frequency completions and respects limit.
+        val topS = lexicon.completions("s", 5)
+        assertEquals(5, topS.size)
+        for (i in 1 until topS.size) {
+            assertTrue(topS[i - 1].count >= topS[i].count)
+            assertTrue(topS[i].word.startsWith("s"))
+        }
+        assertEquals(topS, lexicon.completions("S", 5))
+    }
+
+    @Test
+    fun parseInternsSharedStringsBetweenWordsAndBigrams() {
+        val words = """
+            thank	500
+            you	1000
+        """.trimIndent()
+        val bigrams = """
+            thank	you	900
+        """.trimIndent()
+        val lexicon = AssetLexicon.parse(
+            BufferedReader(StringReader(words)),
+            BufferedReader(StringReader(bigrams)),
+        )
+        val wordEntry = lexicon.completions("yo", 1).single()
+        val bigramEntry = lexicon.nextWords("thank", 1).single()
+        assertTrue("expected interned word String instance", wordEntry.word === bigramEntry.word)
+        assertTrue("expected interned display String instance", wordEntry.display === bigramEntry.display)
     }
 }

@@ -82,9 +82,14 @@ class PrebuiltManifestTest {
         val required = listOf(
             "build/default.yaml",
             "build/rime_ice.schema.yaml",
+            "build/rime_ice.prism.bin",
             "build/rime_ice.table.bin",
+            "build/rime_ice_exact.schema.yaml",
+            "build/rime_ice_exact.prism.bin",
             "build/t9.schema.yaml",
             "build/t9.prism.bin",
+            "build/t9_exact.schema.yaml",
+            "build/t9_exact.prism.bin",
             "opencc/emoji.json",
             "en_dicts/cn_en.txt",
             "LICENSE",
@@ -131,30 +136,62 @@ class PrebuiltManifestTest {
             )
 
             val compiledRimeIce = assertPatchApplied(zip, patch, "build/rime_ice.schema.yaml")
+            val compiledRimeIceExact = assertPatchApplied(
+                zip,
+                patch,
+                "build/rime_ice_exact.schema.yaml",
+                excludeFuzz = true,
+            )
             val compiledT9 = assertPatchApplied(zip, t9Patch, "build/t9.schema.yaml")
+            val compiledT9Exact = assertPatchApplied(
+                zip,
+                t9Patch,
+                "build/t9_exact.schema.yaml",
+                excludeFuzz = true,
+            )
+            assertFalse(
+                "prebuilt build/rime_ice_exact.schema.yaml must not contain fuzz/ rules",
+                compiledRimeIceExact.contains("fuzz/"),
+            )
+            assertFalse(
+                "prebuilt build/t9_exact.schema.yaml must not contain fuzz/ rules",
+                compiledT9Exact.contains("fuzz/"),
+            )
             assertFalse(
                 "prebuilt build/t9.schema.yaml still references unavailable t9_processor",
                 compiledT9.contains("t9_processor"),
             )
+            assertFalse(
+                "prebuilt build/t9_exact.schema.yaml still references unavailable t9_processor",
+                compiledT9Exact.contains("t9_processor"),
+            )
             for (token in listOf("melt_eng", "radical_pinyin", "radical_lookup")) {
-                assertFalse(
-                    "prebuilt build/rime_ice.schema.yaml still references pruned $token",
-                    compiledRimeIce.contains(token),
-                )
-                assertFalse(
-                    "prebuilt build/t9.schema.yaml still references pruned $token",
-                    compiledT9.contains(token),
-                )
+                for ((label, text) in listOf(
+                    "build/rime_ice.schema.yaml" to compiledRimeIce,
+                    "build/rime_ice_exact.schema.yaml" to compiledRimeIceExact,
+                    "build/t9.schema.yaml" to compiledT9,
+                    "build/t9_exact.schema.yaml" to compiledT9Exact,
+                )) {
+                    assertFalse(
+                        "prebuilt $label still references pruned $token",
+                        text.contains(token),
+                    )
+                }
             }
         }
     }
 
-    private fun assertPatchApplied(zip: ZipFile, patchFile: File, schemaEntry: String): String {
+    private fun assertPatchApplied(
+        zip: ZipFile,
+        patchFile: File,
+        schemaEntry: String,
+        excludeFuzz: Boolean = false,
+    ): String {
         val patchRules = patchFile.readLines()
             .map { it.trim() }
             .filter { it.startsWith("- ") }
             .map { it.removePrefix("- ").substringBefore('#').trim() }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && (!excludeFuzz || !it.startsWith("fuzz/")) }
         assertTrue("expected patch rules in ${patchFile.path}", patchRules.isNotEmpty())
         val compiledSchema = zip.getInputStream(zip.getEntry(schemaEntry))
             .bufferedReader()

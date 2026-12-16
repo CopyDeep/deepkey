@@ -390,14 +390,6 @@ internal class ClipboardMenuSession(
                 ),
             )
         }
-        isOpen = true
-        this.tab = tab
-        this.text = itemText
-        this.items = actions
-        selectedIndex = -1
-        holdPointerId = pointerId
-        enteredDuringHold = false
-        tapPointerId = -1
         val menuPopup = popup ?: ClipboardMenuPopup(view).also { popup = it }
         menuPopup.show(
             cardBounds = bounds,
@@ -408,6 +400,18 @@ internal class ClipboardMenuSession(
             areaLeftPx = currentLayout.cardsLeftPx,
             areaRightPx = currentLayout.cardsRightPx,
         )
+        if (view.isAttachedToWindow && !menuPopup.isShowing) {
+            dismiss()
+            return false
+        }
+        isOpen = true
+        this.tab = tab
+        this.text = itemText
+        this.items = actions
+        selectedIndex = -1
+        holdPointerId = pointerId
+        enteredDuringHold = false
+        tapPointerId = -1
         view.feedback(FeedbackEvent.LONG_PRESS_OPEN)
         view.invalidate()
         return true

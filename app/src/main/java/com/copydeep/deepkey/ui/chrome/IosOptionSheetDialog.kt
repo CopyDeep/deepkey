@@ -16,15 +16,13 @@ import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.copydeep.deepkey.R
-import com.copydeep.deepkey.ui.data.dp
 
 /**
  * Shared iOS-styled modal option sheet supporting both single-select
  * ([SelectionMode.SINGLE], RadioButton a11y semantics) and multi-select
  * ([SelectionMode.MULTI], CheckBox a11y semantics) option lists.
  *
- * Used by [AppLanguageDialog], [KeyboardLanguagesDialog], and
- * [KeyboardFeedbackDialog].
+ * Used by [AppLanguageDialog] and [KeyboardLanguagesDialog].
  */
 internal object IosOptionSheetDialog {
 

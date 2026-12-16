@@ -42,6 +42,11 @@ class ClipboardHistoryStore private constructor(
     initiallyHydrated: Boolean = true,
 ) {
 
+    private data class DiskSnapshot(
+        val favorites: List<ClipboardEntry>,
+        val recent: List<ClipboardEntry>,
+    )
+
     private val recent = ArrayList<ClipboardEntry>()
     private val favorites = ArrayList<ClipboardEntry>()
     private var clearedBeforeHydrate = false
@@ -52,7 +57,8 @@ class ClipboardHistoryStore private constructor(
     private val saveController = DebouncedSaveController(
         lock = this,
         delaySeconds = SAVE_DELAY_SECONDS,
-        saveLocked = ::saveLocked,
+        snapshotLocked = ::snapshotForDiskLocked,
+        writeSnapshot = ::writeDiskSnapshot,
         initiallyHydrated = initiallyHydrated,
     )
 
@@ -157,12 +163,14 @@ class ClipboardHistoryStore private constructor(
     }
 
     /** Removes every recent and favorite record, deletes the disk file, and returns whether cleanup succeeded. */
-    @Synchronized
     fun clearAll(): Boolean {
-        recent.clear()
-        favorites.clear()
-        clearedBeforeHydrate = true
-        return saveController.clearAndSaveLocked()
+        val prepared = synchronized(this) {
+            recent.clear()
+            favorites.clear()
+            clearedBeforeHydrate = true
+            saveController.prepareClearLocked()
+        }
+        return saveController.commitPrepared(prepared)
     }
 
     @Synchronized
@@ -181,18 +189,25 @@ class ClipboardHistoryStore private constructor(
     @Synchronized
     fun mostRecentText(): String? = recent.firstOrNull()?.text
 
-    private fun saveLocked(): Boolean {
+    private fun snapshotForDiskLocked(): DiskSnapshot =
         if (recent.isEmpty() && favorites.isEmpty()) {
+            DiskSnapshot(emptyList(), emptyList())
+        } else {
+            DiskSnapshot(favorites.toList(), recent.toList())
+        }
+
+    private fun writeDiskSnapshot(snapshot: DiskSnapshot): Boolean {
+        if (snapshot.recent.isEmpty() && snapshot.favorites.isEmpty()) {
             return StoragePaths.deleteFileAndTemp(file)
         }
         return StoragePaths.writeAtomically(file) { writer ->
             writer.appendLine("v$SAVE_VERSION")
             val encoder = Base64.getEncoder()
-            for (entry in favorites) {
+            for (entry in snapshot.favorites) {
                 val encoded = encoder.encodeToString(entry.text.toByteArray(Charsets.UTF_8))
                 writer.appendLine("F\t$encoded\t${entry.timestamp}")
             }
-            for (entry in recent) {
+            for (entry in snapshot.recent) {
                 val encoded = encoder.encodeToString(entry.text.toByteArray(Charsets.UTF_8))
                 writer.appendLine("R\t$encoded\t${entry.timestamp}")
             }
@@ -200,9 +215,9 @@ class ClipboardHistoryStore private constructor(
     }
 
     /** Cancels any pending debounce timer and flushes once if dirty. */
-    @Synchronized
-    fun close() {
-        saveController.closeLocked()
+    fun close(async: Boolean = false) {
+        val prepared = synchronized(this) { saveController.prepareCloseLocked() }
+        saveController.flushPrepared(prepared, async = async)
     }
 
     private fun read() {
@@ -215,34 +230,36 @@ class ClipboardHistoryStore private constructor(
         }
     }
 
-    @Synchronized
     private fun mergeLoaded(
         loadedRecent: List<ClipboardEntry>,
         loadedFavorites: List<ClipboardEntry>,
     ) {
-        if (!clearedBeforeHydrate) {
-            if (!clearedRecentBeforeHydrate) {
-                for (disk in loadedRecent) {
-                    if (recent.size >= MAX_ENTRIES) break
-                    if (disk.text in deletedRecentBeforeHydrate) continue
-                    if (recent.any { it.text == disk.text }) continue
-                    recent += disk.copy(favorite = false)
+        val prepared = synchronized(this) {
+            if (!clearedBeforeHydrate) {
+                if (!clearedRecentBeforeHydrate) {
+                    for (disk in loadedRecent) {
+                        if (recent.size >= MAX_ENTRIES) break
+                        if (disk.text in deletedRecentBeforeHydrate) continue
+                        if (recent.any { it.text == disk.text }) continue
+                        recent += disk.copy(favorite = false)
+                    }
+                }
+                if (!clearedFavoritesBeforeHydrate) {
+                    for (disk in loadedFavorites) {
+                        if (favorites.size >= MAX_FAVORITES) break
+                        if (disk.text in deletedFavoritesBeforeHydrate) continue
+                        if (favorites.any { it.text == disk.text }) continue
+                        favorites += disk.copy(favorite = true)
+                    }
                 }
             }
-            if (!clearedFavoritesBeforeHydrate) {
-                for (disk in loadedFavorites) {
-                    if (favorites.size >= MAX_FAVORITES) break
-                    if (disk.text in deletedFavoritesBeforeHydrate) continue
-                    if (favorites.any { it.text == disk.text }) continue
-                    favorites += disk.copy(favorite = true)
-                }
-            }
+            clearedRecentBeforeHydrate = false
+            clearedFavoritesBeforeHydrate = false
+            deletedRecentBeforeHydrate.clear()
+            deletedFavoritesBeforeHydrate.clear()
+            saveController.markHydratedLocked()
         }
-        clearedRecentBeforeHydrate = false
-        clearedFavoritesBeforeHydrate = false
-        deletedRecentBeforeHydrate.clear()
-        deletedFavoritesBeforeHydrate.clear()
-        saveController.markHydratedLocked()
+        saveController.commitPrepared(prepared)
     }
 
     companion object {
@@ -313,10 +330,18 @@ class ClipboardHistoryStore private constructor(
         ) {
             file.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 var formatVersion = 1
+                var seenHeader = false
                 var firstLine = true
-                for (line in lines) {
-                    if (firstLine) {
+                for (rawLine in lines) {
+                    val line = if (firstLine) {
                         firstLine = false
+                        rawLine.removePrefix("\uFEFF")
+                    } else {
+                        rawLine
+                    }
+                    if (!seenHeader) {
+                        if (line.isBlank()) continue
+                        seenHeader = true
                         when (line) {
                             "v$SAVE_VERSION" -> {
                                 formatVersion = SAVE_VERSION

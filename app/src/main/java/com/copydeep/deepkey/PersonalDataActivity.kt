@@ -28,6 +28,7 @@ class PersonalDataActivity : AppLocaleActivity() {
     private lateinit var dataClipboardValue: TextView
     private lateinit var dataClearAllRow: TextView
     private var dialogRequestSeq = 0
+    private var clearInFlight = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,9 +100,10 @@ class PersonalDataActivity : AppLocaleActivity() {
         )
 
         dataClearAllRow.setOnClickListener {
+            if (clearInFlight) return@setOnClickListener
             val requestId = ++dialogRequestSeq
             refreshPersonalDataUi { summary ->
-                if (requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
+                if (clearInFlight || requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
                 if (!summary.hasAnyData) return@refreshPersonalDataUi
                 showManagedDialog {
                     IosScreenChrome.showIosConfirmDialog(
@@ -109,6 +111,9 @@ class PersonalDataActivity : AppLocaleActivity() {
                         titleRes = R.string.data_clear_all_title,
                         messageRes = R.string.data_clear_all_confirm,
                     ) {
+                        if (clearInFlight) return@showIosConfirmDialog
+                        clearInFlight = true
+                        dataClearAllRow.isEnabled = false
                         UserDataManager.clearAll(this) { ok ->
                             onClearComplete(ok, R.string.data_clear_all_done)
                         }
@@ -126,9 +131,10 @@ class PersonalDataActivity : AppLocaleActivity() {
         clearAction: (PersonalDataActivity, (Boolean) -> Unit) -> Unit,
     ) {
         findViewById<View>(rowId).setOnClickListener {
+            if (clearInFlight) return@setOnClickListener
             val requestId = ++dialogRequestSeq
             refreshPersonalDataUi { summary ->
-                if (requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
+                if (clearInFlight || requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
                 showManagedDialog {
                     showDetail(this, summary) {
                         showManagedDialog {
@@ -137,6 +143,9 @@ class PersonalDataActivity : AppLocaleActivity() {
                                 titleRes = clearTitleRes,
                                 messageRes = clearMessageRes,
                             ) {
+                                if (clearInFlight) return@showIosConfirmDialog
+                                clearInFlight = true
+                                dataClearAllRow.isEnabled = false
                                 clearAction(this) { ok ->
                                     onClearComplete(ok, R.string.data_dialog_cleared)
                                 }
@@ -149,6 +158,7 @@ class PersonalDataActivity : AppLocaleActivity() {
     }
 
     private fun onClearComplete(ok: Boolean, successToastRes: Int) {
+        clearInFlight = false
         if (isDestroyed || isFinishing) return
         refreshPersonalDataUi()
         val toastRes = if (ok) successToastRes else R.string.data_dialog_clear_failed
@@ -169,6 +179,6 @@ class PersonalDataActivity : AppLocaleActivity() {
         dataEmojiValue.text = PersonalDataFormatter.emojiSummary(this, summary.emoji.size)
         dataKaomojiValue.text = PersonalDataFormatter.kaomojiSummary(this, summary.kaomoji.size)
         dataClipboardValue.text = PersonalDataFormatter.clipboardSummary(this, summary.clipboard)
-        dataClearAllRow.isEnabled = summary.hasAnyData
+        dataClearAllRow.isEnabled = !clearInFlight && summary.hasAnyData
     }
 }

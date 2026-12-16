@@ -1,5 +1,6 @@
 package com.copydeep.deepkey.keyboard.popup
 
+import android.annotation.SuppressLint
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -71,6 +72,7 @@ internal class OverlayPopupWindow(
             frame.windowHeight == shownHeight
     }
 
+    @SuppressLint("RtlHardcoded")
     fun show(frame: OverlayWindowFrame) {
         dismiss()
         if (frame.windowWidth <= 0 || frame.windowHeight <= 0 ||
@@ -84,9 +86,11 @@ internal class OverlayPopupWindow(
         window.width = frame.windowWidth
         window.height = frame.windowHeight
         try {
+            // frame.windowLeft and hostLocation[0] are absolute left-origin pixel
+            // coordinates; Gravity.START would mirror popups under RTL locales.
             window.showAtLocation(
                 host,
-                Gravity.TOP or Gravity.START,
+                Gravity.TOP or Gravity.LEFT,
                 screenX,
                 screenY,
             )

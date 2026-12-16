@@ -45,9 +45,10 @@ class ChinesePanelLayout(
     val gridContentHeightPx: Float
     val maxScrollPx: Float
 
-    /** Pre-truncated labels and their widths, so drawing does not measure text. */
+    /** Pre-truncated labels, advance widths, and optical X offsets so drawing does zero text measurement. */
     val displayTexts: List<String>
     val displayTextWidths: FloatArray
+    val displayInkOffsets: FloatArray
 
     init {
         val contentInset = panel.contentInsetPx
@@ -72,6 +73,7 @@ class ChinesePanelLayout(
             maxScrollPx = 0f
             displayTexts = emptyList()
             displayTextWidths = FloatArray(0)
+            displayInkOffsets = FloatArray(0)
         } else {
             val built = ArrayList<PanelCell>(labels.size)
             val grouped = ArrayList<ArrayList<PanelCell>>()
@@ -106,29 +108,35 @@ class ChinesePanelLayout(
 
             val texts = ArrayList<String>(built.size)
             val widths = FloatArray(built.size)
+            val inkOffsets = FloatArray(built.size)
             for (cell in built) {
                 val maxWidth = max(0f, cell.width - 2f * panel.textInsetPx)
                 val label = labels[cell.index]
                 val measured = measuredWidths[cell.index]
+                val display: String
+                val width: Float
                 if (maxWidth <= 0f || measured <= maxWidth) {
-                    texts.add(label)
-                    widths[cell.index] = measured
+                    display = label
+                    width = measured
                 } else {
                     val ellipsis = "…"
                     val available = maxWidth - measurer.measure(ellipsis)
-                    val display = if (available <= 0f) {
+                    display = if (available <= 0f) {
                         ellipsis
                     } else {
                         var end = measurer.breakText(label, available)
                         end = GraphemeText.floorClusterBoundary(label, end)
                         if (end <= 0) ellipsis else label.substring(0, end) + ellipsis
                     }
-                    texts.add(display)
-                    widths[cell.index] = measurer.measure(display)
+                    width = measurer.measure(display)
                 }
+                texts.add(display)
+                widths[cell.index] = width
+                inkOffsets[cell.index] = measurer.inkCenterOffsetX(display, width)
             }
             displayTexts = texts
             displayTextWidths = widths
+            displayInkOffsets = inkOffsets
         }
     }
 
@@ -161,10 +169,13 @@ class ChinesePanelLayout(
         val row: Int
         val localY: Float
         if (!stickyHeader) {
+            if (y < 0f || y >= viewportHeightPx) return -1
             localY = y + scrollPx
             if (localY < 0f) return -1
             row = (localY / rowHeightPx).toInt()
             if (row >= rowCount) return -1
+        } else if (y < 0f || y >= headerHeightPx + viewportHeightPx) {
+            return -1
         } else if (y < headerHeightPx) {
             row = 0
             localY = y

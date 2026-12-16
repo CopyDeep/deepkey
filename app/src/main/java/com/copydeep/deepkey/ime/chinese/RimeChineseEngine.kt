@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicLong
 class RimeChineseEngine internal constructor(
     private val session: Long,
     initialSchema: ChineseSchema = ChineseSchema.QWERTY,
+    initialFuzzyPinyin: Boolean = true,
     private val queryExecutor: Executor? = null,
     private val mainExecutor: Executor? = null,
     private val onAsyncStateUpdated: ((ComposingState) -> Unit)? = null,
@@ -102,6 +103,7 @@ class RimeChineseEngine internal constructor(
 
     // Main-thread confined state.
     private var activeSchema: ChineseSchema = initialSchema
+    private var fuzzyPinyinEnabled: Boolean = initialFuzzyPinyin
     private var qwertyBuffer = ""
     private val t9Buffer = T9InputBuffer()
     private var state: ComposingState? = null
@@ -112,6 +114,8 @@ class RimeChineseEngine internal constructor(
     private var syncedSeq = 0L
     private var displayedSeq = 0L
     private var deferredQueryPending = false
+    private var pendingReuseSession = false
+    private var t9PendingEcho = ""
 
     // Cross-thread coordination (sequence numbers + native scratch lock).
     private val querySeq = AtomicLong(0L)
@@ -121,7 +125,7 @@ class RimeChineseEngine internal constructor(
     private val sessionDestroyed = AtomicBoolean(false)
     private val nativeLock = Any()
     private val nativeMenuSpans = IntArray(MENU_LIMIT + 1)
-    private val nativeMenuComments = arrayOfNulls<String>(MENU_LIMIT)
+    private val nativeMenuComments = arrayOfNulls<String>(MENU_COMMENT_LIMIT)
     private var lastCompletedSeq = 0L
     private var lastCompletedResult: QueryResult? = null
 
@@ -134,24 +138,47 @@ class RimeChineseEngine internal constructor(
     override val composing: ComposingState?
         get() = if (closing.get()) null else state
 
+    override fun literalText(): String? {
+        if (closing.get()) return null
+        val current = state ?: return null
+        return if (isT9 && t9PendingEcho.isNotEmpty()) {
+            current.text + t9PendingEcho
+        } else {
+            current.text
+        }
+    }
+
     private val isT9: Boolean
         get() = activeSchema == ChineseSchema.T9
 
-    override fun setSchema(schema: ChineseSchema): Boolean {
+    override fun setSchema(schema: ChineseSchema): Boolean =
+        configure(schema, fuzzyPinyinEnabled)
+
+    override fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean =
+        configure(activeSchema, enabled)
+
+    override fun configure(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean {
         if (closing.get() || session == 0L) return false
-        if (activeSchema == schema) return true
+        if (activeSchema == schema && fuzzyPinyinEnabled == fuzzyPinyin) return true
+        val ok = selectCompiledSchema(schema, fuzzyPinyin)
+        if (ok) {
+            activeSchema = schema
+            fuzzyPinyinEnabled = fuzzyPinyin
+        }
+        return ok
+    }
+
+    private fun selectCompiledSchema(schema: ChineseSchema, fuzzyPinyin: Boolean): Boolean {
         val seq = querySeq.incrementAndGet()
         resetEpochSeq.set(seq)
         clearLocalState()
-        val ok = synchronized(nativeLock) {
+        return synchronized(nativeLock) {
             invalidateNativeCacheLocked()
             bridge.clear(session)
-            if (!bridge.selectSchema(session, schema.schemaId)) return false
+            if (!bridge.selectSchema(session, schema.resolveSchemaId(fuzzyPinyin))) return false
             bridge.setOption(session, "ascii_mode", false)
             true
         }
-        if (ok) activeSchema = schema
-        return ok
     }
 
     override fun setLearningEnabled(enabled: Boolean) {
@@ -215,14 +242,16 @@ class RimeChineseEngine internal constructor(
     }
 
     override fun selectPinyin(index: Int): ComposingState? {
-        if (closing.get() || !isT9) return state
+        if (closing.get()) return null
+        if (!isT9) return state
         if (!t9Buffer.selectPinyin(index)) return state
         deferredQueryPending = false
         return refreshAfterEdit(EditHint.PinyinChange)
     }
 
     override fun cyclePinyin(): ComposingState? {
-        if (closing.get() || !isT9) return state
+        if (closing.get()) return null
+        if (!isT9) return state
         if (!t9Buffer.cyclePinyin()) return state
         deferredQueryPending = false
         return refreshAfterEdit(EditHint.PinyinChange)
@@ -235,26 +264,61 @@ class RimeChineseEngine internal constructor(
         if (closing.get()) return null
         val query = currentQuery()
         if (query.isEmpty()) return null
-        // Barrier: ensure candidate indices and byte spans match the live buffer.
+        // Barrier + native select execute under the same nativeLock critical
+        // section so a superseded worker task can never overwrite the Rime
+        // session between the barrier query and bridge.select().
         val targetSeq = querySeq.get()
-        if (syncedSeq != targetSeq || deferredQueryPending) {
-            syncBarrier(targetSeq) ?: return null
-        }
-        val selected = lastTexts.getOrNull(index) ?: return null
-        val originalIndex = lastOriginalIndices[index]
-        val rawEnd = lastEnds[index]
-        val consumed = if (rawEnd <= 0) query.length else rawEnd.coerceAtMost(query.length)
-        if (learningEnabled) {
-            // Rime's own commit text is not used: the keyboard writes the chosen
-            // candidate itself, so a later whole-phrase commit cannot duplicate
-            // the prefix that was already written. Private/incognito fields skip
-            // nativeSelect -> CommitComposition so userdb is never touched.
-            val result = synchronized(nativeLock) {
-                invalidateNativeCacheLocked()
-                bridge.select(session, originalIndex)
+        val needsSync = syncedSeq != targetSeq || deferredQueryPending
+        val selected: String
+        val consumed: Int
+        var syncResult: QueryResult? = null
+        var syncSeq = targetSeq
+        synchronized(nativeLock) {
+            if (closing.get()) return null
+            if (needsSync) {
+                val cached = lastCompletedResult
+                if (!deferredQueryPending && lastCompletedSeq == targetSeq && cached != null) {
+                    syncResult = cached
+                    syncSeq = targetSeq
+                } else {
+                    syncSeq = querySeq.incrementAndGet()
+                    syncResult = runNativeQueryLocked(
+                        seq = syncSeq,
+                        query = query,
+                        t9 = isT9,
+                        reuseSession = pendingReuseSession && !deferredQueryPending,
+                    )
+                }
             }
-            if (result == null) return null
+            val texts = syncResult?.texts ?: lastTexts
+            val origIndices = syncResult?.originalIndices ?: lastOriginalIndices
+            val ends = syncResult?.ends ?: lastEnds
+            selected = texts.getOrNull(index) ?: run {
+                syncResult?.let { applyExactQueryResult(syncSeq, it) }
+                deferredQueryPending = false
+                pendingReuseSession = false
+                return null
+            }
+            val originalIndex = origIndices[index]
+            val rawEnd = ends[index]
+            consumed = if (rawEnd <= 0) query.length else rawEnd.coerceAtMost(query.length)
+            if (learningEnabled) {
+                // Rime's own commit text is not used: the keyboard writes the chosen
+                // candidate itself, so a later whole-phrase commit cannot duplicate
+                // the prefix that was already written. Private/incognito fields skip
+                // nativeSelect -> CommitComposition so userdb is never touched.
+                invalidateNativeCacheLocked()
+                if (bridge.select(session, originalIndex) == null) {
+                    syncResult?.let { applyExactQueryResult(syncSeq, it) }
+                    deferredQueryPending = false
+                    pendingReuseSession = false
+                    return null
+                }
+            }
         }
+        syncResult?.let { applyExactQueryResult(syncSeq, it) }
+        deferredQueryPending = false
+        pendingReuseSession = false
         if (isT9) {
             t9Buffer.consumeRimePrefix(consumed)
         } else {
@@ -355,7 +419,9 @@ class RimeChineseEngine internal constructor(
                 bridge.destroySession(session)
             }
         }
-        clearLocalState()
+        // Main-thread state is already cleared by markClosing() and hidden by
+        // `closing.get()` in composing/literalText; avoid unsynchronized writes
+        // to main-thread buffers when close() executes on the Rime worker thread.
     }
 
     /**
@@ -399,6 +465,7 @@ class RimeChineseEngine internal constructor(
         val previous = if (hint == EditHint.PrefixRemaining) null else state
         val provisional = buildProvisionalState(previous, hint)
         state = provisional
+        pendingReuseSession = reuseSession
 
         val worker = queryExecutor ?: return refreshSync(reuseSession, bumpResetEpoch)
         val main = mainExecutor ?: return refreshSync(reuseSession, bumpResetEpoch)
@@ -407,9 +474,13 @@ class RimeChineseEngine internal constructor(
         try {
             worker.execute {
                 try {
-                    // Coalesce while queued: skip superseded tasks before touching librime.
-                    if (closing.get() || seq != querySeq.get()) return@execute
-                    val result = runNativeQuery(seq, query, t9, reuseSession)
+                    // Coalesce while queued and re-verify inside nativeLock so a
+                    // superseded task can never overwrite the session after a
+                    // main-thread sync barrier or schema switch.
+                    val result = synchronized(nativeLock) {
+                        if (closing.get() || seq != querySeq.get()) return@synchronized null
+                        runNativeQueryLocked(seq, query, t9, reuseSession)
+                    } ?: return@execute
                     // Do not drop already-completed work on newer edits so continuous
                     // mashing still gets progressive updates; only drop on close/reset.
                     if (closing.get() || seq <= resetEpochSeq.get()) return@execute
@@ -435,22 +506,44 @@ class RimeChineseEngine internal constructor(
         val prevText = previous?.text?.takeIf { it.isNotEmpty() }
         val displayText = when (hint) {
             is EditHint.Input -> when {
-                prevText == null -> t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+                prevText == null -> {
+                    t9PendingEcho = ""
+                    t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+                }
                 // When a slow query is already in flight (e.g. long random mashing),
-                // echo the new character immediately so the editor never looks frozen;
-                // on the fast idle path (< 2 ms) keep prevText to avoid raw-digit flash.
-                pendingQueryCount.get() > 0 -> "$prevText${hint.ch}"
-                else -> prevText
+                // echo both any held first-burst char and the new char immediately so
+                // neither the editor nor Return (确认) ever loses a keystroke; on the
+                // fast idle path (< 2 ms) keep prevText to avoid raw-digit flash.
+                pendingQueryCount.get() > 0 -> {
+                    val echoed = "$prevText$t9PendingEcho${hint.ch}"
+                    t9PendingEcho = ""
+                    echoed
+                }
+                else -> {
+                    t9PendingEcho += hint.ch
+                    prevText
+                }
             }
             is EditHint.Backspace -> when {
-                prevText == null -> t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+                t9PendingEcho.isNotEmpty() && hint.rawShrank -> {
+                    t9PendingEcho = t9PendingEcho.dropLast(1)
+                    prevText ?: t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+                }
+                prevText == null -> {
+                    t9PendingEcho = ""
+                    t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+                }
                 hint.rawShrank -> trimLastVisibleChar(prevText, fallback = t9Buffer.rimeInput)
                 else -> prevText
             }
-            EditHint.PinyinChange, EditHint.Flush ->
+            EditHint.PinyinChange, EditHint.Flush -> {
+                t9PendingEcho = ""
                 prevText ?: t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
-            EditHint.PrefixRemaining ->
+            }
+            EditHint.PrefixRemaining -> {
+                t9PendingEcho = ""
                 t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+            }
         }
         return ComposingState(
             text = displayText,
@@ -477,6 +570,7 @@ class RimeChineseEngine internal constructor(
         val liveQuery = currentQuery()
         if (!liveQuery.startsWith(queryAtIssue)) return
         displayedSeq = seq
+        t9PendingEcho = ""
         val next = if (isT9) {
             ComposingState(
                 text = t9Buffer.formatDisplayText(result.firstComment, result.firstEnd),
@@ -491,37 +585,6 @@ class RimeChineseEngine internal constructor(
         }
         state = next
         onAsyncStateUpdated?.invoke(next)
-    }
-
-    private fun syncBarrier(targetSeq: Long): ComposingState? {
-        if (closing.get()) return null
-        val query = currentQuery()
-        if (query.isEmpty()) {
-            val seq = querySeq.incrementAndGet()
-            resetEpochSeq.set(seq)
-            clearLocalState()
-            synchronized(nativeLock) {
-                invalidateNativeCacheLocked()
-                bridge.clear(session)
-            }
-            return null
-        }
-        val result: QueryResult
-        val finalSeq: Long
-        synchronized(nativeLock) {
-            val cached = lastCompletedResult
-            if (!deferredQueryPending && lastCompletedSeq == targetSeq && cached != null) {
-                // Worker finished the exact target query while we waited on nativeLock;
-                // reuse it directly instead of running nativeSetInput a second time.
-                result = cached
-                finalSeq = targetSeq
-            } else {
-                finalSeq = querySeq.incrementAndGet()
-                result = runNativeQueryLocked(finalSeq, query, isT9, reuseSession = false)
-            }
-        }
-        deferredQueryPending = false
-        return applyExactQueryResult(finalSeq, result)
     }
 
     private fun refreshSync(reuseSession: Boolean, bumpResetEpoch: Boolean): ComposingState? {
@@ -587,7 +650,7 @@ class RimeChineseEngine internal constructor(
             if (!isEnglishCandidate(candidate)) {
                 val endOffset = (nativeMenuSpans[i + 1] - start).coerceAtLeast(0)
                 if (outIndex == 0 && t9) {
-                    firstComment = nativeMenuComments[i]
+                    firstComment = if (i < nativeMenuComments.size) nativeMenuComments[i] else null
                     firstEnd = endOffset
                 }
                 items.add(candidate)
@@ -619,6 +682,8 @@ class RimeChineseEngine internal constructor(
         lastEnds = result.ends
         syncedSeq = seq
         displayedSeq = seq
+        pendingReuseSession = false
+        t9PendingEcho = ""
         val next = if (isT9) {
             ComposingState(
                 text = t9Buffer.formatDisplayText(result.firstComment, result.firstEnd),
@@ -667,11 +732,14 @@ class RimeChineseEngine internal constructor(
         syncedSeq = 0L
         displayedSeq = 0L
         deferredQueryPending = false
+        pendingReuseSession = false
+        t9PendingEcho = ""
     }
 
     companion object {
         private const val TAG = "RimeChineseEngine"
         private const val MENU_LIMIT = 100
+        private const val MENU_COMMENT_LIMIT = 8
         private const val MAX_COMMIT_STEPS = 16
 
         /**
@@ -702,6 +770,7 @@ class RimeChineseEngine internal constructor(
             executor: Executor,
             mainExecutor: Executor? = null,
             initialSchema: ChineseSchema = ChineseSchema.QWERTY,
+            initialFuzzyPinyin: Boolean = true,
             shouldContinue: () -> Boolean = { true },
             onAsyncStateUpdated: ((ComposingState) -> Unit)? = null,
             onReady: (RimeChineseEngine) -> Unit,
@@ -734,7 +803,11 @@ class RimeChineseEngine internal constructor(
                                     onError(RimeAssets.Error.EXTRACT_FAILED)
                                     return@execute
                                 }
-                                if (!RimeNative.nativeSelectSchema(session, initialSchema.schemaId)) {
+                                if (!RimeNative.nativeSelectSchema(
+                                        session,
+                                        initialSchema.resolveSchemaId(initialFuzzyPinyin),
+                                    )
+                                ) {
                                     RimeNative.nativeDestroySession(session)
                                     RimeNative.nativeStop()
                                     onError(RimeAssets.Error.EXTRACT_FAILED)
@@ -745,12 +818,13 @@ class RimeChineseEngine internal constructor(
                                     RimeChineseEngine(
                                         session = session,
                                         initialSchema = initialSchema,
+                                        initialFuzzyPinyin = initialFuzzyPinyin,
                                         queryExecutor = if (mainExecutor != null) executor else null,
                                         mainExecutor = mainExecutor,
                                         onAsyncStateUpdated = onAsyncStateUpdated,
                                     ),
                                 )
-                            } catch (error: Exception) {
+                            } catch (error: Throwable) {
                                 Log.w(TAG, "prepare failed", error)
                                 RimeNative.nativeStop()
                                 onError(RimeAssets.Error.EXTRACT_FAILED)

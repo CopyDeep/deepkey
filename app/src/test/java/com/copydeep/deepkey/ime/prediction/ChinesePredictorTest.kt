@@ -41,6 +41,16 @@ class ChinesePredictorTest {
         assertEquals(listOf("晚上", "下午", "天气"), parsed.continuations("今天"))
         assertEquals(listOf("们", "的"), parsed.continuations("我"))
         assertTrue(parsed.continuations("未知").isEmpty())
+
+        // Identical tokens across rows share the same interned String instance.
+        val dupeRaw = """
+            @START	今天	我们
+            我	今天	我们
+            你	今天	我们
+        """.trimIndent()
+        val interned = ChineseAssetLexicon.parse(BufferedReader(StringReader(dupeRaw)))
+        assertTrue(interned.starters[0] === interned.continuations("我")[0])
+        assertTrue(interned.continuations("我")[0] === interned.continuations("你")[0])
     }
 
     @Test
@@ -170,11 +180,31 @@ class ChinesePredictorTest {
 
     @Test
     fun cjkExtensionBSurrogatePairsRecognizedAsHan() {
-        val extB = "\uD840\uDC00" // U+20000 (CJK Unified Ideographs Extension B)
+        val extB = "\uD842\uDFB7" // 𠮷 (U+20BB7, CJK Extension B, 2 UTF-16 chars)
         assertTrue(ChinesePredictor.isPureCjk(extB))
         assertTrue(ChinesePredictor.isPureCjk("你$extB"))
         assertEquals(ChinesePredictor.ContextKind.CJK, ChinesePredictor.classifyContext(extB))
         assertEquals(ChinesePredictor.ContextKind.CJK, ChinesePredictor.classifyContext("你好$extB"))
+
+        val extLexicon = ChineseAssetLexicon.fromData(
+            starters = emptyList(),
+            commaContinuations = emptyList(),
+            table = mapOf(
+                extB to listOf("祥"),
+                "你好$extB" to listOf("利"),
+            ),
+        )
+        val predictor = ChinesePredictor(extLexicon)
+        assertEquals(extB, predictor.matchedHead(extB))
+        assertEquals("你好$extB", predictor.matchedHead("你好$extB"))
+        assertEquals(listOf("祥"), predictor.suggest(extB))
+        assertEquals(listOf("利", "祥"), predictor.suggest("你好$extB"))
+
+        // Unmatched Ext-B character must fall back to the intact surrogate pair, never a lone low surrogate.
+        val unknownExtB = "\uD840\uDC00"
+        assertEquals(unknownExtB, predictor.matchedHead(unknownExtB))
+        assertTrue(FileChineseUserHistory.isLearnableHead("你好$extB"))
+        assertTrue(FileChineseUserHistory.isLearnableWord("你好${extB}祥"))
     }
 
     private fun CharSequence?.inspect(): String =

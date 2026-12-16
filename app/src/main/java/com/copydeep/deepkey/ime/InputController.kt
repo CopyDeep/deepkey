@@ -93,6 +93,10 @@ class InputController internal constructor(
         val connection = ic ?: return
         connection.beginBatchEdit()
         try {
+            // End any still-active composing span before deleting: AOSP
+            // BaseInputConnection.deleteSurroundingText() skips the composing
+            // span and would otherwise delete committed text preceding it.
+            connection.finishComposingText()
             val before = connection.getTextBeforeCursor(text.length, 0)?.toString()
             if (before == text) {
                 if (!connection.deleteSurroundingText(text.length, 0)) {
@@ -163,11 +167,30 @@ class InputController internal constructor(
     fun delete(editorInfo: EditorInfo? = null, isRepeat: Boolean = false): Boolean {
         val connection = ic ?: return false
         val rawKeyInput = isRawKeyInput(editorInfo)
-        val selected = if (rawKeyInput) null else connection.getSelectedText(0)
-        val before = if (rawKeyInput || !selected.isNullOrEmpty()) {
-            null
+        val selected: CharSequence?
+        val before: CharSequence?
+        if (rawKeyInput) {
+            selected = null
+            before = null
         } else {
-            connection.getTextBeforeCursor(DELETE_CONTEXT, 0)
+            val extracted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                connection.getSurroundingText(DELETE_CONTEXT, 0, 0)?.let {
+                    extractSurroundingForDelete(it.text, it.selectionStart, it.selectionEnd)
+                }
+            } else {
+                null
+            }
+            if (extracted != null) {
+                selected = extracted.selected
+                before = extracted.before
+            } else {
+                selected = connection.getSelectedText(0)
+                before = if (!selected.isNullOrEmpty()) {
+                    null
+                } else {
+                    connection.getTextBeforeCursor(DELETE_CONTEXT, 0)
+                }
+            }
         }
         val action = resolveDeleteAction(
             isRawKeyInput = rawKeyInput,
@@ -388,6 +411,11 @@ class InputController internal constructor(
         data class SendDpad(val direction: Int) : CursorMoveAction
     }
 
+    internal data class DeleteContext(
+        val selected: CharSequence?,
+        val before: CharSequence?,
+    )
+
     internal companion object {
         /** Enough context for any emoji grapheme cluster. */
         const val DELETE_CONTEXT = 64
@@ -545,7 +573,17 @@ class InputController internal constructor(
             val safeChunk = max(1, maxChunkSize)
             if (text.length - start <= safeChunk) return text.length
             val limit = start + safeChunk
-            val windowStart = max(start, limit - CHUNK_CLUSTER_WINDOW)
+            var windowStart = max(start, limit - CHUNK_CLUSTER_WINDOW)
+            // Never slice inside a surrogate pair or mid-way through a Regional Indicator run,
+            // otherwise flag emoji parity can invert across the 64-char window boundary.
+            if (windowStart > start && Character.isLowSurrogate(text[windowStart])) {
+                windowStart--
+            }
+            while (windowStart > start && isRegionalIndicatorAt(text, windowStart)) {
+                val prev = Character.codePointBefore(text, windowStart)
+                if (!isRegionalIndicator(prev)) break
+                windowStart -= Character.charCount(prev)
+            }
             val windowEnd = min(text.length, limit + CHUNK_CLUSTER_WINDOW)
             val localEnd = GraphemeText.floorClusterBoundary(
                 text.substring(windowStart, windowEnd),
@@ -560,5 +598,30 @@ class InputController internal constructor(
                 limit
             }
         }
+
+        /** Extracts (selected, before) from a single API 31+ SurroundingText payload, or null if bounds are unknown. */
+        internal fun extractSurroundingForDelete(
+            text: CharSequence,
+            selectionStart: Int,
+            selectionEnd: Int,
+        ): DeleteContext? {
+            if (selectionStart < 0 || selectionEnd < 0) return null
+            val length = text.length
+            val start = min(selectionStart, selectionEnd).coerceIn(0, length)
+            val end = max(selectionStart, selectionEnd).coerceIn(0, length)
+            return if (end > start) {
+                DeleteContext(selected = text.subSequence(start, end), before = null)
+            } else {
+                DeleteContext(selected = null, before = text.subSequence(0, start))
+            }
+        }
+
+        private fun isRegionalIndicatorAt(text: String, offset: Int): Boolean {
+            if (offset < 0 || offset >= text.length) return false
+            return isRegionalIndicator(Character.codePointAt(text, offset))
+        }
+
+        private fun isRegionalIndicator(codePoint: Int): Boolean =
+            codePoint in 0x1F1E6..0x1F1FF
     }
 }

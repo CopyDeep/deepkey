@@ -20,12 +20,15 @@ class FrequencyHistoryStore private constructor(
 
     private data class Entry(var count: Int, var lastUsed: Long)
 
+    private data class DiskEntry(val key: String, val count: Int, val lastUsed: Long)
+
     private val entries = HashMap<String, Entry>()
     private var clearedBeforeHydrate = false
     private val saveController = DebouncedSaveController(
         lock = this,
         delaySeconds = SAVE_DELAY_SECONDS,
-        saveLocked = ::saveLocked,
+        snapshotLocked = ::snapshotForDiskLocked,
+        writeSnapshot = ::writeDiskSnapshot,
         initiallyHydrated = initiallyHydrated,
     )
 
@@ -33,7 +36,7 @@ class FrequencyHistoryStore private constructor(
     fun record(key: String, now: Long = System.currentTimeMillis()) {
         if (saveController.isClosed || key.isEmpty()) return
         val entry = entries.getOrPut(key) { Entry(0, 0L) }
-        entry.count += 1
+        entry.count = saturatingAdd(entry.count, 1)
         entry.lastUsed = now
         prune(protectedKey = key)
         saveController.markDirtyLocked()
@@ -68,22 +71,33 @@ class FrequencyHistoryStore private constructor(
     @Synchronized
     fun snapshot(): List<Pair<String, Int>> = snapshotOf(entries, maxEntries)
 
-    @Synchronized
     fun clear(): Boolean {
-        entries.clear()
-        clearedBeforeHydrate = true
-        return saveController.clearAndSaveLocked()
+        val prepared = synchronized(this) {
+            entries.clear()
+            clearedBeforeHydrate = true
+            saveController.prepareClearLocked()
+        }
+        return saveController.commitPrepared(prepared)
     }
 
-    private fun saveLocked(): Boolean {
+    private fun snapshotForDiskLocked(): List<DiskEntry> {
         prune()
-        if (entries.isEmpty()) {
+        if (entries.isEmpty()) return emptyList()
+        val list = ArrayList<DiskEntry>(entries.size)
+        entries.forEach { (key, entry) ->
+            list += DiskEntry(key, entry.count, entry.lastUsed)
+        }
+        return list
+    }
+
+    private fun writeDiskSnapshot(snapshot: List<DiskEntry>): Boolean {
+        if (snapshot.isEmpty()) {
             return StoragePaths.deleteFileAndTemp(file)
         }
         return StoragePaths.writeAtomically(file) { writer ->
             writer.appendLine("v$SAVE_VERSION")
-            entries.forEach { (key, entry) ->
-                writer.appendLine("$key\t${entry.count}\t${entry.lastUsed}")
+            for (entry in snapshot) {
+                writer.appendLine("${entry.key}\t${entry.count}\t${entry.lastUsed}")
             }
         }
     }
@@ -110,9 +124,9 @@ class FrequencyHistoryStore private constructor(
     }
 
     /** Cancels any pending debounce timer and flushes once if dirty. */
-    @Synchronized
-    fun close() {
-        saveController.closeLocked()
+    fun close(async: Boolean = false) {
+        val prepared = synchronized(this) { saveController.prepareCloseLocked() }
+        saveController.flushPrepared(prepared, async = async)
     }
 
     private fun read() {
@@ -125,21 +139,23 @@ class FrequencyHistoryStore private constructor(
         }
     }
 
-    @Synchronized
     private fun mergeLoaded(loaded: Map<String, Entry>) {
-        if (!clearedBeforeHydrate && loaded.isNotEmpty()) {
-            for ((key, disk) in loaded) {
-                val existing = entries[key]
-                if (existing == null) {
-                    entries[key] = Entry(disk.count, disk.lastUsed)
-                } else {
-                    existing.count += disk.count
-                    existing.lastUsed = maxOf(existing.lastUsed, disk.lastUsed)
+        val prepared = synchronized(this) {
+            if (!clearedBeforeHydrate && loaded.isNotEmpty()) {
+                for ((key, disk) in loaded) {
+                    val existing = entries[key]
+                    if (existing == null) {
+                        entries[key] = Entry(disk.count, disk.lastUsed)
+                    } else {
+                        existing.count = saturatingAdd(existing.count, disk.count)
+                        existing.lastUsed = maxOf(existing.lastUsed, disk.lastUsed)
+                    }
                 }
+                prune()
             }
-            prune()
+            saveController.markHydratedLocked()
         }
-        saveController.markHydratedLocked()
+        saveController.commitPrepared(prepared)
     }
 
     companion object {

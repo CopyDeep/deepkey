@@ -9,9 +9,6 @@ package com.copydeep.deepkey.keyboard.style
  */
 object AdaptivePolicy {
 
-    /** Safety floor for the portrait key height on very narrow phones. */
-    const val MIN_RATIO_KEY_HEIGHT_DP = 34f
-
     /**
      * Compact portrait bottom margin (in reference pt) used automatically on
      * 3-button / 2-button navigation devices, where Android already stacks the
@@ -97,16 +94,16 @@ object AdaptivePolicy {
     const val MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO = 0.50f
 
     /**
-     * Largest portrait key height for [displayHeightDp]. Vertical units are
-     * expressed in key heights using the reference candidate bar, key area and
-     * bottom accessory.
+     * Largest portrait key height (in physical px) for [displayHeightPx].
+     * Vertical units are expressed in key heights using the reference candidate
+     * bar, key area and bottom accessory.
      */
-    fun maxPortraitKeyHeightDp(displayHeightDp: Float): Float {
+    fun maxPortraitKeyHeightPx(displayHeightPx: Float): Float {
         val units = (
             KeyboardReference.SUGGESTION_BAR_HEIGHT_PT +
                 KeyboardReference.KEY_AREA_HEIGHT_PT +
                 KeyboardReference.BOTTOM_AREA_HEIGHT_PT
             ) / KeyboardReference.KEY_HEIGHT_PT
-        return displayHeightDp * MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO / units
+        return displayHeightPx * MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO / units
     }
 }

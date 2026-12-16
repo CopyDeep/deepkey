@@ -6,7 +6,9 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.util.LongSparseArray
 import com.copydeep.deepkey.keyboard.candidate.TextMeasurer
+import kotlin.math.roundToInt
 
 /**
  * Paint and typeface objects shared by the keyboard painters. The keyboard is
@@ -34,8 +36,6 @@ class KeyboardPaints {
 
     val iconRect = RectF()
 
-    val shadowRect = RectF()
-
     val textBounds = Rect()
 
     val fontMetrics = Paint.FontMetrics()
@@ -45,6 +45,10 @@ class KeyboardPaints {
         override fun measure(text: String): Float = this@KeyboardPaints.text.measureText(text)
         override fun breakText(text: String, maxWidth: Float): Int =
             this@KeyboardPaints.text.breakText(text, true, maxWidth, null)
+        override fun inkCenterOffsetX(text: String, measuredWidth: Float): Float {
+            this@KeyboardPaints.text.getTextBounds(text, 0, text.length, textBounds)
+            return measuredWidth * 0.5f - textBounds.exactCenterX()
+        }
     }
 
     val typefaceRegular: Typeface = SystemTypefaces.regular
@@ -57,10 +61,44 @@ class KeyboardPaints {
 
     val typefaceMedium: Typeface = SystemTypefaces.medium
 
+    private var cachedCapCornerExtent = -1f
+    private var cachedCapCornerControl = -1f
+    private val squircleCache = LongSparseArray<Path>(16)
+
+    /**
+     * Returns an immutable origin-local squircle [Path] cached by half-pixel
+     * `(width, height)` so Skia HWUI retains its GPU tessellation cache across
+     * frames (all 26 letter keys share a single cached path).
+     */
+    internal fun cachedSquirclePath(width: Float, height: Float, cap: KeyCapMetrics): Path {
+        if (cachedCapCornerExtent != cap.cornerExtentPx || cachedCapCornerControl != cap.cornerControl) {
+            cachedCapCornerExtent = cap.cornerExtentPx
+            cachedCapCornerControl = cap.cornerControl
+            squircleCache.clear()
+        }
+        val wKey = (width * 2f).roundToInt().coerceAtLeast(0).toLong()
+        val hKey = (height * 2f).roundToInt().coerceAtLeast(0).toLong()
+        val key = (wKey shl 32) or (hKey and 0xFFFF_FFFFL)
+        squircleCache.get(key)?.let { return it }
+        if (squircleCache.size() >= MAX_SQUIRCLE_CACHE_SIZE) squircleCache.clear()
+        return Path().also { path ->
+            KeyShapePaths.buildSquircleRect(
+                path = path,
+                left = 0f,
+                top = 0f,
+                right = wKey * 0.5f,
+                bottom = hKey * 0.5f,
+                cornerExtent = cap.cornerExtentPx,
+                control = cap.cornerControl,
+            )
+            squircleCache.put(key, path)
+        }
+    }
+
     /**
      * Draws an iOS 18 continuous-corner squircle cap with its `1pt` hard
-     * bottom shadow into [capPath], leaving the cap outline in [capPath] for
-     * optional caller overlays (such as the clipboard delete highlight ring).
+     * bottom shadow using a cached origin-local [Path] (zero per-frame
+     * `Path.reset()`), optionally stroking [strokePaint] along the same path.
      */
     internal fun drawSquircleCap(
         canvas: Canvas,
@@ -69,29 +107,30 @@ class KeyboardPaints {
         fillColor: Int,
         shadowColor: Int,
         shadowAlpha: Int,
+        strokePaint: Paint? = null,
     ) {
+        val path = cachedSquirclePath(rect.width(), rect.height(), cap)
+        val save = canvas.save()
         if (shadowAlpha > 0 && cap.shadowOffsetPx > 0f) {
-            shadowRect.set(rect)
-            shadowRect.offset(0f, cap.shadowOffsetPx)
-            KeyShapePaths.buildSquircleRect(
-                path = capPath,
-                rect = shadowRect,
-                cornerExtent = cap.cornerExtentPx,
-                control = cap.cornerControl,
-            )
+            canvas.translate(rect.left, rect.top + cap.shadowOffsetPx)
             shadow.color = shadowColor
             shadow.alpha = shadowAlpha
-            canvas.drawPath(capPath, shadow)
+            canvas.drawPath(path, shadow)
             shadow.alpha = 255
+            canvas.translate(0f, -cap.shadowOffsetPx)
+        } else {
+            canvas.translate(rect.left, rect.top)
         }
-        KeyShapePaths.buildSquircleRect(
-            path = capPath,
-            rect = rect,
-            cornerExtent = cap.cornerExtentPx,
-            control = cap.cornerControl,
-        )
         fill.style = Paint.Style.FILL
         fill.color = fillColor
-        canvas.drawPath(capPath, fill)
+        canvas.drawPath(path, fill)
+        if (strokePaint != null) {
+            canvas.drawPath(path, strokePaint)
+        }
+        canvas.restoreToCount(save)
+    }
+
+    private companion object {
+        const val MAX_SQUIRCLE_CACHE_SIZE = 32
     }
 }

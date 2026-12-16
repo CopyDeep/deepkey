@@ -38,6 +38,7 @@ class SpaceTrackpadController(
 
     fun start(pointerId: Int, x: Float) {
         cancel()
+        if (!x.isFinite()) return
         this.pointerId = pointerId
         lastX = x
         accumulated = 0f
@@ -54,12 +55,17 @@ class SpaceTrackpadController(
     }
 
     fun move(x: Float) {
-        if (pointerId < 0) return
+        if (pointerId < 0 || !x.isFinite()) return
         val dx = x - lastX
         lastX = x
-        if (!active) return
+        if (!active || !dx.isFinite()) return
         accumulated += dx
-        val threshold = max(1f, host.stepPx)
+        if (!accumulated.isFinite()) {
+            accumulated = 0f
+            return
+        }
+        val rawStep = host.stepPx
+        val threshold = if (rawStep.isFinite()) max(1f, rawStep) else 1f
         while (abs(accumulated) >= threshold) {
             val direction = if (accumulated > 0f) 1 else -1
             host.moveCursor(direction)
@@ -67,14 +73,14 @@ class SpaceTrackpadController(
         }
     }
 
-    fun cancel() {
+    fun cancel(notifyDeactivated: Boolean = true) {
         val wasActive = active
         longPress?.let(host::removeCallbacks)
         longPress = null
         pointerId = -1
         active = false
         accumulated = 0f
-        if (wasActive) host.setActive(false)
+        if (wasActive && notifyDeactivated) host.setActive(false)
         host.invalidate()
     }
 }

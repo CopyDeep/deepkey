@@ -59,11 +59,6 @@ object SuggestionEligibility {
             variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
     }
 
-    /** True for URI / browser address fields. */
-    fun isUriField(inputType: Int): Boolean =
-        (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
-            (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_URI
-
     /** True for numeric, phone, and date/time input classes. */
     fun isNumericClass(inputType: Int): Boolean = when (inputType and InputType.TYPE_MASK_CLASS) {
         InputType.TYPE_CLASS_NUMBER,
