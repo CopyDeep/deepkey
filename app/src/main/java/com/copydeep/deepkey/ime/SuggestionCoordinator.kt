@@ -1,11 +1,9 @@
 package com.copydeep.deepkey.ime
 
-import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.copydeep.deepkey.ime.prediction.Capitalization
 import com.copydeep.deepkey.ime.prediction.ChinesePredictor
-import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
@@ -155,11 +153,10 @@ class SuggestionCoordinator private constructor(
 
         // Fetch text-before-cursor at most once per refresh and share it
         // between AutoCaps and English QuickType (halving per-keystroke IPCs).
-        val englishEligible = !chinese && info != null &&
-            SuggestionEligibility.showsSuggestions(info.inputType)
-        val autoCapsEligible = !chinese && info != null && AutoCaps.isEligible(info.inputType)
-        val needAutoCapsContext = refreshAutoCaps && autoCapsEligible &&
-            (info!!.inputType and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) == 0
+        val profile = info?.let(EditorFieldProfile::from)
+        val englishEligible = !chinese && profile?.showsEnglishSuggestions == true
+        val autoCapsEligible = !chinese && profile?.allowsAutoCaps == true
+        val needAutoCapsContext = refreshAutoCaps && autoCapsEligible && profile?.isAllCaps == false
         val needEnglishContext = englishEligible && session?.hasEnglishPredictor == true
         val sharedBefore: CharSequence? = if (needAutoCapsContext || needEnglishContext) {
             val chars = when {
@@ -186,7 +183,7 @@ class SuggestionCoordinator private constructor(
         // field's action label across all planes while composing.
         view.setChineseComposing(composing)
         updateReturnKey(info, view)
-        if (info == null) {
+        if (profile == null) {
             if (chinese) {
                 view.setT9PinyinOptions(emptyList(), -1)
                 view.setChineseCandidates(emptyList())
@@ -197,7 +194,7 @@ class SuggestionCoordinator private constructor(
         }
 
         if (chinese) {
-            val eligible = SuggestionEligibility.allowsChinese(info.inputType, info.imeOptions)
+            val eligible = profile.allowsChinese
             view.setSuggestionBarVisible(eligible)
             if (!eligible) {
                 view.setT9PinyinOptions(emptyList(), -1)
@@ -212,7 +209,7 @@ class SuggestionCoordinator private constructor(
             val composingCandidates = composingState?.candidates
             if (composingCandidates != null) {
                 view.setChineseCandidates(composingCandidates)
-            } else if (view.showsChinesePredictions()) {
+            } else if (profile.showsChinesePredictions && view.showsChinesePredictions()) {
                 val predictor = chinesePredictorProvider()
                 val predictions = if (predictor != null && predictor.isReady) {
                     val before = connectionProvider()?.getTextBeforeCursor(
@@ -225,7 +222,7 @@ class SuggestionCoordinator private constructor(
                 }
                 view.setChinesePredictions(predictions)
             } else {
-                // Keep the strip blank on planes where idle predictions are hidden.
+                // Keep the strip blank on planes or sensitive fields where idle predictions are hidden.
                 view.setChinesePredictions(emptyList())
             }
             return
@@ -251,10 +248,12 @@ class SuggestionCoordinator private constructor(
         view.setReturnKey(state.label, state.active)
     }
 
-    private fun isSuggestionBarEligible(info: EditorInfo): Boolean =
-        if (inputModeProvider().isChinese) {
-            SuggestionEligibility.allowsChinese(info.inputType, info.imeOptions)
+    private fun isSuggestionBarEligible(info: EditorInfo): Boolean {
+        val profile = EditorFieldProfile.from(info)
+        return if (inputModeProvider().isChinese) {
+            profile.allowsChinese
         } else {
-            SuggestionEligibility.showsSuggestions(info.inputType)
+            profile.showsEnglishSuggestions
         }
+    }
 }

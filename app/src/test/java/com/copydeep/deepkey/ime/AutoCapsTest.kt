@@ -101,6 +101,11 @@ class AutoCapsTest {
         assertTrue(AutoCaps.isEligible(sentences))
         assertTrue(AutoCaps.isEligible(words))
         assertTrue(AutoCaps.isEligible(characters))
+        // Implicit text with text-exclusive CAP_SENTENCES flag is eligible; ambiguous classless bits are not.
+        assertTrue(AutoCaps.isEligible(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES))
+        assertFalse(AutoCaps.isEligible(InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS))
+        assertFalse(AutoCaps.isEligible(InputType.TYPE_TEXT_FLAG_CAP_WORDS))
+        assertFalse(AutoCaps.isEligible(InputType.TYPE_TEXT_FLAG_MULTI_LINE))
 
         assertFalse(AutoCaps.isEligible(plain))
         assertFalse(AutoCaps.isEligible(InputType.TYPE_NULL))

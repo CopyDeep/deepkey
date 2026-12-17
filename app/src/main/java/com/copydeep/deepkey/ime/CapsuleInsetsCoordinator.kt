@@ -3,7 +3,6 @@ package com.copydeep.deepkey.ime
 import android.graphics.Rect
 import android.inputmethodservice.InputMethodService
 import android.view.inputmethod.EditorInfo
-import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardCapsuleView
 
@@ -125,7 +124,7 @@ internal class CapsuleInsetsCoordinator(
         internal fun isCapsuleAllowed(settingEnabled: Boolean, inputType: Int?): Boolean {
             if (!settingEnabled) return false
             if (inputType == null) return true
-            return !SuggestionEligibility.isPasswordField(inputType)
+            return EditorFieldProfile.from(inputType).allowsClipboardCapsule
         }
 
         internal fun computeEffectiveTop(

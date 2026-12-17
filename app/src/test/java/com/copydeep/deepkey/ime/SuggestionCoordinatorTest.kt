@@ -221,4 +221,72 @@ class SuggestionCoordinatorTest {
         assertEquals(false, target.autoCaps)
         assertTrue(target.englishSuggestions.isEmpty())
     }
+
+    @Test
+    fun visiblePasswordOverrideAllowsChineseBarWithoutReadingIdlePredictionContext() {
+        val target = FakeTarget()
+        val chineseLexicon = ChineseAssetLexicon.fromData(
+            starters = listOf("我", "你"),
+            commaContinuations = emptyList(),
+            table = mapOf("今天" to listOf("天气", "晚上")),
+        )
+        val predictor = ChinesePredictor(chineseLexicon)
+        val session = InputSession(chinese = PendingChineseEngine())
+        val info = textEditorInfo(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+        )
+        var ipcReads = 0
+        val coordinator = SuggestionCoordinator.forTarget(
+            targetProvider = { target },
+            sessionProvider = { session },
+            editorInfoProvider = { info },
+            inputModeProvider = { InputMode.CHINESE_PINYIN },
+            connectionProvider = { fakeConnection("今天") { ipcReads++ } },
+            chinesePredictorProvider = { predictor },
+        )
+
+        coordinator.onEditorInfoChanged(info)
+        coordinator.refresh()
+        assertTrue(target.barVisible)
+        assertEquals(0, ipcReads)
+        assertTrue(target.chinesePredictions.isEmpty())
+    }
+
+    @Test
+    fun implicitClasslessMultilineShowsBothChineseIdlePredictionsAndEnglishQuickType() {
+        val target = FakeTarget()
+        val chineseLexicon = ChineseAssetLexicon.fromData(
+            starters = listOf("我"),
+            commaContinuations = emptyList(),
+            table = mapOf("今天" to listOf("天气")),
+        )
+        val englishLexicon = AssetLexicon.fromData(words = mapOf("hello" to 500L))
+        val session = InputSession(
+            predictor = EnglishPredictor(englishLexicon),
+            chinese = PendingChineseEngine(),
+        )
+        val info = textEditorInfo(InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        var mode = InputMode.CHINESE_PINYIN
+        val coordinator = SuggestionCoordinator.forTarget(
+            targetProvider = { target },
+            sessionProvider = { session },
+            editorInfoProvider = { info },
+            inputModeProvider = { mode },
+            connectionProvider = {
+                fakeConnection(if (mode.isChinese) "今天" else "hel") {}
+            },
+            chinesePredictorProvider = { ChinesePredictor(chineseLexicon) },
+        )
+
+        coordinator.onEditorInfoChanged(info)
+        coordinator.refresh()
+        assertTrue(target.barVisible)
+        assertEquals(listOf("天气"), target.chinesePredictions)
+
+        mode = InputMode.ENGLISH
+        coordinator.onEditorInfoChanged(info)
+        coordinator.refresh()
+        assertTrue(target.barVisible)
+        assertTrue(target.englishSuggestions.contains("hello"))
+    }
 }

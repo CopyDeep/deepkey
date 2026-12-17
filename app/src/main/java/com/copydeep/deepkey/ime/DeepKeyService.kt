@@ -29,7 +29,6 @@ import com.copydeep.deepkey.ime.prediction.ChinesePredictor
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
-import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeyboardPage
 import com.copydeep.deepkey.keyboard.KeyboardUiState
@@ -59,6 +58,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         consumePendingCapsule = { if (::clipboard.isInitialized) clipboard.consumePendingCapsule() },
     )
     private var editorInfo: EditorInfo? = null
+    private var editorProfile: EditorFieldProfile? = null
     private var lastViewFieldKey: EditorFieldKey? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -359,6 +359,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         editorInfo = attribute
+        editorProfile = attribute?.let(EditorFieldProfile::from)
         if (attribute != null) {
             inputController.onSelectionChanged(attribute.initialSelStart, attribute.initialSelEnd)
         } else {
@@ -376,6 +377,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
         super.onStartInputView(info, restarting)
         editorInfo = info
+        editorProfile = EditorFieldProfile.from(info)
         lastViewFieldKey = fieldKey
         inputController.onSelectionChanged(info.initialSelStart, info.initialSelEnd)
         chineseLearning.reset()
@@ -505,6 +507,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onFinishInput() {
         editorInfo = null
+        editorProfile = null
         lastViewFieldKey = null
         inputController.resetSelection()
         composingSpan.reset()
@@ -1133,12 +1136,10 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         StoragePaths.appVersionName(this, fallback = "0")
 
     private fun chineseEligible(): Boolean =
-        editorInfo?.let { SuggestionEligibility.allowsChinese(it.inputType, it.imeOptions) } == true
+        editorProfile?.allowsChinese == true
 
     private fun allowsPersonalizedLearning(): Boolean =
-        editorInfo?.let {
-            SuggestionEligibility.allowsPersonalizedLearning(it.inputType, it.imeOptions)
-        } == true
+        editorProfile?.allowsPersonalizedLearning == true
 
     private fun kaomojiList(): List<String> {
         val catalog = kaomoji ?: KaomojiRepository.load(this).also { loaded ->

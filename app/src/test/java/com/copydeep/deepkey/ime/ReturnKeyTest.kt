@@ -137,6 +137,24 @@ class ReturnKeyTest {
             assertFalse(s.active)
             assertEquals(ReturnKey.Behavior.CommitNewline, s.behavior)
         }
+
+        // Malformed classless TYPE_TEXT_FLAG_MULTI_LINE (0x20000) also commits newline when plain
+        // and still honours explicit actions such as IME_ACTION_SEND (Douyin livestream 0x10000004).
+        assertTrue(ReturnKey.isMultilineText(InputType.TYPE_TEXT_FLAG_MULTI_LINE))
+        val classlessPlain = resolve(
+            action = EditorInfo.IME_ACTION_UNSPECIFIED,
+            inputType = InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            chinese = true,
+        )
+        assertEquals(ReturnKey.Behavior.CommitNewline, classlessPlain.behavior)
+        val douyinLive = ReturnKey.resolve(
+            imeOptions = 0x10000004,
+            inputType = 0x20000,
+            chinese = true,
+        )
+        assertEquals("发送", douyinLive.label)
+        assertTrue(douyinLive.active)
+        assertEquals(ReturnKey.Behavior.PerformAction(EditorInfo.IME_ACTION_SEND), douyinLive.behavior)
     }
 
     @Test

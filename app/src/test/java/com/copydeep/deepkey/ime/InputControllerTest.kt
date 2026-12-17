@@ -326,6 +326,11 @@ class InputControllerTest {
             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         assertTrue(InputController.isRawKeyInputType(termuxCharBased))
 
+        // Malformed classless text fields with text-exclusive flags (e.g. Douyin 0x20000)
+        // are treated as standard text editors rather than raw-key terminals.
+        assertFalse(InputController.isRawKeyInputType(InputType.TYPE_TEXT_FLAG_MULTI_LINE))
+        assertFalse(InputController.isRawKeyInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES))
+
         assertFalse(InputController.isRawKeyInputType(InputType.TYPE_CLASS_TEXT))
         assertFalse(
             InputController.isRawKeyInputType(

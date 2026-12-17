@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.3.1-007AFF" alt="v1.3.1">
+  <img src="https://img.shields.io/badge/version-v1.3.2-007AFF" alt="v1.3.2">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| **当前版本** | `v1.3.1` |
+| **当前版本** | `v1.3.2` |
 | **包名** | `com.copydeep.deepkey` |
 | **系统支持** | Android 9+（`minSdk 28` / `targetSdk 36`） |
 | **架构支持** | `arm64-v8a`（现代 64 位直板手机） |
@@ -60,11 +60,11 @@
 
 ## 安装与启用
 
-1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.3.1-arm64-v8a-release.apk`）。
+1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.3.2-arm64-v8a-release.apk`）。
 2. 安装后打开 **DeepKey**，点击 **启用键盘** 在系统设置中勾选 DeepKey，并在输入法切换器中设为当前输入法。
 3. 可选使用 `adb` 安装（部分 ROM 如 ColorOS 需加 `--no-streaming`）：
    ```bash
-   adb install --no-streaming -r deepkey-v1.3.1-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.3.2-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```

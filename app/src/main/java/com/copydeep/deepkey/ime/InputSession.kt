@@ -9,7 +9,6 @@ import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.prediction.Capitalization
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.ime.prediction.Suggestion
-import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 
 /**
  * Engine-neutral coordinator between the IME service and the prediction /
@@ -43,15 +42,10 @@ class InputSession(
     fun chineseLiteralText(): String? = chinese.literalText()
 
     fun updateEditorPolicy(info: EditorInfo) {
-        eligible = SuggestionEligibility.showsSuggestions(info.inputType)
-        englishLearningAllowed = SuggestionEligibility.allowsEnglishLearning(
-            info.inputType,
-            info.imeOptions,
-        )
-        chineseLearningAllowed = SuggestionEligibility.allowsPersonalizedLearning(
-            info.inputType,
-            info.imeOptions,
-        )
+        val profile = EditorFieldProfile.from(info)
+        eligible = profile.showsEnglishSuggestions
+        englishLearningAllowed = profile.allowsEnglishLearning
+        chineseLearningAllowed = profile.allowsPersonalizedLearning
         chinese.setLearningEnabled(chineseLearningAllowed)
     }
 

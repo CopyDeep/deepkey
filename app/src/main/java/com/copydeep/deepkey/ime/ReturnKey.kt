@@ -1,6 +1,5 @@
 package com.copydeep.deepkey.ime
 
-import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 
@@ -128,10 +127,9 @@ object ReturnKey {
         return plainReturn(chinese = chinese, multiline = multiline)
     }
 
-    /** True for `TYPE_CLASS_TEXT` fields that explicitly carry `TYPE_TEXT_FLAG_MULTI_LINE`. */
+    /** True for standard or implicit text fields carrying `TYPE_TEXT_FLAG_MULTI_LINE`. */
     fun isMultilineText(inputType: Int): Boolean =
-        (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
-            (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        EditorFieldProfile.from(inputType).isMultilineText
 
     private fun standardActionLabel(action: Int, chinese: Boolean): String? =
         KeyboardStrings.returnActionLabel(action, chinese)

@@ -13,30 +13,13 @@ object AutoCaps {
     /** Closing punctuation that may follow a sentence terminator. */
     private const val CLOSERS = "\"'’”)]}>"
 
-    private const val CAP_FLAGS =
-        InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
-            InputType.TYPE_TEXT_FLAG_CAP_WORDS or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-
     /**
      * True when [inputType] is a non-secret, non-address text field requesting
-     * any auto-capitalization mode. Passwords, URIs, and email addresses never
-     * auto-capitalize even if an app attaches a cap flag.
+     * any auto-capitalization mode. Delegated to [EditorFieldProfile] so
+     * standard and implicit text fields share one consistent rule.
      */
-    fun isEligible(inputType: Int): Boolean {
-        if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false
-        if ((inputType and CAP_FLAGS) == 0) return false
-        return when (inputType and InputType.TYPE_MASK_VARIATION) {
-            InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_URI,
-            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
-            -> false
-            else -> true
-        }
-    }
+    fun isEligible(inputType: Int): Boolean =
+        EditorFieldProfile.from(inputType).allowsAutoCaps
 
     fun shouldCapitalize(inputType: Int, textBeforeCursor: CharSequence?): Boolean {
         if (!isEligible(inputType)) return false

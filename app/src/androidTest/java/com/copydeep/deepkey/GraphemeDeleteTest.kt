@@ -190,6 +190,47 @@ class GraphemeDeleteTest {
         }
     }
 
+    @Test
+    fun malformedClasslessMultilineEditTextUsesStandardGraphemeDeleteAndClampedCursorMove() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        onMain {
+            val family = "👨‍👩‍👧‍👦"
+            val edit = EditText(context).apply {
+                // Mirrors Douyin livestream comment EditText (0x20000: MULTI_LINE without TYPE_CLASS_TEXT).
+                inputType = InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                setText(family)
+                setSelection(family.length)
+            }
+            val info = EditorInfo()
+            val rawIc = edit.onCreateInputConnection(info)
+            assertNotNull(rawIc)
+            info.inputType = InputType.TYPE_TEXT_FLAG_MULTI_LINE
+
+            val sentKeys = mutableListOf<KeyEvent>()
+            val spyIc = object : InputConnectionWrapper(rawIc, false) {
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    sentKeys += event
+                    return super.sendKeyEvent(event)
+                }
+            }
+            val controller = InputController(
+                connectionProvider = { spyIc },
+            )
+            controller.onSelectionChanged(family.length, family.length)
+
+            // Cursor move clamps at right boundary without leaking DPAD keys.
+            assertFalse(controller.moveCursor(1, info))
+            assertTrue(sentKeys.isEmpty())
+
+            // Backspace deletes the full multi-codepoint emoji cluster via deleteSurroundingText,
+            // then hold-repeat stops at confirmed [0, 0] with zero raw KeyEvents.
+            assertTrue(controller.delete(info, isRepeat = false))
+            assertEquals("", edit.text.toString())
+            assertFalse(controller.delete(info, isRepeat = true))
+            assertTrue(sentKeys.isEmpty())
+        }
+    }
+
     private fun assertVirtualSoftKeyEvents(events: List<KeyEvent>) {
         for (ev in events) {
             assertEquals(KeyCharacterMap.VIRTUAL_KEYBOARD, ev.deviceId)

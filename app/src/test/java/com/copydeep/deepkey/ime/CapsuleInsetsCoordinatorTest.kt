@@ -21,10 +21,12 @@ class CapsuleInsetsCoordinatorTest {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
         )
         for (type in passwordTypes) {
             assertFalse("expected password inputType=$type to suppress capsule", CapsuleInsetsCoordinator.isCapsuleAllowed(true, type))
         }
+        assertTrue(CapsuleInsetsCoordinator.isCapsuleAllowed(true, InputType.TYPE_TEXT_FLAG_MULTI_LINE))
     }
 
     @Test

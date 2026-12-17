@@ -13,13 +13,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
-import com.copydeep.deepkey.ime.AutoCaps
+import com.copydeep.deepkey.ime.EditorFieldProfile
 import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
 import com.copydeep.deepkey.ime.emoji.EmojiData
 import com.copydeep.deepkey.ime.emoji.EmojiSection
-import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.candidate.CandidateLayoutStore
 import com.copydeep.deepkey.keyboard.candidate.CandidateTouchController
 import com.copydeep.deepkey.keyboard.candidate.QuickTypeFadeController
@@ -335,13 +334,13 @@ class KeyboardView @JvmOverloads constructor(
         quickTypeFade.reset()
         touch.resetInteractiveState(resetCandidateEditor = true, revertPlane = false, resetTrackpadFade = true)
         strip.resetForEditor()
-        val inputType = info.inputType
-        chineseInputAllowed = SuggestionEligibility.allowsChinese(inputType, info.imeOptions)
-        editorInitialPlane = PlanePolicy.initialPlane(inputType)
+        val profile = EditorFieldProfile.from(info)
+        chineseInputAllowed = profile.allowsChinese
+        editorInitialPlane = profile.initialPlane
         plane = editorInitialPlane
         t9Page = initialT9PageFor(editorInitialPlane)
         strip.resetReturnKey()
-        val autoCapEnabled = !inputMode.isChinese && AutoCaps.isEligible(inputType)
+        val autoCapEnabled = !inputMode.isChinese && profile.allowsAutoCaps
         shift.resetForEditor(autoCapEnabled)
         if (leavingPage || wasT9Active != isT9Active) {
             geometry.recomputeMetrics(rebuildKeys = true)

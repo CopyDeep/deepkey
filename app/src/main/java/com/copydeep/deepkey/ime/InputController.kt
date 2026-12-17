@@ -3,7 +3,6 @@ package com.copydeep.deepkey.ime
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.SystemClock
-import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
@@ -431,15 +430,15 @@ class InputController internal constructor(
 
         /**
          * True when [editorInfo] represents a raw-key / non-rich input field
-         * whose [InputType.TYPE_MASK_CLASS] is [InputType.TYPE_NULL] — covering
-         * both standard `TYPE_NULL` terminals/games and char-based compatibility
-         * hacks (e.g. Termux `enforce-char-based-input`) that omit a class bit.
+         * (bare `TYPE_NULL` terminals/games or classless password compat hacks
+         * such as Termux `0x00080090`), excluding malformed classless text
+         * fields carrying text-exclusive flags (e.g. `0x20000`).
          */
         internal fun isRawKeyInput(editorInfo: EditorInfo?): Boolean =
             editorInfo != null && isRawKeyInputType(editorInfo.inputType)
 
         internal fun isRawKeyInputType(inputType: Int): Boolean =
-            (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL
+            EditorFieldProfile.from(inputType).isRawKeyInput
 
         /**
          * Resolves how to execute one backspace press/repeat following Android's

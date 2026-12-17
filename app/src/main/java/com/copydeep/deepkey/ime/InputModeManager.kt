@@ -2,15 +2,13 @@ package com.copydeep.deepkey.ime
 
 import android.content.SharedPreferences
 import android.view.inputmethod.EditorInfo
-import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 
 /**
  * Owns the active [KeyboardSettings], resolved [InputMode], SharedPreferences
  * observation, language-switch cycling, and temporary English QWERTY fallback
- * for password, `IME_FLAG_FORCE_ASCII`, numeric (in Pinyin mode), classless
- * compat, and email fields.
+ * resolved from [EditorFieldProfile].
  */
 internal class InputModeManager internal constructor(
     private val loadSettings: () -> KeyboardSettings,
@@ -51,7 +49,7 @@ internal class InputModeManager internal constructor(
     /** Saved Chinese mode while temporarily showing English QWERTY for the current field. */
     private var modeBeforeFallback: InputMode? = null
 
-    /** Field where the user explicitly tapped Globe to override a [SuggestionEligibility.EnglishFallback.SOFT] fallback. */
+    /** Field where the user explicitly tapped Globe to override an [EditorFieldProfile.EnglishFallback.SOFT] fallback. */
     private var softOverrideFieldKey: EditorFieldKey? = null
 
     private var initializedFromStore = false
@@ -105,13 +103,9 @@ internal class InputModeManager internal constructor(
         val info = host.currentEditorInfo()
         if (info != null && modeBeforeFallback == null) {
             val fieldKey = EditorFieldKey.from(info)
-            val fallback = SuggestionEligibility.englishFallback(
-                inputMode,
-                info.inputType,
-                info.imeOptions,
-            )
-            val shouldFallback = fallback == SuggestionEligibility.EnglishFallback.HARD ||
-                (fallback == SuggestionEligibility.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
+            val fallback = EditorFieldProfile.from(info).englishFallback(inputMode)
+            val shouldFallback = fallback == EditorFieldProfile.EnglishFallback.HARD ||
+                (fallback == EditorFieldProfile.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
             if (shouldFallback) {
                 modeBeforeFallback = inputMode
                 inputMode = InputMode.ENGLISH
@@ -136,16 +130,16 @@ internal class InputModeManager internal constructor(
     ) {
         val next = currentSettings.toggledInputMode(inputMode) ?: return
         val fallback = if (inputType != null) {
-            SuggestionEligibility.englishFallback(next, inputType, imeOptions)
+            EditorFieldProfile.from(inputType, imeOptions).englishFallback(next)
         } else {
-            SuggestionEligibility.EnglishFallback.NONE
+            EditorFieldProfile.EnglishFallback.NONE
         }
-        if (fallback == SuggestionEligibility.EnglishFallback.HARD) {
-            // Field requires ASCII / disallows Chinese for [next]; stay on
-            // English QWERTY without dropping the saved return mode.
+        if (fallback == EditorFieldProfile.EnglishFallback.HARD) {
+            // Field disallows Chinese for [next]; stay on English QWERTY
+            // without dropping the saved return mode.
             return
         }
-        softOverrideFieldKey = if (fallback == SuggestionEligibility.EnglishFallback.SOFT && fieldKey != null) {
+        softOverrideFieldKey = if (fallback == EditorFieldProfile.EnglishFallback.SOFT && fieldKey != null) {
             fieldKey
         } else {
             null
@@ -162,7 +156,7 @@ internal class InputModeManager internal constructor(
      *
      * Preserves the saved mode across consecutive fallback fields (e.g.
      * email -> password -> numeric) and respects manual Globe overrides on
-     * [SuggestionEligibility.EnglishFallback.SOFT] fields across restarts or
+     * [EditorFieldProfile.EnglishFallback.SOFT] fields across restarts or
      * orientation changes of the same field.
      */
     fun syncForEditor(
@@ -191,15 +185,12 @@ internal class InputModeManager internal constructor(
             softOverrideFieldKey = null
         }
 
+        val profile = EditorFieldProfile.from(inputType, imeOptions)
         val restore = modeBeforeFallback
         if (restore != null) {
             val resolvedRestore = newSettings.resolveInputMode(restore)
-            val fallbackForRestore = SuggestionEligibility.englishFallback(
-                resolvedRestore,
-                inputType,
-                imeOptions,
-            )
-            if (fallbackForRestore != SuggestionEligibility.EnglishFallback.NONE) {
+            val fallbackForRestore = profile.englishFallback(resolvedRestore)
+            if (fallbackForRestore != EditorFieldProfile.EnglishFallback.NONE) {
                 modeBeforeFallback = resolvedRestore
                 targetMode = InputMode.ENGLISH
             } else {
@@ -207,13 +198,9 @@ internal class InputModeManager internal constructor(
                 targetMode = resolvedRestore
             }
         } else {
-            val fallback = SuggestionEligibility.englishFallback(
-                targetMode,
-                inputType,
-                imeOptions,
-            )
-            val shouldFallback = fallback == SuggestionEligibility.EnglishFallback.HARD ||
-                (fallback == SuggestionEligibility.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
+            val fallback = profile.englishFallback(targetMode)
+            val shouldFallback = fallback == EditorFieldProfile.EnglishFallback.HARD ||
+                (fallback == EditorFieldProfile.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
             if (shouldFallback) {
                 modeBeforeFallback = targetMode
                 targetMode = InputMode.ENGLISH

@@ -172,6 +172,50 @@ class InputModeManagerTest {
     }
 
     @Test
+    fun malformedClasslessMultilineKeepsChineseAndVisiblePasswordAndForceAsciiAllowSoftOverride() {
+        val h = Harness(
+            settings = KeyboardSettings(chineseLayout = ChineseLayout.QWERTY),
+            persistedMode = InputMode.CHINESE_PINYIN,
+        )
+
+        // Douyin livestream comment (inputType=0x20000, imeOptions=0x10000004) keeps Chinese and allows switching.
+        val douyinType = InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        val douyinImeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_SEND
+        val douyinField = EditorFieldKey("com.ss.android.ugc.aweme", douyinType, -1, null, douyinImeOptions)
+        h.manager.syncForEditor(douyinType, douyinImeOptions, douyinField)
+        assertEquals(InputMode.CHINESE_PINYIN, h.manager.inputMode)
+        assertTrue(h.switches.isEmpty())
+        h.manager.onLanguageSwitch(douyinType, douyinImeOptions, douyinField)
+        assertEquals(InputMode.ENGLISH, h.manager.inputMode)
+        h.manager.onLanguageSwitch(douyinType, douyinImeOptions, douyinField)
+        assertEquals(InputMode.CHINESE_PINYIN, h.manager.inputMode)
+
+        // VISIBLE_PASSWORD, Termux 0x00080090, and IME_FLAG_FORCE_ASCII use SOFT fallback:
+        // default to English on entry, allow manual Globe switch back to Chinese, and restore on leave.
+        val softCases = listOf(
+            Triple(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 0, 10),
+            Triple(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 0, 11),
+            Triple(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_FORCE_ASCII, 12),
+        )
+        for ((inputType, imeOptions, id) in softCases) {
+            val softField = EditorFieldKey("com.example.app", inputType, id, null, imeOptions)
+            h.manager.syncForEditor(inputType, imeOptions, softField)
+            assertEquals(InputMode.ENGLISH, h.manager.inputMode)
+
+            h.switches.clear()
+            h.manager.onLanguageSwitch(inputType, imeOptions, softField)
+            assertEquals(InputMode.CHINESE_PINYIN, h.manager.inputMode)
+            assertEquals(listOf(SwitchEvent(InputMode.CHINESE_PINYIN, refreshSuggestions = true)), h.switches)
+
+            // Same-field restart keeps manual override.
+            h.switches.clear()
+            h.manager.syncForEditor(inputType, imeOptions, softField)
+            assertEquals(InputMode.CHINESE_PINYIN, h.manager.inputMode)
+            assertTrue(h.switches.isEmpty())
+        }
+    }
+
+    @Test
     fun viewRecreationDuringPasswordFallbackKeepsEnglishAndSyncsChineseToggle() {
         val h = Harness(
             settings = KeyboardSettings(chineseLayout = ChineseLayout.T9),
