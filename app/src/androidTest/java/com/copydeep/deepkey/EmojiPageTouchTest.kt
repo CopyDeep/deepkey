@@ -8,9 +8,12 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.emoji.EmojiCategory
-import com.copydeep.deepkey.ime.emoji.EmojiData
-import com.copydeep.deepkey.ime.emoji.EmojiSection
+import com.copydeep.deepkey.core.model.EmojiCategory
+import com.copydeep.deepkey.core.model.EmojiData
+import com.copydeep.deepkey.core.model.EmojiSection
+import com.copydeep.deepkey.core.model.FullPageId
+import com.copydeep.deepkey.core.spi.GlobalImeEvent
+import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.keyboard.KeyboardView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,33 +32,22 @@ class EmojiPageTouchTest {
     private var closed = 0
 
     private val listener = object : KeyboardView.Listener {
-        override fun onChar(text: String) {
-            committed += text
+        override fun onPackEvent(event: PackKeyEvent): Boolean = when (event) {
+            is PackKeyEvent.CharTap -> {
+                committed += event.text
+                true
+            }
+            is PackKeyEvent.Delete -> true
+            else -> false
         }
 
-        override fun onDelete(): Boolean = true
-
-        override fun onSpace() = Unit
-
-        override fun onReturn() = Unit
-
-        override fun onEmoji(text: String) {
-            committed += text
+        override fun onGlobalEvent(event: GlobalImeEvent) {
+            when (event) {
+                is GlobalImeEvent.EmojiSelected -> committed += event.text
+                is GlobalImeEvent.CloseFullPage -> if (event.pageId == FullPageId.EMOJI) closed++
+                else -> Unit
+            }
         }
-
-        override fun onEmojiPageClosed() {
-            closed++
-        }
-
-        override fun onLanguageSwitch() = Unit
-
-        override fun onMoveCursor(direction: Int) = Unit
-
-        override fun onSuggestion(index: Int) = Unit
-
-        override fun onCandidate(index: Int) = Unit
-
-        override fun onShiftStateChanged() = Unit
     }
 
     private fun sampleEmojiData(): EmojiData = EmojiData(
@@ -76,7 +68,7 @@ class EmojiPageTouchTest {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         val width = context.resources.displayMetrics.widthPixels
         onMain {
-            val keyboard = KeyboardView(context)
+            val keyboard = createTestKeyboardView(context)
             keyboard.listener = listener
             keyboard.setEmojiData(sampleEmojiData())
             keyboard.setEmojiHistory(listOf("h0", "h1"))
@@ -96,7 +88,7 @@ class EmojiPageTouchTest {
     @Test
     fun emojiPageUsesItsOwnHeight() {
         assertEquals(
-            onMain { view.metrics.emojiPage.totalHeightPx },
+            onMain { view.metrics.fullPage.totalHeightPx },
             onMain { view.measuredHeight },
         )
     }
@@ -131,7 +123,7 @@ class EmojiPageTouchTest {
     @Test
     fun tappingCategoryIconJumpsDirectlyToCategory() {
         val (x, y) = onMain {
-            val metrics = view.metrics.emojiPage
+            val metrics = view.metrics.fullPage
             val count = EmojiCategory.entries.size
             val foodIndex = EmojiCategory.entries.indexOf(EmojiCategory.FOOD_DRINK)
             metrics.categoryCenterX(foodIndex, count) to metrics.controlCenterYPx
@@ -147,7 +139,7 @@ class EmojiPageTouchTest {
     @Test
     fun scrubbingCategoryBarSwitchesCategoriesAndStillCommitsNextTap() {
         val (startX, endX, y) = onMain {
-            val metrics = view.metrics.emojiPage
+            val metrics = view.metrics.fullPage
             val count = EmojiCategory.entries.size
             val animalsIndex = EmojiCategory.entries.indexOf(EmojiCategory.ANIMALS_NATURE)
             val flagsIndex = EmojiCategory.entries.indexOf(EmojiCategory.FLAGS)
@@ -174,7 +166,7 @@ class EmojiPageTouchTest {
     @Test
     fun clockIconOpensHistoryAndDefersReorderWhileViewingHistory() {
         val (clockX, clockY) = onMain {
-            val metrics = view.metrics.emojiPage
+            val metrics = view.metrics.fullPage
             metrics.categoryCenterX(0, EmojiCategory.entries.size) to metrics.controlCenterYPx
         }
         tap(clockX, clockY)
@@ -190,7 +182,7 @@ class EmojiPageTouchTest {
 
         // Leaving History applies the deferred order.
         val (smileysX, smileysY) = onMain {
-            val metrics = view.metrics.emojiPage
+            val metrics = view.metrics.fullPage
             metrics.categoryCenterX(1, EmojiCategory.entries.size) to metrics.controlCenterYPx
         }
         tap(smileysX, smileysY)
@@ -203,7 +195,7 @@ class EmojiPageTouchTest {
     @Test
     fun emojiPageOverscrollsAtStartAndSpringsBackToZero() {
         val (clockX, clockY) = onMain {
-            val metrics = view.metrics.emojiPage
+            val metrics = view.metrics.fullPage
             metrics.categoryCenterX(0, EmojiCategory.entries.size) to metrics.controlCenterYPx
         }
         tap(clockX, clockY)
@@ -224,7 +216,7 @@ class EmojiPageTouchTest {
 
     @Test
     fun returnIconClosesThePage() {
-        val metrics = onMain { view.metrics.emojiPage }
+        val metrics = onMain { view.metrics.fullPage }
         tap(metrics.returnCenterXPx, metrics.controlCenterYPx)
         assertEquals(1, closed)
         assertFalse(onMain { view.isEmojiPageActive })

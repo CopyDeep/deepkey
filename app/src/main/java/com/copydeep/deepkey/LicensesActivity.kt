@@ -1,10 +1,14 @@
 package com.copydeep.deepkey
 
+import android.content.res.AssetManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.copydeep.deepkey.ime.HistorySaveScheduler
 import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 
@@ -14,6 +18,10 @@ import com.copydeep.deepkey.ui.chrome.IosScreenChrome
  * with offline full-text license viewing.
  */
 class LicensesActivity : AppLocaleActivity() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val licenseCache = HashMap<String, String>()
+    private var loadRequestSeq = 0L
 
     private data class LicenseItem(
         val titleRes: Int,
@@ -80,25 +88,52 @@ class LicensesActivity : AppLocaleActivity() {
         }
     }
 
+    override fun onDestroy() {
+        loadRequestSeq++
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
     private fun openLicenseDialog(item: LicenseItem) {
-        val text = readBundledLicense(item.assetFileName)
-        if (text == null) {
-            Toast.makeText(this, R.string.licenses_read_failed, Toast.LENGTH_SHORT).show()
+        val cached = licenseCache[item.assetFileName]
+        if (cached != null) {
+            showLicenseTextDialog(item, cached)
             return
         }
+        val requestSeq = ++loadRequestSeq
+        val appAssets = applicationContext.assets
+        val fileName = item.assetFileName
+        HistorySaveScheduler.execute {
+            val text = readBundledLicense(appAssets, fileName)
+            mainHandler.post {
+                if (requestSeq != loadRequestSeq || !canShowDialog) return@post
+                if (text == null) {
+                    Toast.makeText(this, R.string.licenses_read_failed, Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                licenseCache[fileName] = text
+                showLicenseTextDialog(item, text)
+            }
+        }
+    }
+
+    private fun showLicenseTextDialog(item: LicenseItem, body: String) {
         showManagedDialog {
             IosScreenChrome.showIosTextViewerDialog(
                 context = this,
                 title = getString(item.titleRes),
                 subtitle = item.badge,
-                body = text,
+                body = body,
             )
         }
     }
 
-    private fun readBundledLicense(fileName: String): String? =
+    private fun readBundledLicense(
+        assetManager: AssetManager,
+        fileName: String,
+    ): String? =
         runCatching {
-            assets.open("licenses/$fileName").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            assetManager.open("licenses/$fileName").bufferedReader(Charsets.UTF_8).use { it.readText() }
         }.getOrNull()
 
     private companion object {

@@ -17,7 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.ime.UserDataSummary
-import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
+import com.copydeep.deepkey.core.model.ClipboardEntry
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import com.copydeep.deepkey.ui.chrome.AppLanguage
 import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
@@ -527,7 +527,6 @@ class SetupUiScreensTest {
         store: KeyboardSettingsStore,
         snapshot: com.copydeep.deepkey.keyboard.style.KeyboardSettings,
     ) {
-        store.resetLanguageSettings()
         store.saveChineseLayout(snapshot.chineseLayout)
         snapshot.portraitBottomAreaPt?.let(store::savePortraitBottomAreaPt)
             ?: store.resetPortraitBottomAreaPt()

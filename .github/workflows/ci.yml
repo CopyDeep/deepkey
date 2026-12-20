@@ -35,4 +35,4 @@ jobs:
       - name: Run unit tests, Android Lint, and assemble debug APKs
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+          ./gradlew :core-contract:test testDebugUnitTest lintDebug :app:assembleDebug --console=plain

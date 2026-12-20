@@ -2,7 +2,7 @@ package com.copydeep.deepkey
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.emoji.EmojiCategory
+import com.copydeep.deepkey.core.model.EmojiCategory
 import com.copydeep.deepkey.ime.emoji.EmojiRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

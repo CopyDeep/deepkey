@@ -1,0 +1,705 @@
+package com.copydeep.deepkey.ime.chinese
+
+import android.content.Context
+import android.util.Log
+import com.copydeep.deepkey.core.model.CandidateSelection
+import com.copydeep.deepkey.core.model.CandidateSource
+import com.copydeep.deepkey.core.model.ChineseEngine
+import com.copydeep.deepkey.core.model.ChineseSchema
+import com.copydeep.deepkey.core.model.ComposingState
+import com.copydeep.deepkey.core.model.PinyinTapHint
+import com.copydeep.deepkey.core.model.ResolvedCandidate
+import com.copydeep.deepkey.ime.StoragePaths
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+
+/**
+ * librime-backed [ChineseEngine] supporting both full-pinyin (`rime_ice`) and
+ * 9-key (`t9`) schemas over the same shared dictionary and user database.
+ *
+ * Delegates cross-thread coalescing/barriers to [RimeQueryScheduler], candidate
+ * extraction/filtering/shadow-correction merging to [RimeCandidatePipeline],
+ * and provisional T9 echo to [T9ProvisionalEchoTracker].
+ *
+ * Mutable buffers (`qwertyBuffer`, `t9Buffer`), visible [state], and resolved
+ * candidates remain strictly main-thread confined.
+ */
+class RimeChineseEngine constructor(
+    private val session: Long,
+    initialSchema: ChineseSchema = ChineseSchema.QWERTY,
+    initialFuzzyPinyin: Boolean = true,
+    initialPinyinCorrection: Boolean = true,
+    queryExecutor: Executor? = null,
+    mainExecutor: Executor? = null,
+    private val onAsyncStateUpdated: ((ComposingState) -> Unit)? = null,
+    private val bridge: NativeBridge = RealNativeBridge,
+) : ChineseEngine {
+
+    interface NativeBridge {
+        fun selectSchema(session: Long, schemaId: String): Boolean
+        fun setOption(session: Long, option: String, value: Boolean)
+        fun setInput(session: Long, input: String): Boolean
+        fun menu(session: Long, limit: Int, spans: IntArray, comments: Array<String?>?): Array<String>?
+        fun select(session: Long, index: Int): String?
+        fun clear(session: Long)
+        fun destroySession(session: Long)
+    }
+
+    private object RealNativeBridge : NativeBridge {
+        override fun selectSchema(session: Long, schemaId: String): Boolean =
+            RimeNative.nativeSelectSchema(session, schemaId)
+
+        override fun setOption(session: Long, option: String, value: Boolean) =
+            RimeNative.nativeSetOption(session, option, value)
+
+        override fun setInput(session: Long, input: String): Boolean =
+            RimeNative.nativeSetInput(session, input)
+
+        override fun menu(
+            session: Long,
+            limit: Int,
+            spans: IntArray,
+            comments: Array<String?>?,
+        ): Array<String>? = RimeNative.nativeMenu(session, limit, spans, comments)
+
+        override fun select(session: Long, index: Int): String? =
+            RimeNative.nativeSelect(session, index)
+
+        override fun clear(session: Long) = RimeNative.nativeClear(session)
+
+        override fun destroySession(session: Long) = RimeNative.nativeDestroySession(session)
+    }
+
+    private val scheduler = RimeQueryScheduler(queryExecutor, mainExecutor)
+    private val pipeline = RimeCandidatePipeline()
+    private val t9Echo = T9ProvisionalEchoTracker()
+
+    // Main-thread confined state.
+    private var activeSchema: ChineseSchema = initialSchema
+    private var fuzzyPinyinEnabled: Boolean = initialFuzzyPinyin
+    private var pinyinCorrectionEnabled: Boolean = initialPinyinCorrection
+    private var qwertyBuffer = ""
+    private val qwertyTapHints = ArrayList<PinyinTapHint>()
+    private val t9Buffer = T9InputBuffer()
+    private var state: ComposingState? = null
+    private var resolvedCandidates: List<ResolvedCandidate> = emptyList()
+    private var learningEnabled = true
+
+    override val schema: ChineseSchema
+        get() = activeSchema
+
+    override val composing: ComposingState?
+        get() = if (scheduler.isClosing) null else state
+
+    override fun literalText(): String? {
+        if (scheduler.isClosing) return null
+        val current = state ?: return null
+        return if (isT9) t9Echo.literalText(current.text) else current.text
+    }
+
+    private val isT9: Boolean
+        get() = activeSchema == ChineseSchema.T9
+
+    override fun setSchema(schema: ChineseSchema): Boolean =
+        configure(schema, fuzzyPinyinEnabled, pinyinCorrectionEnabled)
+
+    override fun setFuzzyPinyinEnabled(enabled: Boolean): Boolean =
+        configure(activeSchema, enabled, pinyinCorrectionEnabled)
+
+    override fun setPinyinCorrectionEnabled(enabled: Boolean): Boolean =
+        configure(activeSchema, fuzzyPinyinEnabled, enabled)
+
+    override fun configure(
+        schema: ChineseSchema,
+        fuzzyPinyin: Boolean,
+        pinyinCorrection: Boolean,
+    ): Boolean {
+        if (scheduler.isClosing || session == 0L) return false
+        if (activeSchema == schema &&
+            fuzzyPinyinEnabled == fuzzyPinyin &&
+            pinyinCorrectionEnabled == pinyinCorrection
+        ) {
+            return true
+        }
+        val prevSchemaId = activeSchema.resolveSchemaId(fuzzyPinyinEnabled, pinyinCorrectionEnabled)
+        val nextSchemaId = schema.resolveSchemaId(fuzzyPinyin, pinyinCorrection)
+        if (prevSchemaId == nextSchemaId) {
+            activeSchema = schema
+            fuzzyPinyinEnabled = fuzzyPinyin
+            pinyinCorrectionEnabled = pinyinCorrection
+            return true
+        }
+        val ok = selectCompiledSchema(nextSchemaId)
+        if (ok) {
+            activeSchema = schema
+            fuzzyPinyinEnabled = fuzzyPinyin
+            pinyinCorrectionEnabled = pinyinCorrection
+        }
+        return ok
+    }
+
+    private fun selectCompiledSchema(schemaId: String): Boolean {
+        scheduler.nextEpochSeq()
+        clearLocalState()
+        return scheduler.withNativeLock {
+            if (scheduler.isClosing) return@withNativeLock false
+            scheduler.invalidateNativeCacheLocked()
+            bridge.clear(session)
+            if (!bridge.selectSchema(session, schemaId)) return@withNativeLock false
+            bridge.setOption(session, "ascii_mode", false)
+            true
+        }
+    }
+
+    override fun setLearningEnabled(enabled: Boolean) {
+        learningEnabled = enabled
+    }
+
+    override fun input(letter: Char): ComposingState? = input(letter, tapHint = null)
+
+    override fun input(letter: Char, tapHint: PinyinTapHint?): ComposingState? {
+        if (scheduler.isClosing) return null
+        scheduler.deferredQueryPending = false
+        if (isT9) {
+            if (!t9Buffer.append(letter)) return state
+            return refreshAfterEdit(T9ProvisionalEchoTracker.EditHint.Input(letter.lowercaseChar()))
+        }
+        val lower = letter.lowercaseChar()
+        if (lower !in 'a'..'z' || qwertyBuffer.length >= ChineseEngine.MAX_BUFFER) return state
+        qwertyBuffer += lower
+        qwertyTapHints.add(
+            tapHint?.takeIf { it.primaryChar == lower } ?: PinyinTapHint(lower),
+        )
+        return refreshAfterEdit(T9ProvisionalEchoTracker.EditHint.Input(lower))
+    }
+
+    override fun backspace(): ComposingState? = backspace(deferQuery = false)
+
+    override fun backspace(deferQuery: Boolean): ComposingState? {
+        if (scheduler.isClosing) return null
+        val rawShrank: Boolean
+        if (isT9) {
+            val beforeLen = t9Buffer.rawInput.length
+            if (!t9Buffer.backspace()) return null
+            rawShrank = t9Buffer.rawInput.length < beforeLen
+        } else {
+            if (qwertyBuffer.isEmpty()) return null
+            qwertyBuffer = qwertyBuffer.dropLast(1)
+            if (qwertyTapHints.isNotEmpty()) qwertyTapHints.removeAt(qwertyTapHints.lastIndex)
+            rawShrank = true
+        }
+        val hint = T9ProvisionalEchoTracker.EditHint.Backspace(rawShrank)
+        if (currentQuery().isEmpty()) {
+            val seq = scheduler.nextEpochSeq()
+            clearLocalState()
+            scheduler.scheduleClearNative(seq, session, bridge)
+            return null
+        }
+        if (deferQuery) {
+            scheduler.nextSeq()
+            scheduler.deferredQueryPending = true
+            val provisional = buildProvisionalState(state, hint)
+            state = provisional
+            return provisional
+        }
+        scheduler.deferredQueryPending = false
+        return refreshAfterEdit(hint)
+    }
+
+    override fun flushDeferredQuery(): ComposingState? {
+        if (scheduler.isClosing) return null
+        if (!scheduler.deferredQueryPending) return state
+        scheduler.deferredQueryPending = false
+        if (currentQuery().isEmpty()) return null
+        return refreshAfterEdit(T9ProvisionalEchoTracker.EditHint.Flush)
+    }
+
+    override fun selectPinyin(index: Int): ComposingState? {
+        if (scheduler.isClosing) return null
+        if (!isT9) return state
+        if (!t9Buffer.selectPinyin(index)) return state
+        scheduler.deferredQueryPending = false
+        return refreshAfterEdit(T9ProvisionalEchoTracker.EditHint.PinyinChange)
+    }
+
+    override fun cyclePinyin(): ComposingState? {
+        if (scheduler.isClosing) return null
+        if (!isT9) return state
+        if (!t9Buffer.cyclePinyin()) return state
+        scheduler.deferredQueryPending = false
+        return refreshAfterEdit(T9ProvisionalEchoTracker.EditHint.PinyinChange)
+    }
+
+    override fun select(index: Int): CandidateSelection? =
+        selectInternal(index, allowAsyncRemaining = scheduler.isAsync)
+
+    private fun selectInternal(index: Int, allowAsyncRemaining: Boolean): CandidateSelection? {
+        if (scheduler.isClosing) return null
+        val query = currentQuery()
+        if (query.isEmpty()) return null
+        val targetSeq = scheduler.currentQuerySeq
+        val needsSync = scheduler.needsSyncBarrier()
+        val hintsSnapshot = snapshotTapHints()
+        val correctionEnabled = pinyinCorrectionEnabled
+        val fuzzyEnabled = fuzzyPinyinEnabled
+
+        var chosen: ResolvedCandidate? = null
+        var syncResult: RimeCandidatePipeline.QueryResult? = null
+        var syncSeq = targetSeq
+        var earlyFail = false
+
+        scheduler.withNativeLock {
+            if (scheduler.isClosing) return null
+            if (needsSync) {
+                val cached = scheduler.tryReuseCompletedLocked(targetSeq)
+                if (cached != null) {
+                    syncResult = cached
+                    syncSeq = targetSeq
+                } else {
+                    syncSeq = scheduler.nextSeq()
+                    val correctionPlan = pipeline.computeCorrectionPlan(
+                        query = query,
+                        t9 = isT9,
+                        tapHints = hintsSnapshot,
+                        correctionEnabled = correctionEnabled,
+                        fuzzyEnabled = fuzzyEnabled,
+                    )
+                    val executed = pipeline.executeQueryLocked(
+                        session = session,
+                        bridge = bridge,
+                        query = query,
+                        t9 = isT9,
+                        reuseSession = scheduler.pendingReuseSession && !scheduler.deferredQueryPending,
+                        correctionPlan = correctionPlan,
+                        onSessionQueryUpdated = { scheduler.nativeSessionQuery = it },
+                    )
+                    scheduler.recordCompletedLocked(syncSeq, executed)
+                    syncResult = executed
+                }
+            }
+            val candidates = syncResult?.candidates ?: resolvedCandidates
+            val item = candidates.getOrNull(index)
+            if (item == null) {
+                earlyFail = true
+                return@withNativeLock
+            }
+            chosen = item
+            if (learningEnabled) {
+                when (val source = item.source) {
+                    is CandidateSource.RimeRaw -> {
+                        if (scheduler.nativeSessionQuery != query) {
+                            pipeline.prepareSelectionMenuLocked(session, bridge, query, source.originalIndex)
+                            scheduler.nativeSessionQuery = query
+                        }
+                        scheduler.invalidateNativeCacheLocked()
+                        if (bridge.select(session, source.originalIndex) == null) {
+                            earlyFail = true
+                            return@withNativeLock
+                        }
+                    }
+                    is CandidateSource.RimeShadow -> {
+                        if (scheduler.nativeSessionQuery != source.shadowQuery) {
+                            pipeline.prepareSelectionMenuLocked(
+                                session,
+                                bridge,
+                                source.shadowQuery,
+                                source.originalIndex,
+                            )
+                            scheduler.nativeSessionQuery = source.shadowQuery
+                        }
+                        scheduler.invalidateNativeCacheLocked()
+                        if (bridge.select(session, source.originalIndex) == null) {
+                            earlyFail = true
+                            return@withNativeLock
+                        }
+                    }
+                }
+            }
+        }
+
+        if (earlyFail) {
+            val updated = syncResult?.let { applyExactQueryResult(syncSeq, it) }
+            scheduler.deferredQueryPending = false
+            scheduler.pendingReuseSession = false
+            if (updated != null) onAsyncStateUpdated?.invoke(updated)
+            return null
+        }
+
+        val item = chosen ?: return null
+        syncResult?.let { applyExactQueryResult(syncSeq, it) }
+        scheduler.deferredQueryPending = false
+        scheduler.pendingReuseSession = false
+
+        val consumed = if (item.consumedRawLength <= 0) {
+            query.length
+        } else {
+            item.consumedRawLength.coerceAtMost(query.length)
+        }
+        if (isT9) {
+            t9Buffer.consumeRimePrefix(consumed)
+        } else {
+            qwertyBuffer = qwertyBuffer.substring(consumed)
+            val dropHints = consumed.coerceAtMost(qwertyTapHints.size)
+            if (dropHints > 0) qwertyTapHints.subList(0, dropHints).clear()
+        }
+        val remaining = currentQuery()
+        if (remaining.isEmpty()) {
+            val seq = scheduler.nextEpochSeq()
+            clearLocalState()
+            scheduler.scheduleClearNative(seq, session, bridge)
+            return CandidateSelection(item.text, null)
+        }
+        val selectedWasRaw = item.source is CandidateSource.RimeRaw
+        val canReuseSession = learningEnabled &&
+            selectedWasRaw &&
+            (!isT9 || query.substring(consumed) == remaining)
+        val next = if (allowAsyncRemaining) {
+            refreshAsync(
+                reuseSession = canReuseSession,
+                hint = T9ProvisionalEchoTracker.EditHint.PrefixRemaining,
+                bumpResetEpoch = true,
+            )
+        } else {
+            refreshSync(reuseSession = canReuseSession, bumpResetEpoch = true)
+        }
+        return CandidateSelection(item.text, next)
+    }
+
+    override fun commit(): String? {
+        if (scheduler.isClosing || currentQuery().isEmpty()) return null
+        val out = StringBuilder()
+        var guard = 0
+        while (guard++ < MAX_COMMIT_STEPS) {
+            val selection = selectInternal(0, allowAsyncRemaining = false) ?: break
+            out.append(selection.committed)
+            val remainingState = selection.state
+            if (remainingState == null || remainingState.text.isEmpty()) {
+                return out.toString().ifEmpty { null }
+            }
+        }
+        out.append(state?.text.orEmpty())
+        reset()
+        return out.toString().ifEmpty { null }
+    }
+
+    override fun restore(buffer: String, lockedPinyin: String?): ComposingState? {
+        if (scheduler.isClosing) return null
+        val seq = scheduler.nextEpochSeq()
+        clearLocalState()
+        if (isT9) {
+            if (!t9Buffer.restore(buffer, lockedPinyin)) {
+                scheduler.scheduleClearNative(seq, session, bridge)
+                return null
+            }
+            return refreshSync(reuseSession = false, bumpResetEpoch = true)
+        }
+        val sanitized = ChineseEngine.sanitizePinyinBuffer(buffer)
+        if (sanitized.isEmpty()) {
+            scheduler.scheduleClearNative(seq, session, bridge)
+            return null
+        }
+        qwertyBuffer = sanitized
+        qwertyTapHints.clear()
+        for (ch in sanitized) qwertyTapHints.add(PinyinTapHint(ch))
+        return refreshSync(reuseSession = false, bumpResetEpoch = true)
+    }
+
+    override fun reset() {
+        val seq = scheduler.nextEpochSeq()
+        clearLocalState()
+        if (!scheduler.isClosing && session != 0L) {
+            scheduler.scheduleClearNative(seq, session, bridge)
+        }
+    }
+
+    fun markClosing() {
+        scheduler.markClosing()
+        clearLocalState()
+    }
+
+    override fun close() {
+        scheduler.closeSession(session, bridge)
+    }
+
+    fun markClosedLocally() {
+        scheduler.markClosedLocally()
+    }
+
+    private fun currentQuery(): String = if (isT9) t9Buffer.rimeInput else qwertyBuffer
+
+    private fun refreshAfterEdit(hint: T9ProvisionalEchoTracker.EditHint): ComposingState? =
+        if (scheduler.isAsync) {
+            refreshAsync(reuseSession = false, hint = hint, bumpResetEpoch = false)
+        } else {
+            refreshSync(reuseSession = false, bumpResetEpoch = false)
+        }
+
+    private fun refreshAsync(
+        reuseSession: Boolean,
+        hint: T9ProvisionalEchoTracker.EditHint,
+        bumpResetEpoch: Boolean,
+    ): ComposingState? {
+        if (scheduler.isClosing) return null
+        val query = currentQuery()
+        val seq = scheduler.nextSeq(bumpResetEpoch = bumpResetEpoch)
+        if (query.isEmpty()) {
+            scheduler.advanceResetEpoch(seq)
+            clearLocalState()
+            scheduler.scheduleClearNative(seq, session, bridge)
+            return null
+        }
+        val previous = if (hint == T9ProvisionalEchoTracker.EditHint.PrefixRemaining) null else state
+        val provisional = buildProvisionalState(previous, hint)
+        state = provisional
+        scheduler.pendingReuseSession = reuseSession
+
+        val t9 = isT9
+        val hintsSnapshot = snapshotTapHints()
+        val correctionEnabled = pinyinCorrectionEnabled
+        val fuzzyEnabled = fuzzyPinyinEnabled
+        val queued = scheduler.enqueueAsyncQuery(
+            seq = seq,
+            computeOutsideLock = {
+                pipeline.computeCorrectionPlan(
+                    query = query,
+                    t9 = t9,
+                    tapHints = hintsSnapshot,
+                    correctionEnabled = correctionEnabled,
+                    fuzzyEnabled = fuzzyEnabled,
+                )
+            },
+            runLocked = { plan ->
+                pipeline.executeQueryLocked(
+                    session = session,
+                    bridge = bridge,
+                    query = query,
+                    t9 = t9,
+                    reuseSession = reuseSession,
+                    correctionPlan = plan,
+                    onSessionQueryUpdated = { scheduler.nativeSessionQuery = it },
+                )
+            },
+            deliverOnMain = { result ->
+                deliverAsyncResult(seq, query, result)
+            },
+        )
+        if (!queued) return refreshSync(reuseSession, bumpResetEpoch)
+        return provisional
+    }
+
+    private fun buildProvisionalState(
+        previous: ComposingState?,
+        hint: T9ProvisionalEchoTracker.EditHint,
+    ): ComposingState {
+        val keptCandidates = previous?.candidates.orEmpty()
+        if (!isT9) {
+            return ComposingState(qwertyBuffer, keptCandidates)
+        }
+        val displayText = t9Echo.buildProvisionalText(
+            previousText = previous?.text,
+            hint = hint,
+            pendingQueryCount = scheduler.pendingCount,
+            t9Buffer = t9Buffer,
+        )
+        return ComposingState(
+            text = displayText,
+            candidates = keptCandidates,
+            pinyinOptions = t9Buffer.pinyinOptions,
+            selectedPinyinIndex = t9Buffer.selectedPinyinIndex,
+            rawBuffer = t9Buffer.rawInput,
+            lockedPinyin = t9Buffer.lockedPinyinSpec,
+        )
+    }
+
+    private fun deliverAsyncResult(
+        seq: Long,
+        queryAtIssue: String,
+        result: RimeCandidatePipeline.QueryResult,
+    ) {
+        if (state == null || scheduler.isStaleDelivery(seq)) return
+        if (scheduler.isExactDelivery(seq)) {
+            val next = applyExactQueryResult(seq, result)
+            onAsyncStateUpdated?.invoke(next)
+            return
+        }
+        val liveQuery = currentQuery()
+        if (!liveQuery.startsWith(queryAtIssue)) return
+        scheduler.markProgressiveDisplayed(seq)
+        t9Echo.clear()
+        val next = buildComposingState(result)
+        state = next
+        onAsyncStateUpdated?.invoke(next)
+    }
+
+    private fun refreshSync(reuseSession: Boolean, bumpResetEpoch: Boolean): ComposingState? {
+        if (scheduler.isClosing) return null
+        val query = currentQuery()
+        val seq = scheduler.nextSeq(bumpResetEpoch = bumpResetEpoch)
+        if (query.isEmpty()) {
+            scheduler.advanceResetEpoch(seq)
+            clearLocalState()
+            scheduler.withNativeLock {
+                if (scheduler.isClosing) return@withNativeLock
+                scheduler.invalidateNativeCacheLocked()
+                bridge.clear(session)
+            }
+            return null
+        }
+        val correctionPlan = pipeline.computeCorrectionPlan(
+            query = query,
+            t9 = isT9,
+            tapHints = snapshotTapHints(),
+            correctionEnabled = pinyinCorrectionEnabled,
+            fuzzyEnabled = fuzzyPinyinEnabled,
+        )
+        val result = scheduler.withNativeLock {
+            if (scheduler.isClosing) return@withNativeLock null
+            val executed = pipeline.executeQueryLocked(
+                session = session,
+                bridge = bridge,
+                query = query,
+                t9 = isT9,
+                reuseSession = reuseSession,
+                correctionPlan = correctionPlan,
+                onSessionQueryUpdated = { scheduler.nativeSessionQuery = it },
+            )
+            scheduler.recordCompletedLocked(seq, executed)
+            executed
+        } ?: return null
+        return applyExactQueryResult(seq, result)
+    }
+
+    private fun snapshotTapHints(): List<PinyinTapHint> =
+        if (!isT9 && pinyinCorrectionEnabled && qwertyTapHints.isNotEmpty()) {
+            ArrayList(qwertyTapHints)
+        } else {
+            emptyList()
+        }
+
+    private fun applyExactQueryResult(
+        seq: Long,
+        result: RimeCandidatePipeline.QueryResult,
+    ): ComposingState {
+        resolvedCandidates = result.candidates
+        scheduler.markExactApplied(seq)
+        t9Echo.clear()
+        val next = buildComposingState(result)
+        state = next
+        return next
+    }
+
+    private fun buildComposingState(result: RimeCandidatePipeline.QueryResult): ComposingState =
+        if (isT9) {
+            ComposingState(
+                text = t9Buffer.formatDisplayText(result.firstComment, result.firstEnd),
+                candidates = result.texts,
+                pinyinOptions = t9Buffer.pinyinOptions,
+                selectedPinyinIndex = t9Buffer.selectedPinyinIndex,
+                rawBuffer = t9Buffer.rawInput,
+                lockedPinyin = t9Buffer.lockedPinyinSpec,
+            )
+        } else {
+            ComposingState(qwertyBuffer, result.texts)
+        }
+
+    private fun clearLocalState() {
+        qwertyBuffer = ""
+        qwertyTapHints.clear()
+        t9Buffer.clear()
+        state = null
+        resolvedCandidates = emptyList()
+        scheduler.clearMainThreadTracking()
+        t9Echo.clear()
+    }
+
+    companion object {
+        private const val TAG = "RimeChineseEngine"
+        private const val MAX_COMMIT_STEPS = 16
+
+        internal fun isEnglishCandidate(text: String): Boolean =
+            RimeCandidatePipeline.isEnglishCandidate(text)
+
+        internal fun prepare(
+            context: Context,
+            version: String,
+            executor: Executor,
+            mainExecutor: Executor? = null,
+            initialSchema: ChineseSchema = ChineseSchema.QWERTY,
+            initialFuzzyPinyin: Boolean = true,
+            initialPinyinCorrection: Boolean = true,
+            shouldContinue: () -> Boolean = { true },
+            onNativeStarted: () -> Unit = {},
+            onNativeStopped: () -> Unit = {},
+            onAsyncStateUpdated: ((ComposingState) -> Unit)? = null,
+            onReady: (RimeChineseEngine) -> Unit,
+            onError: (RimeAssets.Error) -> Unit,
+        ) {
+            if (!RimeNative.available) {
+                onError(RimeAssets.Error.UNSUPPORTED)
+                return
+            }
+            val app = context.applicationContext
+            RimeAssets.ensure(
+                app,
+                onReady = {
+                    if (!shouldContinue()) return@ensure
+                    try {
+                        executor.execute {
+                            if (!shouldContinue()) return@execute
+                            try {
+                                val shared = StoragePaths.rimeSharedDir(app)
+                                val user = StoragePaths.rimeUserDir(app)
+                                user.mkdirs()
+
+                                if (!RimeNative.nativeStart(shared.path, user.path, version)) {
+                                    onNativeStopped()
+                                    onError(RimeAssets.Error.EXTRACT_FAILED)
+                                    return@execute
+                                }
+                                onNativeStarted()
+                                val session = RimeNative.nativeCreateSession()
+                                if (session == 0L) {
+                                    RimeNative.nativeStop()
+                                    onNativeStopped()
+                                    onError(RimeAssets.Error.EXTRACT_FAILED)
+                                    return@execute
+                                }
+                                if (!RimeNative.nativeSelectSchema(
+                                        session,
+                                        initialSchema.resolveSchemaId(initialFuzzyPinyin, initialPinyinCorrection),
+                                    )
+                                ) {
+                                    RimeNative.nativeDestroySession(session)
+                                    RimeNative.nativeStop()
+                                    onNativeStopped()
+                                    onError(RimeAssets.Error.EXTRACT_FAILED)
+                                    return@execute
+                                }
+                                RimeNative.nativeSetOption(session, "ascii_mode", false)
+                                onReady(
+                                    RimeChineseEngine(
+                                        session = session,
+                                        initialSchema = initialSchema,
+                                        initialFuzzyPinyin = initialFuzzyPinyin,
+                                        initialPinyinCorrection = initialPinyinCorrection,
+                                        queryExecutor = if (mainExecutor != null) executor else null,
+                                        mainExecutor = mainExecutor,
+                                        onAsyncStateUpdated = onAsyncStateUpdated,
+                                    ),
+                                )
+                            } catch (error: Throwable) {
+                                Log.w(TAG, "prepare failed", error)
+                                RimeNative.nativeStop()
+                                onNativeStopped()
+                                onError(RimeAssets.Error.EXTRACT_FAILED)
+                            }
+                        }
+                    } catch (_: RejectedExecutionException) {
+                        onError(RimeAssets.Error.EXTRACT_FAILED)
+                    }
+                },
+                onError = onError,
+            )
+        }
+    }
+}

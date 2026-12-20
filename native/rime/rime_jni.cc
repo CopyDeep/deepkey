@@ -295,9 +295,9 @@ RIME_JNI(jboolean, nativeSetInput)(JNIEnv* env, jclass, jlong session, jstring i
 // The candidates of the segment being composed, at most [limit]. [spans]
 // must hold limit + 1 ints: spans[0] gets the byte offset the segment starts
 // at, spans[i + 1] the byte offset candidate i ends at. [comments], when
-// given, must hold limit strings and gets each candidate's comment (the
-// spelling it was found under, where the schema hints spellings). Null when
-// the session is gone.
+// non-null, receives up to min(count, comments.length, kMaxMenuComments)
+// candidate comments (the spelling it was found under, where the schema hints
+// spellings). Null when the session is gone.
 RIME_JNI(jobjectArray, nativeMenu)(JNIEnv* env, jclass, jlong session, jint limit, jintArray spans,
                                    jobjectArray comments) {
     try {

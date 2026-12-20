@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.3.2-007AFF" alt="v1.3.2">
+  <img src="https://img.shields.io/badge/version-v1.4.0-007AFF" alt="v1.4.0">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| **当前版本** | `v1.3.2` |
+| **当前版本** | `v1.4.0` |
 | **包名** | `com.copydeep.deepkey` |
 | **系统支持** | Android 9+（`minSdk 28` / `targetSdk 36`） |
 | **架构支持** | `arm64-v8a`（现代 64 位直板手机） |
@@ -60,11 +60,11 @@
 
 ## 安装与启用
 
-1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.3.2-arm64-v8a-release.apk`）。
+1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.4.0-arm64-v8a-release.apk`）。
 2. 安装后打开 **DeepKey**，点击 **启用键盘** 在系统设置中勾选 DeepKey，并在输入法切换器中设为当前输入法。
 3. 可选使用 `adb` 安装（部分 ROM 如 ColorOS 需加 `--no-streaming`）：
    ```bash
-   adb install --no-streaming -r deepkey-v1.3.2-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.4.0-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```
@@ -79,12 +79,12 @@
 
 ### 构建与测试
 ```bash
-# 运行全部 JVM 单元测试
-./gradlew :app:testDebugUnitTest --console=plain
+# 运行全部 7 模块 JVM 单元测试
+./gradlew :core-contract:test testDebugUnitTest --console=plain
 
-# 构建 Debug APK（arm64-v8a，或用 tools/build-apk.sh 输出至 dist/）
+# 构建 Debug APK（arm64-v8a，或用 python tools/build_apk.py 输出至 dist/）
 ./gradlew :app:assembleDebug --console=plain
-tools/build-apk.sh
+python tools/build_apk.py
 ```
 
 连接已解锁的 `arm64-v8a` 真机后可运行仪器测试（设备需保持前台）：
@@ -92,10 +92,13 @@ tools/build-apk.sh
 ./gradlew :app:connectedDebugAndroidTest --console=plain
 ```
 
+### 自定义键盘包扩展
+项目采用 7 模块「微内核宿主 + 可插拔键盘包」架构（`:core-contract`、`:engine`、`:keyboard-host`、`:packs:{en-qwerty,zh-qwerty,zh-t9}`、`:app`）。如需新增自定义语言或布局键盘包，请参阅 [自定义 KeyboardPack 开发者指南](docs/CUSTOM_KEYBOARD_PACK.md)。
+
 ### 构建签名 Release APK
 复制 [keystore.properties.example](keystore.properties.example) 为 `keystore.properties` 并填写签名信息（或配置 `DEEPKEY_STORE_FILE`、`DEEPKEY_STORE_PASSWORD`、`DEEPKEY_KEY_ALIAS`、`DEEPKEY_KEY_PASSWORD`），然后运行：
 ```bash
-tools/build-apk.sh release
+python tools/build_apk.py release
 ```
 
 > 可选重建：仅在升级 `librime` 或更新离线词库/图标数据时，参考 `tools/rime/`、`tools/prediction/`、`tools/emoji/`、`tools/kaomoji/` 与 `tools/icon/` 下的构建脚本。

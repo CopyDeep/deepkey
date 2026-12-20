@@ -3,6 +3,8 @@ package com.copydeep.deepkey
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
@@ -12,11 +14,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.chinese.T9PunctSet
 import com.copydeep.deepkey.ime.chinese.T9PunctuationCycler
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.spi.GlobalImeEvent
+import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.gesture.PlaneSwitchController
-import com.copydeep.deepkey.keyboard.t9.T9CrossPopupSelection
-import com.copydeep.deepkey.keyboard.t9.T9Page
+import com.copydeep.deepkey.packs.zht9.T9CrossPopupSelection
+import com.copydeep.deepkey.packs.zht9.ZhT9Event
+import com.copydeep.deepkey.core.model.T9Page
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -49,6 +54,7 @@ class T9PortraitTouchTest {
     private var spaceCount = 0
     private var returnCount = 0
     private lateinit var punctCycler: T9PunctuationCycler
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var punctTimeout: Runnable? = null
 
     @Before
@@ -67,7 +73,7 @@ class T9PortraitTouchTest {
         returnCount = 0
 
         onMain {
-            view = KeyboardView(context)
+            view = createTestKeyboardView(context)
             punctCycler = T9PunctuationCycler(
                 host = object : T9PunctuationCycler.Host {
                     override fun scheduleTimeout(delayMs: Long, action: () -> Unit) {
@@ -77,10 +83,10 @@ class T9PortraitTouchTest {
                             action()
                         }
                         punctTimeout = r
-                        view.handler.postDelayed(r, delayMs)
+                        mainHandler.postDelayed(r, delayMs)
                     }
                     override fun cancelTimeout() {
-                        punctTimeout?.let(view.handler::removeCallbacks)
+                        punctTimeout?.let(mainHandler::removeCallbacks)
                         punctTimeout = null
                     }
                     override fun setComposingPunctuation(text: String) {
@@ -102,58 +108,59 @@ class T9PortraitTouchTest {
                 timeoutMs = 850L,
             )
             view.listener = object : KeyboardView.Listener {
-                override fun onChar(text: String) {
-                    punctCycler.confirm()
-                    chars += text
+                override fun onPackEvent(event: PackKeyEvent): Boolean {
+                    when (event) {
+                        is PackKeyEvent.CharTap -> {
+                            punctCycler.confirm()
+                            chars += event.text
+                        }
+                        is PackKeyEvent.Delete -> return true
+                        PackKeyEvent.Space -> {
+                            punctCycler.confirm()
+                            spaceCount++
+                        }
+                        PackKeyEvent.Return -> {
+                            punctCycler.confirm()
+                            returnCount++
+                        }
+                        is PackKeyEvent.MoveCursor -> cursorMoves += event.direction
+                        is PackKeyEvent.CandidateSelected -> selectedCandidates += event.index
+                        is PackKeyEvent.Custom -> when (val payload = event.payload) {
+                            is ZhT9Event.Token -> {
+                                punctCycler.confirm()
+                                t9Tokens += payload.token
+                            }
+                            is ZhT9Event.PinyinSelected -> {
+                                selectedPinyins += payload.index
+                                // Simulate refreshed candidates arriving from Rime.
+                                view.setChineseCandidates(listOf("米糕", "蜜柑", "米", "迷", "密", "蜜", "觅", "秘"))
+                                view.setT9PinyinOptions(listOf("mi", "ni", "m", "n", "o"), payload.index)
+                            }
+                            ZhT9Event.PinyinCycle -> cycleCount++
+                            is ZhT9Event.PunctuationTap -> {
+                                val set = T9PunctSet.forKeyId(payload.keyId) ?: return false
+                                punctCycler.tap(set)
+                            }
+                            is ZhT9Event.PunctuationCandidateSelected -> {
+                                punctCycler.selectCandidate(payload.text)
+                            }
+                            ZhT9Event.PunctuationConfirm -> punctCycler.confirm()
+                            is ZhT9Event.PunctuationPanelExpandedChanged -> {
+                                punctCycler.setPanelExpanded(payload.expanded)
+                            }
+                        }
+                        else -> return false
+                    }
+                    return true
                 }
-                override fun onDelete(): Boolean = true
-                override fun onSpace() {
-                    punctCycler.confirm()
-                    spaceCount++
-                }
-                override fun onReturn() {
-                    punctCycler.confirm()
-                    returnCount++
-                }
-                override fun onLanguageSwitch() {
-                    languageSwitchCount++
-                }
-                override fun onMoveCursor(direction: Int) {
-                    cursorMoves += direction
-                }
-                override fun onSuggestion(index: Int) {}
-                override fun onCandidate(index: Int) {
-                    selectedCandidates += index
-                }
-                override fun onShiftStateChanged() {}
-                override fun onT9Token(token: Char) {
-                    punctCycler.confirm()
-                    t9Tokens += token
-                }
-                override fun onChinesePinyinSelected(index: Int) {
-                    selectedPinyins += index
-                    // Simulate refreshed candidates arriving from Rime.
-                    view.setChineseCandidates(listOf("米糕", "蜜柑", "米", "迷", "密", "蜜", "觅", "秘"))
-                    view.setT9PinyinOptions(listOf("mi", "ni", "m", "n", "o"), index)
-                }
-                override fun onChinesePinyinCycle() {
-                    cycleCount++
-                }
-                override fun onT9PunctuationTap(keyId: String) {
-                    val set = T9PunctSet.forKeyId(keyId) ?: return
-                    punctCycler.tap(set)
-                }
-                override fun onT9PunctuationCandidateSelected(text: String) {
-                    punctCycler.selectCandidate(text)
-                }
-                override fun onT9PunctuationConfirm() {
-                    punctCycler.confirm()
-                }
-                override fun onT9PunctuationPanelExpandedChanged(expanded: Boolean) {
-                    punctCycler.setPanelExpanded(expanded)
+
+                override fun onGlobalEvent(event: GlobalImeEvent) {
+                    if (event == GlobalImeEvent.SwitchNextKeyboard) {
+                        languageSwitchCount++
+                    }
                 }
             }
-            view.setInputMode(InputMode.CHINESE_T9)
+            view.setPack(KeyboardPackId.ZH_T9)
             view.onEditorInfo(EditorInfo())
             view.setSuggestionBarVisible(true)
             measureAndLayout()

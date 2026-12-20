@@ -7,8 +7,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.chinese.ChineseSchema
-import com.copydeep.deepkey.ime.chinese.ComposingState
+import com.copydeep.deepkey.core.model.ChineseSchema
+import com.copydeep.deepkey.core.model.ComposingState
 import com.copydeep.deepkey.ime.chinese.RimeAssets
 import com.copydeep.deepkey.ime.chinese.RimeChineseEngine
 import com.copydeep.deepkey.ime.chinese.RimeNative

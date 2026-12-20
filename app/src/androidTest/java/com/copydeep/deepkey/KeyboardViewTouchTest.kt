@@ -13,22 +13,27 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.copydeep.deepkey.ime.EditorContext
 import com.copydeep.deepkey.ime.InputSession
 import com.copydeep.deepkey.ime.SuggestionCoordinator
 import com.copydeep.deepkey.ime.chinese.PendingChineseEngine
-import com.copydeep.deepkey.ime.chinese.PinyinTapHint
+import com.copydeep.deepkey.core.model.PinyinTapHint
 import com.copydeep.deepkey.ime.prediction.AssetLexicon
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
-import com.copydeep.deepkey.keyboard.AccentRows
-import com.copydeep.deepkey.keyboard.InputMode
-import com.copydeep.deepkey.keyboard.KeySpec
-import com.copydeep.deepkey.keyboard.KeyType
-import com.copydeep.deepkey.keyboard.KeyboardLayout
+import com.copydeep.deepkey.packs.enqwerty.EnAccentRows
+import com.copydeep.deepkey.packs.enqwerty.EnQwertyPack
+import com.copydeep.deepkey.core.model.FullPageId
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.model.KeySpec
+import com.copydeep.deepkey.core.model.KeyType
+import com.copydeep.deepkey.core.spi.GlobalImeEvent
+import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.KeyboardView
+import com.copydeep.deepkey.keyboard.candidate.StripMode
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
-import com.copydeep.deepkey.keyboard.Plane
-import com.copydeep.deepkey.keyboard.gesture.ShiftState
+import com.copydeep.deepkey.core.model.Plane
+import com.copydeep.deepkey.core.model.ShiftState
 import com.copydeep.deepkey.keyboard.popup.LanguageMenuGeometry
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
@@ -75,83 +80,49 @@ class KeyboardViewTouchTest {
     private val events = mutableListOf<MotionEvent>()
 
     private val listener = object : KeyboardView.Listener {
-        override fun onChar(text: String) {
-            committed += text
-        }
-
-        override fun onChar(text: String, tapHint: PinyinTapHint?) {
-            committedHints += tapHint
-            onChar(text)
-        }
-
-        override fun onAccentChar(text: String) {
-            accentCommitted += text
-        }
-
-        override fun onDelete(): Boolean {
-            deleteCount++
+        override fun onPackEvent(event: PackKeyEvent): Boolean {
+            when (event) {
+                is PackKeyEvent.CharTap -> {
+                    committedHints += event.tapHint
+                    committed += event.text
+                }
+                is PackKeyEvent.AccentSelected -> accentCommitted += event.text
+                is PackKeyEvent.Delete -> {
+                    deleteCount++
+                    return true
+                }
+                PackKeyEvent.DeleteRepeatEnded -> deleteRepeatEndCount++
+                PackKeyEvent.Space -> spaceCount++
+                PackKeyEvent.Return -> returnCount++
+                PackKeyEvent.KaomojiOpen -> {
+                    kaomojiOpened++
+                    view.setKaomojiCandidates(listOf("(^_^)", "(T_T)"))
+                }
+                is PackKeyEvent.KaomojiSelected -> kaomojiSelections += event.text
+                is PackKeyEvent.MoveCursor -> cursorMoves += event.direction
+                PackKeyEvent.TrackpadEnded -> trackpadEnds++
+                is PackKeyEvent.SuggestionSelected -> suggestionClicks += event.index
+                is PackKeyEvent.CandidateSelected -> candidateClicks += event.index
+                is PackKeyEvent.PredictionSelected -> chinesePredictionSelections += event.text
+                is PackKeyEvent.PageChanged -> planeChanges++
+                is PackKeyEvent.ShiftChanged -> shiftChanges++
+                PackKeyEvent.KaomojiClosed,
+                is PackKeyEvent.Custom,
+                -> return false
+            }
             return true
         }
 
-        override fun onDeleteRepeatEnded() {
-            deleteRepeatEndCount++
-        }
-
-        override fun onSpace() {
-            spaceCount++
-        }
-
-        override fun onReturn() {
-            returnCount++
-        }
-
-        override fun onLanguageSwitch() {
-            languageSwitches++
-        }
-        override fun onEmojiMenuSelected() {
-            emojiSelections++
-        }
-        override fun onClipboardMenuSelected() {
-            clipboardSelections++
-        }
-        override fun onHideKeyboardMenuSelected() {
-            hideSelections++
-        }
-
-        override fun onKaomoji() {
-            kaomojiOpened++
-            view.setKaomojiCandidates(listOf("(^_^)", "(T_T)"))
-        }
-
-        override fun onKaomojiSelected(text: String) {
-            kaomojiSelections += text
-        }
-        override fun onMoveCursor(direction: Int) {
-            cursorMoves += direction
-        }
-
-        override fun onTrackpadEnded() {
-            trackpadEnds++
-        }
-
-        override fun onSuggestion(index: Int) {
-            suggestionClicks += index
-        }
-
-        override fun onCandidate(index: Int) {
-            candidateClicks += index
-        }
-
-        override fun onChinesePredictionSelected(text: String) {
-            chinesePredictionSelections += text
-        }
-
-        override fun onPlaneChanged() {
-            planeChanges++
-        }
-
-        override fun onShiftStateChanged() {
-            shiftChanges++
+        override fun onGlobalEvent(event: GlobalImeEvent) {
+            when (event) {
+                GlobalImeEvent.SwitchNextKeyboard -> languageSwitches++
+                is GlobalImeEvent.OpenFullPage -> when (event.pageId) {
+                    FullPageId.EMOJI -> emojiSelections++
+                    FullPageId.CLIPBOARD -> clipboardSelections++
+                }
+                GlobalImeEvent.HideKeyboard -> hideSelections++
+                else -> Unit
+            }
         }
     }
 
@@ -161,7 +132,7 @@ class KeyboardViewTouchTest {
         val width = context.resources.displayMetrics.widthPixels
         metrics = KeyboardMetrics.compute(width, context.resources.displayMetrics.density)
         onMain {
-            val keyboard = KeyboardView(context)
+            val keyboard = createTestKeyboardView(context)
             keyboard.listener = this.listener
             keyboard.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -368,7 +339,7 @@ class KeyboardViewTouchTest {
             view.setSuggestions(listOf("the", "hello", "world"))
         }
         val barMetrics = onMain { view.metrics }
-        val keys = KeyboardLayout.rows(Plane.LETTERS, InputMode.ENGLISH).flatten()
+        val keys = testPackRows(Plane.LETTERS, KeyboardPackId.EN_QWERTY).flatten()
         fun barKeyCenter(id: String): Point {
             val spec = keys.first { it.id == id }
             return Point(
@@ -476,7 +447,7 @@ class KeyboardViewTouchTest {
             suggestionClicks.clear()
             onMain {
                 view.theme = theme
-                view.setInputMode(InputMode.ENGLISH)
+                view.setPack(KeyboardPackId.EN_QWERTY)
                 view.setSuggestionBarVisible(true)
                 view.measure(
                     View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
@@ -558,12 +529,16 @@ class KeyboardViewTouchTest {
         val originalListener = listener
         onMain {
             view.listener = object : KeyboardView.Listener by originalListener {
-                override fun onSuggestion(index: Int) {
-                    suggestionClicks += index
-                    view.setSuggestions(listOf("first", "only", "most"))
+                override fun onPackEvent(event: PackKeyEvent): Boolean {
+                    if (event is PackKeyEvent.SuggestionSelected) {
+                        suggestionClicks += event.index
+                        view.setSuggestions(listOf("first", "only", "most"))
+                        return true
+                    }
+                    return originalListener.onPackEvent(event)
                 }
             }
-            view.setInputMode(InputMode.ENGLISH)
+            view.setPack(KeyboardPackId.EN_QWERTY)
             view.setSuggestionBarVisible(true)
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
@@ -1399,7 +1374,7 @@ class KeyboardViewTouchTest {
         waitForLongPress()
         assertTrue("accent menu did not open after sliding to another key", accentActive())
 
-        val firstOption = AccentRows.forBase("u")!!.left.first()
+        val firstOption = EnAccentRows.forBase("u")!!.left.first()
         send(0, Point(0f, u.y), MotionEvent.ACTION_MOVE)
         send(0, Point(0f, u.y), MotionEvent.ACTION_UP)
 
@@ -1420,7 +1395,7 @@ class KeyboardViewTouchTest {
         waitForLongPress()
         assertTrue("accent menu did not open after sliding on the numbers plane", accentActive())
 
-        val firstOption = AccentRows.forBase("0")!!.left.first()
+        val firstOption = EnAccentRows.forBase("0")!!.left.first()
         send(0, Point(0f, zero.y), MotionEvent.ACTION_MOVE)
         send(0, Point(0f, zero.y), MotionEvent.ACTION_UP)
 
@@ -1439,7 +1414,7 @@ class KeyboardViewTouchTest {
         waitForLongPress()
         assertTrue("accent menu did not open during the plane switch", accentActive())
 
-        val firstOption = AccentRows.forBase("0")!!.left.first()
+        val firstOption = EnAccentRows.forBase("0")!!.left.first()
         send(0, Point(0f, zero.y), MotionEvent.ACTION_MOVE)
         send(0, Point(0f, zero.y), MotionEvent.ACTION_UP)
 
@@ -1458,7 +1433,7 @@ class KeyboardViewTouchTest {
         waitForLongPress()
         assertTrue("accent menu did not open during the Shift slide", accentActive())
 
-        val firstOption = AccentRows.forBase("E")!!.left.first()
+        val firstOption = EnAccentRows.forBase("E")!!.left.first()
         send(0, Point(0f, e.y), MotionEvent.ACTION_MOVE)
         send(0, Point(0f, e.y), MotionEvent.ACTION_UP)
 
@@ -1470,7 +1445,7 @@ class KeyboardViewTouchTest {
     @Test
     fun accentSelectionReportsTheAccentListener() {
         val e = keyCenter("letter:e")
-        val firstOption = AccentRows.forBase("e")!!.left.first()
+        val firstOption = EnAccentRows.forBase("e")!!.left.first()
 
         send(0, e, MotionEvent.ACTION_DOWN)
         waitForLongPress()
@@ -1520,7 +1495,7 @@ class KeyboardViewTouchTest {
         val e = keyCenter("letter:e")
         val q = keyCenter("letter:q")
         val space = keyCenter("space")
-        val firstOption = AccentRows.forBase("e")!!.left.first()
+        val firstOption = EnAccentRows.forBase("e")!!.left.first()
 
         send(0, a, MotionEvent.ACTION_DOWN)
         send(0, a, MotionEvent.ACTION_POINTER_DOWN, pointer1 = e)
@@ -1553,7 +1528,7 @@ class KeyboardViewTouchTest {
         val shift = keyCenter("shift")
         val z = keyCenter("letter:z")
         val e = keyCenter("letter:e")
-        val firstOption = AccentRows.forBase("E")!!.left.first()
+        val firstOption = EnAccentRows.forBase("E")!!.left.first()
 
         send(0, shift, MotionEvent.ACTION_DOWN)
         send(0, shift, MotionEvent.ACTION_POINTER_DOWN, pointer1 = e)
@@ -1636,7 +1611,7 @@ class KeyboardViewTouchTest {
             view.setSuggestions(listOf("the", "and", "for"))
         }
         val barMetrics = onMain { view.metrics }
-        val eKey = KeyboardLayout.rows(Plane.LETTERS, InputMode.ENGLISH)
+        val eKey = testPackRows(Plane.LETTERS, KeyboardPackId.EN_QWERTY)
             .flatten()
             .first { it.id == "letter:e" }
         val e = Point(
@@ -1735,7 +1710,7 @@ class KeyboardViewTouchTest {
         for (theme in listOf(KeyboardTheme.Light, KeyboardTheme.Dark)) {
             onMain {
                 view.theme = theme
-                view.setInputMode(InputMode.ENGLISH)
+                view.setPack(KeyboardPackId.EN_QWERTY)
                 view.setSuggestionBarVisible(true)
                 view.measure(
                     View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
@@ -1752,7 +1727,7 @@ class KeyboardViewTouchTest {
             val div1X = (bar.contentLeftPx + cellWidth).toInt()
             val div2X = (bar.contentLeftPx + 2f * cellWidth).toInt()
             val barHeightInt = bar.suggestionBarHeightPx.toInt()
-            val spaceKey = KeyboardLayout.rows(Plane.LETTERS, InputMode.ENGLISH)
+            val spaceKey = testPackRows(Plane.LETTERS, KeyboardPackId.EN_QWERTY)
                 .flatten()
                 .first { it.id == "space" }
             val space = Point(
@@ -1843,7 +1818,7 @@ class KeyboardViewTouchTest {
     fun spaceTrackpadFadesChineseStripAndDefersSuggestionRefresh() {
         onMain {
             view.theme = KeyboardTheme.Dark
-            view.setInputMode(InputMode.CHINESE_PINYIN)
+            view.setPack(KeyboardPackId.ZH_QWERTY)
             view.setSuggestionBarVisible(true)
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(metrics.widthPx, View.MeasureSpec.EXACTLY),
@@ -1854,7 +1829,7 @@ class KeyboardViewTouchTest {
         }
         val bar = onMain { view.metrics }
         val barHeightInt = bar.suggestionBarHeightPx.toInt()
-        val spaceKey = KeyboardLayout.rows(Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val spaceKey = testPackRows(Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
             .flatten()
             .first { it.id == "space" }
         val space = Point(
@@ -1918,8 +1893,8 @@ class KeyboardViewTouchTest {
         val coordinator = SuggestionCoordinator(
             viewProvider = { view },
             sessionProvider = { session },
-            editorInfoProvider = { info },
-            inputModeProvider = { InputMode.ENGLISH },
+            editorContextProvider = { EditorContext.from(info) },
+            capabilitiesProvider = { EnQwertyPack.capabilities },
             connectionProvider = { fakeIc },
         )
 
@@ -1937,7 +1912,7 @@ class KeyboardViewTouchTest {
         send(0, space, MotionEvent.ACTION_UP)
         waitForTrackpadFade(target = 0f)
         onMain {
-            view.setInputMode(InputMode.ENGLISH)
+            view.setPack(KeyboardPackId.EN_QWERTY)
             fakeTextBefore = "wor"
             coordinator.refresh()
             assertTrue(
@@ -2253,10 +2228,10 @@ class KeyboardViewTouchTest {
     @Test
     fun chineseComposingChangesSpaceLabelToSelect() {
         onMain {
-            view.setInputMode(InputMode.CHINESE_PINYIN)
+            view.setPack(KeyboardPackId.ZH_QWERTY)
             view.setChineseComposing(true)
         }
-        val space = keyCenter("space", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val space = keyCenter("space", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         assertEquals(
             "选定",
             onMain { view.findKeyForTest(space.x, space.y)?.key?.label },
@@ -2272,7 +2247,7 @@ class KeyboardViewTouchTest {
     @Test
     fun chineseInputStateOverridesActionKeyWithConfirm() {
         onMain {
-            view.setInputMode(InputMode.CHINESE_PINYIN)
+            view.setPack(KeyboardPackId.ZH_QWERTY)
             view.setChineseComposing(true)
             view.setReturnKey("搜索", active = true)
         }
@@ -2287,17 +2262,17 @@ class KeyboardViewTouchTest {
     @Test
     fun chineseInputStatePersistsAcrossPlanesAndStaysOnPageAfterSelectOrConfirm() {
         onMain {
-            view.setInputMode(InputMode.CHINESE_PINYIN)
+            view.setPack(KeyboardPackId.ZH_QWERTY)
             view.setChineseComposing(true)
             view.setReturnKey("搜索", active = true)
         }
-        val spacePos = keyCenter("space", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val spacePos = keyCenter("space", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         assertEquals("选定", onMain { view.findKeyForTest(spacePos.x, spacePos.y)?.key?.label })
         assertEquals("确认", onMain { view.returnLabelForTest() })
         assertFalse(onMain { view.returnActiveForTest() })
 
         // Switching to numbers while composing keeps Space=选定 and Return=确认.
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
         assertEquals(Plane.NUMBERS, onMain { view.plane })
@@ -2306,7 +2281,7 @@ class KeyboardViewTouchTest {
         assertFalse(onMain { view.returnActiveForTest() })
 
         // Switching to symbols while composing also keeps Space=选定 and Return=确认.
-        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY)
         send(0, symbols, MotionEvent.ACTION_DOWN)
         send(0, symbols, MotionEvent.ACTION_UP)
         assertEquals(Plane.SYMBOLS, onMain { view.plane })
@@ -2335,13 +2310,13 @@ class KeyboardViewTouchTest {
 
     @Test
     fun chineseNumberPlaneCommitsTheIdeographicComma() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
 
-        val comma = KeyboardLayout.rows(Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+        val comma = testPackRows(Plane.NUMBERS, KeyboardPackId.ZH_QWERTY)
             .flatten()
             .first { it.chars.firstOrNull() == "、" }
         val commaPoint = pointOf(comma)
@@ -2353,13 +2328,13 @@ class KeyboardViewTouchTest {
 
     @Test
     fun chineseJumpKeyReturnsToTheLettersPage() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
 
-        val point = pointOf(keyOf("、", Plane.NUMBERS, InputMode.CHINESE_PINYIN))
+        val point = pointOf(keyOf("、", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY))
         send(0, point, MotionEvent.ACTION_DOWN)
         send(0, point, MotionEvent.ACTION_UP)
 
@@ -2369,13 +2344,13 @@ class KeyboardViewTouchTest {
 
     @Test
     fun chineseNonJumpKeyKeepsTheNumberPlane() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
 
-        val point = pointOf(keyOf("：", Plane.NUMBERS, InputMode.CHINESE_PINYIN))
+        val point = pointOf(keyOf("：", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY))
         send(0, point, MotionEvent.ACTION_DOWN)
         send(0, point, MotionEvent.ACTION_UP)
 
@@ -2399,16 +2374,16 @@ class KeyboardViewTouchTest {
 
     @Test
     fun chineseApostropheAndAccentReturnToTheLettersPage() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
-        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
+        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
         send(0, symbols, MotionEvent.ACTION_DOWN)
         send(0, symbols, MotionEvent.ACTION_UP)
 
-        val apostrophe = pointOf(keyOf("'", Plane.SYMBOLS, InputMode.CHINESE_PINYIN))
+        val apostrophe = pointOf(keyOf("'", Plane.SYMBOLS, KeyboardPackId.ZH_QWERTY))
         send(0, apostrophe, MotionEvent.ACTION_DOWN)
         send(0, apostrophe, MotionEvent.ACTION_UP)
         assertEquals(listOf("'"), committed)
@@ -2429,20 +2404,20 @@ class KeyboardViewTouchTest {
 
     @Test
     fun longPressAccentOnJumpKeyReturnsAndNonJumpKeyStays() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
 
-        val colon = pointOf(keyOf("：", Plane.NUMBERS, InputMode.CHINESE_PINYIN))
+        val colon = pointOf(keyOf("：", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY))
         send(0, colon, MotionEvent.ACTION_DOWN)
         waitForLongPress()
         assertTrue("colon accent menu did not open", accentActive())
         send(0, colon, MotionEvent.ACTION_UP)
         assertEquals(Plane.NUMBERS, onMain { view.plane })
 
-        val quote = pointOf(keyOf("“", Plane.NUMBERS, InputMode.CHINESE_PINYIN))
+        val quote = pointOf(keyOf("“", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY))
         send(0, quote, MotionEvent.ACTION_DOWN)
         waitForLongPress()
         assertTrue("quote accent menu did not open", accentActive())
@@ -2462,11 +2437,11 @@ class KeyboardViewTouchTest {
         assertEquals(1, spaceCount)
         assertEquals(Plane.NUMBERS, onMain { view.plane })
 
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
-        val zhNumbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
+        val zhNumbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, zhNumbers, MotionEvent.ACTION_DOWN)
         send(0, zhNumbers, MotionEvent.ACTION_UP)
-        val zhNumSpace = pointOf(keyOfType(KeyType.SPACE, Plane.NUMBERS, InputMode.CHINESE_PINYIN))
+        val zhNumSpace = pointOf(keyOfType(KeyType.SPACE, Plane.NUMBERS, KeyboardPackId.ZH_QWERTY))
         send(0, zhNumSpace, MotionEvent.ACTION_DOWN)
         send(0, zhNumSpace, MotionEvent.ACTION_UP)
         assertEquals(2, spaceCount)
@@ -2474,10 +2449,10 @@ class KeyboardViewTouchTest {
 
         send(0, zhNumbers, MotionEvent.ACTION_DOWN)
         send(0, zhNumbers, MotionEvent.ACTION_UP)
-        val zhSymbols = keyCenter("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+        val zhSymbols = keyCenter("switch_symbols", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY)
         send(0, zhSymbols, MotionEvent.ACTION_DOWN)
         send(0, zhSymbols, MotionEvent.ACTION_UP)
-        val zhSymSpace = pointOf(keyOfType(KeyType.SPACE, Plane.SYMBOLS, InputMode.CHINESE_PINYIN))
+        val zhSymSpace = pointOf(keyOfType(KeyType.SPACE, Plane.SYMBOLS, KeyboardPackId.ZH_QWERTY))
         send(0, zhSymSpace, MotionEvent.ACTION_DOWN)
         send(0, zhSymSpace, MotionEvent.ACTION_UP)
         assertEquals(3, spaceCount)
@@ -2486,17 +2461,17 @@ class KeyboardViewTouchTest {
 
     @Test
     fun kaomojiKeyOpensTheStripAndSelectionCommits() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
 
-        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+        val symbols = keyCenter("switch_symbols", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY)
         send(0, symbols, MotionEvent.ACTION_DOWN)
         send(0, symbols, MotionEvent.ACTION_UP)
 
-        val kaomoji = KeyboardLayout.rows(Plane.SYMBOLS, InputMode.CHINESE_PINYIN)
+        val kaomoji = testPackRows(Plane.SYMBOLS, KeyboardPackId.ZH_QWERTY)
             .flatten()
             .first { it.id == "kaomoji" }
         val point = pointOf(kaomoji)
@@ -2507,7 +2482,7 @@ class KeyboardViewTouchTest {
 
         assertEquals(1, kaomojiOpened)
         assertEquals(Plane.LETTERS, onMain { view.plane })
-        assertEquals(KeyboardView.StripMode.KAOMOJI, onMain { view.stripMode })
+        assertEquals(StripMode.KAOMOJI, onMain { view.stripMode })
         assertEquals(listOf("(^_^)", "(T_T)"), onMain { view.suggestions })
 
         val barHeight = onMain { view.metrics.suggestionBarHeightPx }
@@ -2540,7 +2515,7 @@ class KeyboardViewTouchTest {
     @Test
     fun chinesePredictionsHaveNoDefaultSelectionAndCommitFromStripAndPanel() {
         onMain {
-            view.setInputMode(InputMode.CHINESE_PINYIN)
+            view.setPack(KeyboardPackId.ZH_QWERTY)
             view.setSuggestionBarVisible(true)
             view.setChinesePredictions(listOf("我", "你", "那", "在", "嗯", "现在", "哈哈", "好的"))
         }
@@ -2555,7 +2530,7 @@ class KeyboardViewTouchTest {
         }
 
         // Prediction strip has NO default selected highlight (unlike composing candidates).
-        assertEquals(KeyboardView.StripMode.CHINESE_PREDICTION, onMain { view.stripMode })
+        assertEquals(StripMode.CHINESE_PREDICTION, onMain { view.stripMode })
         assertEquals(-1, onMain { view.candidates.selectedChineseCandidate })
 
         // Tap first item in the collapsed strip -> commits via onChinesePredictionSelected.
@@ -2592,7 +2567,7 @@ class KeyboardViewTouchTest {
 
         // Switching to numbers plane notifies listener so predictions can clear cleanly.
         val beforePlaneChanges = planeChanges
-        val numbers = keyCenter("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+        val numbers = keyCenter("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
         send(0, numbers, MotionEvent.ACTION_DOWN)
         send(0, numbers, MotionEvent.ACTION_UP)
         assertEquals(Plane.NUMBERS, onMain { view.plane })
@@ -2623,10 +2598,10 @@ class KeyboardViewTouchTest {
 
     @Test
     fun chineseQwertyTapHintsCaptureEdgeBiasAndRespectSettingAndMode() {
-        onMain { view.setInputMode(InputMode.CHINESE_PINYIN) }
+        onMain { view.setPack(KeyboardPackId.ZH_QWERTY) }
 
-        val sCenter = pointOf(keyOf("s", Plane.LETTERS, InputMode.CHINESE_PINYIN))
-        val aCenter = pointOf(keyOf("a", Plane.LETTERS, InputMode.CHINESE_PINYIN))
+        val sCenter = pointOf(keyOf("s", Plane.LETTERS, KeyboardPackId.ZH_QWERTY))
+        val aCenter = pointOf(keyOf("a", Plane.LETTERS, KeyboardPackId.ZH_QWERTY))
         val sRect = onMain { view.findKeyForTest(sCenter.x, sCenter.y)!!.rect }
         val aRect = onMain { view.findKeyForTest(aCenter.x, aCenter.y)!!.rect }
 
@@ -2664,7 +2639,7 @@ class KeyboardViewTouchTest {
         // 5. Re-enabling in English mode still bypasses Chinese tapHint computation (returns null).
         onMain {
             view.setSettings(KeyboardSettings.Default.copy(pinyinCorrectionEnabled = true))
-            view.setInputMode(InputMode.ENGLISH)
+            view.setPack(KeyboardPackId.EN_QWERTY)
         }
         send(0, sLeftEdge, MotionEvent.ACTION_DOWN)
         send(0, sLeftEdge, MotionEvent.ACTION_UP)
@@ -2693,9 +2668,9 @@ class KeyboardViewTouchTest {
     private fun keyCenter(
         id: String,
         plane: Plane = Plane.LETTERS,
-        mode: InputMode = InputMode.ENGLISH,
+        packId: KeyboardPackId = KeyboardPackId.EN_QWERTY,
     ): Point {
-        val key = KeyboardLayout.rows(plane, mode)
+        val key = testPackRows(plane, packId)
             .flatten()
             .first { it.id == id }
         return pointOf(key)
@@ -2709,18 +2684,18 @@ class KeyboardViewTouchTest {
     private fun keyOf(
         char: String,
         plane: Plane,
-        mode: InputMode = InputMode.ENGLISH,
+        packId: KeyboardPackId = KeyboardPackId.EN_QWERTY,
     ): KeySpec =
-        KeyboardLayout.rows(plane, mode)
+        testPackRows(plane, packId)
             .flatten()
             .first { it.chars.firstOrNull() == char }
 
     private fun keyOfType(
         type: KeyType,
         plane: Plane,
-        mode: InputMode = InputMode.ENGLISH,
+        packId: KeyboardPackId = KeyboardPackId.EN_QWERTY,
     ): KeySpec =
-        KeyboardLayout.rows(plane, mode)
+        testPackRows(plane, packId)
             .flatten()
             .first { it.type == type }
 

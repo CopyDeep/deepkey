@@ -1,5 +1,5 @@
 // The keyboard's view of librime, with no JNI in it: rime_jni.cc wraps these
-// for Kotlin. The Android build contract lives in tools/rime/build-android.sh;
+// for Kotlin. The Android build contract lives in tools/rime/build_android.py;
 // project-level build commands are in the root README.md.
 #pragma once
 

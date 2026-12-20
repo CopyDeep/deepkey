@@ -8,7 +8,10 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.clipboard.ClipboardTab
+import com.copydeep.deepkey.core.model.ClipboardTab
+import com.copydeep.deepkey.core.model.FullPageId
+import com.copydeep.deepkey.core.spi.GlobalImeEvent
+import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.tuning.AnimationTuning
 import com.copydeep.deepkey.keyboard.tuning.GestureTuning
@@ -38,70 +41,52 @@ class ClipboardPageTouchTest {
     private var closed = 0
 
     private val listener = object : KeyboardView.Listener {
-        override fun onChar(text: String) = Unit
+        override fun onPackEvent(event: PackKeyEvent): Boolean = event is PackKeyEvent.Delete
 
-        override fun onDelete(): Boolean = true
-
-        override fun onSpace() = Unit
-
-        override fun onReturn() = Unit
-
-        override fun onLanguageSwitch() = Unit
-
-        override fun onMoveCursor(direction: Int) = Unit
-
-        override fun onSuggestion(index: Int) = Unit
-
-        override fun onCandidate(index: Int) = Unit
-
-        override fun onShiftStateChanged() = Unit
-
-        override fun onClipboardEntry(text: String) {
-            pasted += text
-        }
-
-        override fun onClipboardFavorite(text: String) {
-            favorited += text
-            if (text !in favorites && favorites.size < 6) {
-                favorites = favorites + text
-                view.setClipboardEntries(recent, favorites)
+        override fun onGlobalEvent(event: GlobalImeEvent) {
+            when (event) {
+                is GlobalImeEvent.ClipboardEntrySelected -> pasted += event.text
+                is GlobalImeEvent.ClipboardFavorite -> {
+                    favorited += event.text
+                    if (event.text !in favorites && favorites.size < 6) {
+                        favorites = favorites + event.text
+                        view.setClipboardEntries(recent, favorites)
+                    }
+                }
+                is GlobalImeEvent.ClipboardDelete -> {
+                    deleted += event.tab to event.text
+                    when (event.tab) {
+                        ClipboardTab.RECENT -> recent = recent.filterNot { it == event.text }
+                        ClipboardTab.FAVORITES -> favorites = favorites.filterNot { it == event.text }
+                    }
+                    view.setClipboardEntries(recent, favorites)
+                }
+                is GlobalImeEvent.ClipboardMoveFavorite -> {
+                    moved += event.text to event.delta
+                    val idx = favorites.indexOf(event.text)
+                    val target = idx + event.delta
+                    if (idx >= 0 && target in favorites.indices) {
+                        val copy = favorites.toMutableList()
+                        val item = copy[idx]
+                        copy[idx] = copy[target]
+                        copy[target] = item
+                        favorites = copy
+                        view.setClipboardEntries(recent, favorites)
+                    }
+                }
+                is GlobalImeEvent.ClipboardClear -> {
+                    clearedTabs += event.tab
+                    when (event.tab) {
+                        ClipboardTab.RECENT -> recent = emptyList()
+                        ClipboardTab.FAVORITES -> favorites = emptyList()
+                    }
+                    view.setClipboardEntries(recent, favorites)
+                }
+                is GlobalImeEvent.CloseFullPage -> {
+                    if (event.pageId == FullPageId.CLIPBOARD) closed++
+                }
+                else -> Unit
             }
-        }
-
-        override fun onClipboardDelete(tab: ClipboardTab, text: String) {
-            deleted += tab to text
-            when (tab) {
-                ClipboardTab.RECENT -> recent = recent.filterNot { it == text }
-                ClipboardTab.FAVORITES -> favorites = favorites.filterNot { it == text }
-            }
-            view.setClipboardEntries(recent, favorites)
-        }
-
-        override fun onClipboardMoveFavorite(text: String, delta: Int) {
-            moved += text to delta
-            val idx = favorites.indexOf(text)
-            val target = idx + delta
-            if (idx >= 0 && target in favorites.indices) {
-                val copy = favorites.toMutableList()
-                val item = copy[idx]
-                copy[idx] = copy[target]
-                copy[target] = item
-                favorites = copy
-                view.setClipboardEntries(recent, favorites)
-            }
-        }
-
-        override fun onClipboardClear(tab: ClipboardTab) {
-            clearedTabs += tab
-            when (tab) {
-                ClipboardTab.RECENT -> recent = emptyList()
-                ClipboardTab.FAVORITES -> favorites = emptyList()
-            }
-            view.setClipboardEntries(recent, favorites)
-        }
-
-        override fun onClipboardPageClosed() {
-            closed++
         }
     }
 
@@ -119,7 +104,7 @@ class ClipboardPageTouchTest {
     }
 
     private fun createView(tuning: KeyboardTuning): KeyboardView {
-        val keyboard = KeyboardView(context, tuning = tuning)
+        val keyboard = createTestKeyboardView(context, tuning = tuning)
         keyboard.listener = listener
         keyboard.onEditorInfo(EditorInfo().apply {
             inputType = EditorInfo.TYPE_CLASS_TEXT
@@ -138,7 +123,7 @@ class ClipboardPageTouchTest {
     fun opensOnRecentTabAndUsesFullPageHeight() {
         assertEquals(ClipboardTab.RECENT, onMain { view.clipboardPage.activeTab })
         assertEquals(
-            onMain { view.metrics.emojiPage.totalHeightPx },
+            onMain { view.metrics.fullPage.totalHeightPx },
             onMain { view.measuredHeight },
         )
     }
@@ -155,7 +140,7 @@ class ClipboardPageTouchTest {
     fun tabIconsSupportScrubbingAndTrashRequiresConfirmation() {
         val (favTabX, recentTabX, tabY) = onMain {
             val layout = view.clipboardPageLayout!!
-            Triple(layout.tabCenterX(0), layout.tabCenterX(1), view.metrics.emojiPage.controlCenterYPx)
+            Triple(layout.tabCenterX(0), layout.tabCenterX(1), view.metrics.fullPage.controlCenterYPx)
         }
         // Scrub from Recent tab to Favorites tab in one drag gesture.
         send(0, recentTabX, tabY, MotionEvent.ACTION_DOWN)
@@ -168,7 +153,7 @@ class ClipboardPageTouchTest {
 
         // Tapping Trash opens inline bottom-bar confirmation; tapping a card
         // outside Cancel/Confirm neither pastes nor dismisses confirmation.
-        val metrics = onMain { view.metrics.emojiPage }
+        val metrics = onMain { view.metrics.fullPage }
         tap(metrics.deleteCenterXPx, metrics.controlCenterYPx)
         assertTrue(clearedTabs.isEmpty())
         val pastedBeforeOutsideTap = pasted.size
@@ -252,7 +237,7 @@ class ClipboardPageTouchTest {
         assertEquals("first copied text", onMain { view.clipboardPage.viewingTextForTest() })
 
         // Return icon closes the viewer back to the clipboard grid (not the letters page).
-        val metrics = onMain { view.metrics.emojiPage }
+        val metrics = onMain { view.metrics.fullPage }
         tap(metrics.returnCenterXPx, metrics.controlCenterYPx)
         assertNull(onMain { view.clipboardPage.viewingTextForTest() })
         assertTrue(onMain { view.isClipboardPageActive })
@@ -291,7 +276,7 @@ class ClipboardPageTouchTest {
         tap(viewX, viewY)
         assertEquals("first copied text", onMain { view.clipboardPage.viewingTextForTest() })
 
-        val metrics = onMain { view.metrics.emojiPage }
+        val metrics = onMain { view.metrics.fullPage }
         tap(metrics.deleteCenterXPx, metrics.controlCenterYPx)
         assertEquals(listOf("first copied text"), pasted)
         assertEquals("first copied text", onMain { view.clipboardPage.viewingTextForTest() })
@@ -371,7 +356,7 @@ class ClipboardPageTouchTest {
         }
         tap(delX, delY)
         assertTrue(deleted.isEmpty())
-        val metrics = onMain { view.metrics.emojiPage }
+        val metrics = onMain { view.metrics.fullPage }
         tap(metrics.deleteCenterXPx, metrics.controlCenterYPx)
         assertEquals(listOf(ClipboardTab.RECENT to "first copied text"), deleted)
         assertEquals(2, onMain { view.clipboardPageLayout!!.recentItems.size })
@@ -379,13 +364,13 @@ class ClipboardPageTouchTest {
 
     @Test
     fun slidingOffBottomBarButtonPermanentlyCancelsPress() {
-        val metrics = onMain { view.metrics.emojiPage }
+        val metrics = onMain { view.metrics.fullPage }
         val returnX = metrics.returnCenterXPx
         val returnY = metrics.controlCenterYPx
         // Press Return, slide away, then slide back onto Return and release:
         // permanent slide-off cancellation must not close the clipboard page.
         send(0, returnX, returnY, MotionEvent.ACTION_DOWN)
-        send(0, metrics.contentWidthPx * 0.5f, metrics.gridTopPx + 40f, MotionEvent.ACTION_MOVE)
+        send(0, metrics.windowWidthPx * 0.5f, metrics.gridTopPx + 40f, MotionEvent.ACTION_MOVE)
         send(0, returnX, returnY, MotionEvent.ACTION_MOVE)
         send(0, returnX, returnY, MotionEvent.ACTION_UP)
         assertEquals(0, closed)

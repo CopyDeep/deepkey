@@ -11,8 +11,8 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.copydeep.deepkey.R
-import com.copydeep.deepkey.ime.GraphemeText
-import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
+import com.copydeep.deepkey.core.text.GraphemeText
+import com.copydeep.deepkey.core.model.ClipboardEntry
 import com.copydeep.deepkey.ui.chrome.FlowChipLayout
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 

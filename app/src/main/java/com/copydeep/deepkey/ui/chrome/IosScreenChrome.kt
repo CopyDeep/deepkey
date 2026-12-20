@@ -21,7 +21,6 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.copydeep.deepkey.R
-import com.copydeep.deepkey.SetupActivity
 import com.copydeep.deepkey.ime.StoragePaths
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
@@ -77,20 +76,29 @@ internal object IosScreenChrome {
         root: View,
         content: View,
     ) {
-        val baseLeft = content.paddingLeft
+        val rootBaseLeft = root.paddingLeft
+        val rootBaseTop = root.paddingTop
+        val rootBaseRight = root.paddingRight
+        val rootBaseBottom = root.paddingBottom
+        val baseStart = content.paddingStart
         val baseTop = content.paddingTop
-        val baseRight = content.paddingRight
+        val baseEnd = content.paddingEnd
         val baseBottom = content.paddingBottom
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            root.setPadding(bars.left, bars.top, bars.right, 0)
-            content.setPadding(
-                baseLeft,
+            root.setPadding(
+                rootBaseLeft + bars.left,
+                rootBaseTop + bars.top,
+                rootBaseRight + bars.right,
+                rootBaseBottom,
+            )
+            content.setPaddingRelative(
+                baseStart,
                 baseTop,
-                baseRight,
+                baseEnd,
                 baseBottom + bars.bottom,
             )
             insets
@@ -287,7 +295,11 @@ internal object IosScreenChrome {
 
         val dialog = createIosCardDialog(context, view, maxWidthDp = 360, horizontalMarginDp = 28)
         cancelBtn.setOnClickListener { dialog.dismiss() }
+        var confirmed = false
         positiveBtn.setOnClickListener {
+            if (confirmed) return@setOnClickListener
+            confirmed = true
+            positiveBtn.isEnabled = false
             dialog.dismiss()
             onConfirm()
         }

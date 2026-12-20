@@ -12,7 +12,7 @@ import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.GraphemeText
+import com.copydeep.deepkey.core.text.GraphemeText
 import com.copydeep.deepkey.ime.InputController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

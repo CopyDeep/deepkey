@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.3.2-007AFF" alt="v1.3.2">
+  <img src="https://img.shields.io/badge/version-v1.4.0-007AFF" alt="v1.4.0">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 | Item | Details |
 |---|---|
-| **Version** | `v1.3.2` |
+| **Version** | `v1.4.0` |
 | **Package** | `com.copydeep.deepkey` |
 | **Android Support** | Android 9+ (`minSdk 28` / `targetSdk 36`) |
 | **ABI** | `arm64-v8a` (64-bit slab phones) |
@@ -60,11 +60,11 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 ## Installation & Setup
 
-1. Download the latest APK (`deepkey-v1.3.2-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
+1. Download the latest APK (`deepkey-v1.4.0-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
 2. Open **DeepKey**, tap **Enable Keyboard** in Android Settings, and select DeepKey in the input method picker.
 3. Optional `adb` install (`--no-streaming` is required on some OEM ROMs such as ColorOS):
    ```bash
-   adb install --no-streaming -r deepkey-v1.3.2-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.4.0-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```
@@ -79,12 +79,12 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 ### Build & Test
 ```bash
-# Run all JVM unit tests
-./gradlew :app:testDebugUnitTest --console=plain
+# Run all JVM unit tests across all 7 modules
+./gradlew :core-contract:test testDebugUnitTest --console=plain
 
-# Build arm64-v8a debug APK (or use tools/build-apk.sh to output into dist/)
+# Build arm64-v8a debug APK (or use python tools/build_apk.py to output into dist/)
 ./gradlew :app:assembleDebug --console=plain
-tools/build-apk.sh
+python tools/build_apk.py
 ```
 
 With an unlocked `arm64-v8a` device connected (kept in the foreground), run instrumentation tests:
@@ -92,10 +92,13 @@ With an unlocked `arm64-v8a` device connected (kept in the foreground), run inst
 ./gradlew :app:connectedDebugAndroidTest --console=plain
 ```
 
+### Custom Keyboard Packs
+DeepKey uses a 7-module microkernel + pluggable pack architecture (`:core-contract`, `:engine`, `:keyboard-host`, `:packs:{en-qwerty,zh-qwerty,zh-t9}`, `:app`). To build and register a new language or layout pack, see the [Custom Keyboard Pack Developer Guide](docs/CUSTOM_KEYBOARD_PACK.md).
+
 ### Signed Release APK
 Copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` and fill it in (or set `DEEPKEY_STORE_FILE`, `DEEPKEY_STORE_PASSWORD`, `DEEPKEY_KEY_ALIAS`, and `DEEPKEY_KEY_PASSWORD`), then run:
 ```bash
-tools/build-apk.sh release
+python tools/build_apk.py release
 ```
 
 > Optional rebuilds: only needed when upgrading `librime` or regenerating offline dictionaries/icons; see scripts under `tools/rime/`, `tools/prediction/`, `tools/emoji/`, `tools/kaomoji/`, and `tools/icon/`.

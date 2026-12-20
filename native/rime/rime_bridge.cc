@@ -72,8 +72,8 @@ bool Start(const Paths& paths) {
     RIME_STRUCT(RimeTraits, traits);
     FillTraits(&traits, paths);
     api()->setup(&traits);
-    api()->initialize(&traits);
     try {
+        api()->initialize(&traits);
         // The installation id the user dictionaries are keyed by. Nothing else of
         // the maintenance pass: schemas are compiled by an explicit deploy, never
         // behind the keyboard's back.
@@ -99,9 +99,15 @@ void BeginDeploy(const Paths& paths) {
     RIME_STRUCT(RimeTraits, traits);
     FillTraits(&traits, paths);
     api()->setup(&traits);
-    api()->deployer_initialize(&traits);
+    try {
+        api()->deployer_initialize(&traits);
+        rime::Service::instance().deployer().RunTask("installation_update");
+    } catch (...) {
+        api()->finalize();
+        g_state = Lifecycle::kStopped;
+        throw;
+    }
     g_state = Lifecycle::kDeploying;
-    rime::Service::instance().deployer().RunTask("installation_update");
 }
 
 bool DeploySchema(const std::string& schema_file) {

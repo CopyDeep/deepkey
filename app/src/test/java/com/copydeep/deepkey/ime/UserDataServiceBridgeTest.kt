@@ -1,12 +1,15 @@
 package com.copydeep.deepkey.ime
 
-import com.copydeep.deepkey.ime.chinese.ChineseSchema
-import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
+import com.copydeep.deepkey.core.model.ChineseSchema
+import com.copydeep.deepkey.core.model.ClipboardEntry
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
 import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.KeyboardCapabilities
+import com.copydeep.deepkey.packs.enqwerty.EnQwertyPack
+import com.copydeep.deepkey.packs.zhqwerty.ZhQwertyPack
+import com.copydeep.deepkey.packs.zht9.ZhT9Pack
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -19,8 +22,9 @@ class UserDataServiceBridgeTest {
     private class FakeHost(
         override var isDestroyed: Boolean = false,
         override var isKeyboardShown: Boolean = false,
-        override var inputMode: InputMode = InputMode.CHINESE_T9,
+        override var activeCapabilities: KeyboardCapabilities = ZhT9Pack.capabilities,
         override var fuzzyPinyinEnabled: Boolean = false,
+        override var pinyinCorrectionEnabled: Boolean = true,
     ) : UserDataServiceBridge.Host {
         var preparedResets = 0
         var refreshedSuggestions = 0
@@ -49,6 +53,7 @@ class UserDataServiceBridgeTest {
         val restartAfter: Boolean,
         val schema: ChineseSchema,
         val fuzzyPinyin: Boolean,
+        val pinyinCorrection: Boolean,
     )
 
     @Test
@@ -61,7 +66,7 @@ class UserDataServiceBridgeTest {
             val kaomoji = KaomojiHistoryStore.load(File(dir, "kaomoji.tsv"))
             val host = FakeHost(
                 isKeyboardShown = false,
-                inputMode = InputMode.CHINESE_T9,
+                activeCapabilities = ZhT9Pack.capabilities,
                 fuzzyPinyinEnabled = false,
             )
             val rimeCalls = mutableListOf<RimeResetCall>()
@@ -71,11 +76,10 @@ class UserDataServiceBridgeTest {
                 emojiHistory = emoji,
                 kaomojiHistory = kaomoji,
                 clipboardSnapshotProvider = { emptyList() },
-                clearClipboardAsync = { it(true) },
                 clearClipboardSync = { true },
                 onClipboardClearedMain = {},
-                resetRimeUserDb = { userDbDir, restartAfter, schema, fuzzy, onComplete ->
-                    rimeCalls += RimeResetCall(userDbDir, restartAfter, schema, fuzzy)
+                resetRimeUserDb = { userDbDir, restartAfter, schema, fuzzy, correction, onComplete ->
+                    rimeCalls += RimeResetCall(userDbDir, restartAfter, schema, fuzzy, correction)
                     onComplete(true)
                 },
                 host = host,
@@ -94,19 +98,34 @@ class UserDataServiceBridgeTest {
             assertEquals(0, host.refreshedSuggestions)
             assertTrue(bridge.chineseHistorySnapshot().isEmpty)
             assertEquals(
-                listOf(RimeResetCall(userDb, restartAfter = false, ChineseSchema.T9, fuzzyPinyin = false)),
+                listOf(
+                    RimeResetCall(
+                        userDb,
+                        restartAfter = false,
+                        ChineseSchema.T9,
+                        fuzzyPinyin = false,
+                        pinyinCorrection = true,
+                    ),
+                ),
                 rimeCalls,
             )
 
             // Split-screen (keyboard shown in Chinese mode): restart Rime & refresh strip.
             host.isKeyboardShown = true
-            host.inputMode = InputMode.CHINESE_PINYIN
+            host.activeCapabilities = ZhQwertyPack.capabilities
             host.fuzzyPinyinEnabled = true
+            host.pinyinCorrectionEnabled = false
             bridge.clearChinese(userDb) { result = it }
             assertTrue(result)
             assertEquals(1, host.refreshedSuggestions)
             assertEquals(
-                RimeResetCall(userDb, restartAfter = true, ChineseSchema.QWERTY, fuzzyPinyin = true),
+                RimeResetCall(
+                    userDb,
+                    restartAfter = true,
+                    ChineseSchema.QWERTY,
+                    fuzzyPinyin = true,
+                    pinyinCorrection = false,
+                ),
                 rimeCalls.last(),
             )
 
@@ -132,7 +151,7 @@ class UserDataServiceBridgeTest {
             emoji.record("😀")
             kaomoji.record("(^_^)")
 
-            val host = FakeHost(isKeyboardShown = false, inputMode = InputMode.ENGLISH)
+            val host = FakeHost(isKeyboardShown = false, activeCapabilities = EnQwertyPack.capabilities)
             var clipboardClearedSync = 0
             var clipboardClearedMain = 0
             var rimeOk = false
@@ -143,13 +162,12 @@ class UserDataServiceBridgeTest {
                 emojiHistory = emoji,
                 kaomojiHistory = kaomoji,
                 clipboardSnapshotProvider = { listOf(clip) },
-                clearClipboardAsync = { it(true) },
                 clearClipboardSync = {
                     clipboardClearedSync++
                     true
                 },
                 onClipboardClearedMain = { clipboardClearedMain++ },
-                resetRimeUserDb = { _, _, _, _, onComplete -> onComplete(rimeOk) },
+                resetRimeUserDb = { _, _, _, _, _, onComplete -> onComplete(rimeOk) },
                 host = host,
                 runIo = { task, onComplete -> onComplete(task()) },
             )
@@ -175,6 +193,66 @@ class UserDataServiceBridgeTest {
             rimeOk = true
             bridge.clearAll(File(dir, "rime_user")) { overallOk = it }
             assertTrue(overallOk)
+
+            english.close()
+            chinese.close()
+            emoji.close()
+            kaomoji.close()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearClipboardUsesProcessIoAndDeliversCompletionWhenServiceDestroyed() {
+        val dir = Files.createTempDirectory("bridge-clip-test").toFile()
+        try {
+            val english = FileUserHistory.load(File(dir, "en.tsv"))
+            val chinese = FileChineseUserHistory.load(File(dir, "zh.tsv"))
+            val emoji = EmojiHistoryStore.load(File(dir, "emoji.tsv"))
+            val kaomoji = KaomojiHistoryStore.load(File(dir, "kaomoji.tsv"))
+            val host = FakeHost(isDestroyed = false)
+
+            var syncCalls = 0
+            var mainCalls = 0
+            val pendingMain = ArrayDeque<() -> Unit>()
+            val bridge = UserDataServiceBridge(
+                englishHistory = english,
+                chineseHistory = chinese,
+                emojiHistory = emoji,
+                kaomojiHistory = kaomoji,
+                clipboardSnapshotProvider = { emptyList() },
+                clearClipboardSync = {
+                    syncCalls++
+                    true
+                },
+                onClipboardClearedMain = { mainCalls++ },
+                resetRimeUserDb = { _, _, _, _, _, onComplete -> onComplete(true) },
+                host = host,
+                runIo = { task, onComplete ->
+                    val ok = task()
+                    pendingMain.addLast { onComplete(ok) }
+                },
+            )
+
+            // Active service: syncs main-thread clipboard state and delivers completion.
+            var firstResult: Boolean? = null
+            bridge.clearClipboard { firstResult = it }
+            assertEquals(1, syncCalls)
+            assertEquals(0, mainCalls)
+            pendingMain.removeFirst().invoke()
+            assertEquals(1, mainCalls)
+            assertEquals(true, firstResult)
+
+            // Service destroyed before main callback runs: skips view sync yet STILL invokes onComplete
+            // so PersonalDataActivity.clearInFlight can never stay permanently wedged.
+            var secondResult: Boolean? = null
+            bridge.clearClipboard { secondResult = it }
+            assertEquals(2, syncCalls)
+            host.isDestroyed = true
+            pendingMain.removeFirst().invoke()
+            assertEquals(1, mainCalls)
+            assertEquals(true, secondResult)
 
             english.close()
             chinese.close()

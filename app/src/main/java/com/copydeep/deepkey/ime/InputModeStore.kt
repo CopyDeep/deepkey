@@ -1,26 +1,30 @@
 package com.copydeep.deepkey.ime
 
 import android.content.Context
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.KeyboardPackId
 
 /**
- * Persists the selected English/Chinese mode in the shared `"keyboard"`
- * SharedPreferences file alongside [KeyboardSettingsStore].
+ * Persists the active [KeyboardPackId] in the shared `"keyboard"`
+ * SharedPreferences file alongside [KeyboardSettingsStore]. Legacy value
+ * normalization is handled upfront by [KeyboardPrefsMigration.open].
  */
 class InputModeStore(context: Context) {
 
-    private val preferences = StoragePaths.keyboardPreferences(context)
+    private val preferences = KeyboardPrefsMigration.open(context)
 
-    fun load(): InputMode {
-        val stored = preferences.getString(KEY_INPUT_MODE, InputMode.ENGLISH.name)
-        return InputMode.entries.firstOrNull { it.name == stored } ?: InputMode.ENGLISH
+    fun load(): KeyboardPackId {
+        val raw = runCatching { preferences.getString(KEY_INPUT_MODE, null) }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        return if (raw.isEmpty()) KeyboardPackId.EN_QWERTY else KeyboardPackId(raw)
     }
 
-    fun save(mode: InputMode) {
-        preferences.edit().putString(KEY_INPUT_MODE, mode.name).apply()
+    fun save(packId: KeyboardPackId) {
+        preferences.edit().putString(KEY_INPUT_MODE, packId.value).apply()
     }
 
-    private companion object {
+    internal companion object {
         const val KEY_INPUT_MODE = "input_mode"
     }
 }

@@ -1,15 +1,15 @@
 package com.copydeep.deepkey.ime
 
-import com.copydeep.deepkey.ime.chinese.ChineseSchema
+import com.copydeep.deepkey.core.model.ChineseSchema
 import com.copydeep.deepkey.ime.clipboard.ClipboardCoordinator
-import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
+import com.copydeep.deepkey.core.model.ClipboardEntry
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
 import com.copydeep.deepkey.ime.prediction.ChineseHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.KeyboardCapabilities
 import java.io.File
 
 /**
@@ -22,7 +22,6 @@ internal class UserDataServiceBridge internal constructor(
     private val emojiHistory: EmojiHistoryStore,
     private val kaomojiHistory: KaomojiHistoryStore,
     private val clipboardSnapshotProvider: () -> List<ClipboardEntry>,
-    private val clearClipboardAsync: ((Boolean) -> Unit) -> Unit,
     private val clearClipboardSync: () -> Boolean,
     private val onClipboardClearedMain: () -> Unit,
     private val resetRimeUserDb: (
@@ -30,6 +29,7 @@ internal class UserDataServiceBridge internal constructor(
         restartAfter: Boolean,
         restartSchema: ChineseSchema,
         restartFuzzyPinyin: Boolean,
+        restartPinyinCorrection: Boolean,
         onComplete: (Boolean) -> Unit,
     ) -> Unit,
     private val host: Host,
@@ -50,16 +50,15 @@ internal class UserDataServiceBridge internal constructor(
         emojiHistory = emojiHistory,
         kaomojiHistory = kaomojiHistory,
         clipboardSnapshotProvider = clipboard::entriesSnapshot,
-        clearClipboardAsync = clipboard::clearAllAsync,
         clearClipboardSync = clipboard::clearAllSync,
         onClipboardClearedMain = clipboard::onClearedAllOnMain,
-        resetRimeUserDb = { dir, restart, schema, fuzzy, onComplete ->
+        resetRimeUserDb = { dir, restart, schema, fuzzy, pinyinCorrection, onComplete ->
             rime.resetUserDb(
                 userDbDir = dir,
                 restartAfter = restart,
                 restartSchema = schema,
                 restartFuzzyPinyin = fuzzy,
-                restartPinyinCorrection = host.pinyinCorrectionEnabled,
+                restartPinyinCorrection = pinyinCorrection,
                 onComplete = onComplete,
             )
         },
@@ -69,7 +68,7 @@ internal class UserDataServiceBridge internal constructor(
     interface Host {
         val isDestroyed: Boolean
         val isKeyboardShown: Boolean
-        val inputMode: InputMode
+        val activeCapabilities: KeyboardCapabilities
         val fuzzyPinyinEnabled: Boolean
         val pinyinCorrectionEnabled: Boolean get() = true
         fun prepareChineseEngineReset()
@@ -110,7 +109,7 @@ internal class UserDataServiceBridge internal constructor(
         runIo(
             { chineseHistory.clearAndConfirm() },
             { historyOk ->
-                if (!host.isDestroyed && host.inputMode.isChinese && host.isKeyboardShown) {
+                if (!host.isDestroyed && host.activeCapabilities.usesComposingEngine && host.isKeyboardShown) {
                     host.refreshSuggestions()
                 }
                 resetChineseUserDb(userDbDir, localOk = historyOk, onComplete = onComplete)
@@ -143,7 +142,15 @@ internal class UserDataServiceBridge internal constructor(
     }
 
     override fun clearClipboard(onComplete: (Boolean) -> Unit) {
-        clearClipboardAsync(onComplete)
+        runIo(
+            { clearClipboardSync() },
+            { ok ->
+                if (!host.isDestroyed) {
+                    onClipboardClearedMain()
+                }
+                onComplete(ok)
+            },
+        )
     }
 
     override fun clearAll(userDbDir: File, onComplete: (Boolean) -> Unit) {
@@ -174,16 +181,17 @@ internal class UserDataServiceBridge internal constructor(
         localOk: Boolean,
         onComplete: (Boolean) -> Unit,
     ) {
-        val mode = host.inputMode
+        val capabilities = host.activeCapabilities
         // Only restart librime immediately when the keyboard is actually shown
         // (e.g. split-screen); when PersonalDataActivity is fullscreen, leave
         // userdb deleted so onStartInputView restarts librime on next focus and
         // the data screen immediately reads 0 B.
         resetRimeUserDb(
             userDbDir,
-            !host.isDestroyed && mode.isChinese && host.isKeyboardShown,
-            mode.chineseSchema,
+            !host.isDestroyed && capabilities.usesComposingEngine && host.isKeyboardShown,
+            capabilities.chineseSchema,
             host.fuzzyPinyinEnabled,
+            host.pinyinCorrectionEnabled,
         ) { rimeOk -> onComplete(localOk && rimeOk) }
     }
 }

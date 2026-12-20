@@ -1,5 +1,12 @@
 package com.copydeep.deepkey.keyboard
 
+import com.copydeep.deepkey.core.model.KeyPageId
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.model.Plane
+import com.copydeep.deepkey.keyboard.style.KeyboardStyles
+import com.copydeep.deepkey.packs.enqwerty.EnQwertyPack
+import com.copydeep.deepkey.packs.zhqwerty.ZhQwertyPack
+
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -78,9 +85,9 @@ class KeyboardGeometrySnapshotTest {
             appendLine("[metrics ${scenario.name}]")
             appendMetrics(metrics)
             for (plane in Plane.entries) {
-                for (mode in listOf(InputMode.ENGLISH, InputMode.CHINESE_PINYIN)) {
-                    appendLine("[keys ${scenario.name} ${plane.name} ${mode.name}]")
-                    appendKeys(metrics, plane, mode, scenario.landscape)
+                for ((label, packId) in listOf("ENGLISH" to KeyboardPackId.EN_QWERTY, "CHINESE_PINYIN" to KeyboardPackId.ZH_QWERTY)) {
+                    appendLine("[keys ${scenario.name} ${plane.name} $label]")
+                    appendKeys(metrics, plane, packId, scenario.landscape)
                 }
             }
         }
@@ -195,10 +202,21 @@ class KeyboardGeometrySnapshotTest {
     private fun StringBuilder.appendKeys(
         metrics: KeyboardMetrics,
         plane: Plane,
-        mode: InputMode,
+        packId: KeyboardPackId,
         landscape: Boolean,
     ) {
-        for (row in KeyboardLayout.rows(plane, mode, landscape)) {
+        val pageId = when (plane) {
+            Plane.LETTERS -> KeyPageId.LETTERS
+            Plane.NUMBERS -> KeyPageId.NUMBERS
+            Plane.SYMBOLS -> KeyPageId.SYMBOLS
+        }
+        val spec = KeyboardStyles.forLandscape(landscape).layout
+        val rows = if (packId == KeyboardPackId.EN_QWERTY) {
+            EnQwertyPack.rows(pageId, spec)
+        } else {
+            ZhQwertyPack.rows(pageId, spec)
+        }
+        for (row in rows) {
             for (key in row) {
                 val left = metrics.contentLeftPx + key.xRef * metrics.scaleX
                 val right = metrics.contentLeftPx +

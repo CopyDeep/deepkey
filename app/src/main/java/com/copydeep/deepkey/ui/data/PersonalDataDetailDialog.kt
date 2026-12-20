@@ -182,7 +182,7 @@ internal object PersonalDataDetailDialog {
         onClear: () -> Unit,
     ): Dialog {
         val items = summary.emoji
-        val totalTaps = items.sumOf { it.second }
+        val totalTaps = items.sumOf { it.second.toLong() }
         return showDetailCard(
             context = context,
             titleRes = R.string.data_emoji_title,
@@ -229,7 +229,7 @@ internal object PersonalDataDetailDialog {
         onClear: () -> Unit,
     ): Dialog {
         val items = summary.kaomoji
-        val totalTaps = items.sumOf { it.second }
+        val totalTaps = items.sumOf { it.second.toLong() }
         return showDetailCard(
             context = context,
             titleRes = R.string.data_kaomoji_title,
@@ -349,7 +349,11 @@ internal object PersonalDataDetailDialog {
         if (clearLabelRes != null) {
             footer.visibility = View.VISIBLE
             clearButton.setText(clearLabelRes)
+            var clearClicked = false
             clearButton.setOnClickListener {
+                if (clearClicked) return@setOnClickListener
+                clearClicked = true
+                clearButton.isEnabled = false
                 dialog.dismiss()
                 onClearClicked()
             }

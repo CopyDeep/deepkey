@@ -8,10 +8,10 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
+import android.view.View
 import androidx.annotation.StringRes
 import androidx.core.content.edit
 import com.copydeep.deepkey.R
-import com.copydeep.deepkey.SetupActivity
 import java.util.Locale
 
 /** Supported app UI display language modes. */
@@ -63,6 +63,8 @@ internal object AppLanguageManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val localeManager = context.getSystemService(LocaleManager::class.java)
             if (localeManager != null) {
+                val migrated = migrateLegacyPreferenceIfNeeded(context, localeManager)
+                if (migrated != null) return migrated
                 val locales = localeManager.applicationLocales
                 return if (locales.isEmpty) {
                     AppLanguage.FOLLOW_SYSTEM
@@ -86,6 +88,7 @@ internal object AppLanguageManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val localeManager = activity.getSystemService(LocaleManager::class.java)
             if (localeManager != null) {
+                clearLegacyPreference(activity)
                 localeManager.applicationLocales = toLocaleList(language)
                 onApplied?.invoke()
                 return
@@ -118,15 +121,42 @@ internal object AppLanguageManager {
     }
 
     internal fun readPreference(context: Context): AppLanguage {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return AppLanguage.fromTag(prefs.getString(KEY_APP_LANGUAGE, null))
     }
 
     internal fun writePreference(context: Context, language: AppLanguage) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit {
             val tag = language.tag
             if (tag == null) remove(KEY_APP_LANGUAGE) else putString(KEY_APP_LANGUAGE, tag)
+        }
+    }
+
+    private fun migrateLegacyPreferenceIfNeeded(
+        context: Context,
+        localeManager: LocaleManager,
+    ): AppLanguage? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val prefs = (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_APP_LANGUAGE)) return null
+        val legacy = AppLanguage.fromTag(prefs.getString(KEY_APP_LANGUAGE, null))
+        prefs.edit { remove(KEY_APP_LANGUAGE) }
+        if (legacy == AppLanguage.FOLLOW_SYSTEM || !localeManager.applicationLocales.isEmpty) {
+            return null
+        }
+        localeManager.applicationLocales = toLocaleList(legacy)
+        return legacy
+    }
+
+    private fun clearLegacyPreference(context: Context) {
+        val prefs = (context.applicationContext ?: context)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_APP_LANGUAGE)) {
+            prefs.edit { remove(KEY_APP_LANGUAGE) }
         }
     }
 }
@@ -188,9 +218,21 @@ abstract class AppLocaleActivity : Activity() {
         if (!canShowDialog) return
         dismissManagedDialog()
         val dialog = createAndShow()
+        if (!dialog.isShowing) return
         activeDialog = dialog
-        dialog.setOnDismissListener {
-            if (activeDialog === dialog) activeDialog = null
+        // Observe decorView detachment instead of calling dialog.setOnDismissListener,
+        // so any OnDismissListener installed by the dialog creator is never overwritten.
+        val decorView = dialog.window?.decorView
+        if (decorView != null) {
+            decorView.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+                    override fun onViewDetachedFromWindow(v: View) {
+                        v.removeOnAttachStateChangeListener(this)
+                        if (activeDialog === dialog) activeDialog = null
+                    }
+                },
+            )
         }
     }
 

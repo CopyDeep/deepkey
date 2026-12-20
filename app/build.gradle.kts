@@ -128,6 +128,12 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-contract"))
+    implementation(project(":engine"))
+    implementation(project(":keyboard-host"))
+    implementation(project(":packs:en-qwerty"))
+    implementation(project(":packs:zh-qwerty"))
+    implementation(project(":packs:zh-t9"))
     implementation(libs.androidx.core.ktx)
 
     testImplementation(libs.junit)

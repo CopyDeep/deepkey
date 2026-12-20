@@ -2,7 +2,6 @@ package com.copydeep.deepkey.ui.chrome
 
 import android.content.Context
 import android.view.ViewGroup
-import com.copydeep.deepkey.ui.data.PersonalDataDetailDialog
 import kotlin.math.max
 
 /**

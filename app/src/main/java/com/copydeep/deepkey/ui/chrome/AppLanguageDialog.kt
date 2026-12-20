@@ -10,12 +10,6 @@ import com.copydeep.deepkey.R
  */
 internal object AppLanguageDialog {
 
-    private val OPTIONS = listOf(
-        AppLanguage.FOLLOW_SYSTEM,
-        AppLanguage.CHINESE,
-        AppLanguage.ENGLISH,
-    )
-
     fun show(
         activity: Activity,
         onLanguageApplied: (() -> Unit)? = null,
@@ -26,7 +20,7 @@ internal object AppLanguageDialog {
             titleRes = R.string.app_language_dialog_title,
             subtitleRes = R.string.app_language_dialog_subtitle,
             mode = IosOptionSheetDialog.SelectionMode.SINGLE,
-            options = OPTIONS.map { option ->
+            options = AppLanguage.entries.map { option ->
                 IosOptionSheetDialog.OptionSpec(
                     titleRes = option.titleRes,
                     isChecked = { option == current },

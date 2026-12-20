@@ -1,10 +1,10 @@
 package com.copydeep.deepkey.ui.data
 
 import android.content.Context
-import com.copydeep.deepkey.PersonalDataActivity
 import com.copydeep.deepkey.R
 import com.copydeep.deepkey.ime.UserDataSummary
-import com.copydeep.deepkey.ime.clipboard.ClipboardEntry
+import com.copydeep.deepkey.core.model.ClipboardEntry
+import com.copydeep.deepkey.core.text.GraphemeText
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -17,10 +17,15 @@ import java.util.Locale
  */
 internal object PersonalDataFormatter {
 
-    fun formatBytes(bytes: Long): String = when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-        else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+    fun formatBytes(bytes: Long): String {
+        val safeBytes = bytes.coerceAtLeast(0L)
+        if (safeBytes < 1024L) return "$safeBytes B"
+        val kbTenths = (safeBytes * 10L + 512L) / 1024L
+        return if (kbTenths < 10_240L) {
+            String.format(Locale.US, "%.1f KB", kbTenths / 10.0)
+        } else {
+            String.format(Locale.US, "%.2f MB", safeBytes / (1024.0 * 1024.0))
+        }
     }
 
     fun englishSummary(context: Context, snapshot: EnglishHistorySnapshot): String {
@@ -146,10 +151,11 @@ internal object PersonalDataFormatter {
     }
 
     fun clipboardMeta(context: Context, entry: ClipboardEntry): String {
+        val charCount = GraphemeText.clusterCount(entry.text)
         val charCountText = context.resources.getQuantityString(
             R.plurals.data_clipboard_char_count,
-            entry.text.length,
-            entry.text.length,
+            charCount,
+            charCount,
         )
         val timeText = formatTimestamp(context, entry.timestamp)
         return if (timeText.isEmpty()) {

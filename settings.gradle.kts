@@ -15,4 +15,12 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "DeepKey"
-include(":app")
+include(
+    ":core-contract",
+    ":engine",
+    ":keyboard-host",
+    ":packs:en-qwerty",
+    ":packs:zh-qwerty",
+    ":packs:zh-t9",
+    ":app",
+)

@@ -1,8 +1,8 @@
 [versions]
 # Single source of truth for app identity, Android SDK, and JVM targets.
-# Referenced by app/build.gradle.kts, tools/build-apk.sh, and tools/rime/build-android.sh.
-appVersionCode = "11"
-appVersionName = "1.3.2"
+# Referenced by app/build.gradle.kts, tools/build_apk.py, and tools/rime/build_android.py.
+appVersionCode = "12"
+appVersionName = "1.4.0"
 compileSdk = "37"
 targetSdk = "36"
 minSdk = "28"
@@ -10,6 +10,7 @@ buildTools = "36.0.0"
 jvmTarget = "17"
 
 agp = "9.5.3"
+kotlin = "2.2.10"
 androidxCore = "1.19.1"
 junit = "4.13.2"
 androidxTestExt = "1.3.0"
@@ -25,3 +26,5 @@ androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core",
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

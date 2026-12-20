@@ -3,6 +3,8 @@ package com.copydeep.deepkey
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -11,14 +13,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.chinese.T9PunctSet
 import com.copydeep.deepkey.ime.chinese.T9PunctuationCycler
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.spi.GlobalImeEvent
+import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.gesture.PlaneSwitchController
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
-import com.copydeep.deepkey.keyboard.t9.T9CrossPopupSelection
-import com.copydeep.deepkey.keyboard.t9.T9FlickSpec
-import com.copydeep.deepkey.keyboard.t9.T9Page
-import com.copydeep.deepkey.keyboard.t9.T9Rect
+import com.copydeep.deepkey.packs.zht9.T9CrossPopupSelection
+import com.copydeep.deepkey.packs.zht9.T9FlickSpec
+import com.copydeep.deepkey.packs.zht9.T9Metrics
+import com.copydeep.deepkey.core.model.T9Page
+import com.copydeep.deepkey.packs.zht9.T9Rect
+import com.copydeep.deepkey.packs.zht9.ZhT9Event
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +74,7 @@ class T9LandscapeTouchTest {
     private var cycleCount = 0
     private var languageSwitchCount = 0
     private lateinit var punctCycler: T9PunctuationCycler
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var punctTimeout: Runnable? = null
 
     @Before
@@ -85,7 +92,7 @@ class T9LandscapeTouchTest {
         languageSwitchCount = 0
 
         onMain {
-            view = KeyboardView(context)
+            view = createTestKeyboardView(context)
             punctCycler = T9PunctuationCycler(
                 host = object : T9PunctuationCycler.Host {
                     override fun scheduleTimeout(delayMs: Long, action: () -> Unit) {
@@ -95,10 +102,10 @@ class T9LandscapeTouchTest {
                             action()
                         }
                         punctTimeout = r
-                        view.handler.postDelayed(r, delayMs)
+                        mainHandler.postDelayed(r, delayMs)
                     }
                     override fun cancelTimeout() {
-                        punctTimeout?.let(view.handler::removeCallbacks)
+                        punctTimeout?.let(mainHandler::removeCallbacks)
                         punctTimeout = null
                     }
                     override fun setComposingPunctuation(text: String) {
@@ -120,60 +127,55 @@ class T9LandscapeTouchTest {
                 timeoutMs = 850L,
             )
             view.listener = object : KeyboardView.Listener {
-                override fun onChar(text: String) {
-                    punctCycler.confirm()
-                    chars += text
+                override fun onPackEvent(event: PackKeyEvent): Boolean {
+                    when (event) {
+                        is PackKeyEvent.CharTap -> {
+                            punctCycler.confirm()
+                            chars += event.text
+                        }
+                        is PackKeyEvent.Delete -> return true
+                        PackKeyEvent.Space,
+                        PackKeyEvent.Return,
+                        -> punctCycler.confirm()
+                        is PackKeyEvent.MoveCursor -> cursorMoves += event.direction
+                        is PackKeyEvent.CandidateSelected -> selectedCandidates += event.index
+                        is PackKeyEvent.PredictionSelected -> selectedPredictions += event.text
+                        PackKeyEvent.KaomojiOpen -> {
+                            view.setKaomojiCandidates(listOf("^_^", "T_T", "(・∀・)", "QAQ", "o(≧v≦)o", "(╯°□°)╯"))
+                        }
+                        is PackKeyEvent.KaomojiSelected -> {
+                            selectedKaomoji += event.text
+                            view.exitKaomoji(notify = false)
+                        }
+                        is PackKeyEvent.Custom -> when (val payload = event.payload) {
+                            is ZhT9Event.Token -> {
+                                punctCycler.confirm()
+                                t9Tokens += payload.token
+                            }
+                            is ZhT9Event.PinyinSelected -> selectedPinyins += payload.index
+                            ZhT9Event.PinyinCycle -> cycleCount++
+                            is ZhT9Event.PunctuationTap -> {
+                                val set = T9PunctSet.forKeyId(payload.keyId) ?: return false
+                                punctCycler.tap(set)
+                            }
+                            is ZhT9Event.PunctuationCandidateSelected -> {
+                                punctCycler.selectCandidate(payload.text)
+                            }
+                            ZhT9Event.PunctuationConfirm -> punctCycler.confirm()
+                            is ZhT9Event.PunctuationPanelExpandedChanged -> Unit
+                        }
+                        else -> return false
+                    }
+                    return true
                 }
-                override fun onDelete(): Boolean = true
-                override fun onSpace() {
-                    punctCycler.confirm()
-                }
-                override fun onReturn() {
-                    punctCycler.confirm()
-                }
-                override fun onLanguageSwitch() {
-                    languageSwitchCount++
-                }
-                override fun onMoveCursor(direction: Int) {
-                    cursorMoves += direction
-                }
-                override fun onSuggestion(index: Int) {}
-                override fun onCandidate(index: Int) {
-                    selectedCandidates += index
-                }
-                override fun onChinesePredictionSelected(text: String) {
-                    selectedPredictions += text
-                }
-                override fun onKaomoji() {
-                    view.setKaomojiCandidates(listOf("^_^", "T_T", "(・∀・)", "QAQ", "o(≧v≦)o", "(╯°□°)╯"))
-                }
-                override fun onKaomojiSelected(text: String) {
-                    selectedKaomoji += text
-                    view.exitKaomoji(notify = false)
-                }
-                override fun onShiftStateChanged() {}
-                override fun onT9Token(token: Char) {
-                    punctCycler.confirm()
-                    t9Tokens += token
-                }
-                override fun onChinesePinyinSelected(index: Int) {
-                    selectedPinyins += index
-                }
-                override fun onChinesePinyinCycle() {
-                    cycleCount++
-                }
-                override fun onT9PunctuationTap(keyId: String) {
-                    val set = T9PunctSet.forKeyId(keyId) ?: return
-                    punctCycler.tap(set)
-                }
-                override fun onT9PunctuationCandidateSelected(text: String) {
-                    punctCycler.selectCandidate(text)
-                }
-                override fun onT9PunctuationConfirm() {
-                    punctCycler.confirm()
+
+                override fun onGlobalEvent(event: GlobalImeEvent) {
+                    if (event == GlobalImeEvent.SwitchNextKeyboard) {
+                        languageSwitchCount++
+                    }
                 }
             }
-            view.setInputMode(InputMode.CHINESE_T9)
+            view.setPack(KeyboardPackId.ZH_T9)
             view.onEditorInfo(EditorInfo())
             view.setSuggestionBarVisible(true)
             view.setEnvironmentOverrideForTest(landscapeEnv)
@@ -414,7 +416,7 @@ class T9LandscapeTouchTest {
         val t0 = SystemClock.uptimeMillis()
         dispatchTouch(t0, t0, MotionEvent.ACTION_DOWN, gapX, punctRect.centerY())
         dispatchTouch(t0, t0 + 16L, MotionEvent.ACTION_MOVE, gapX + 1f, punctRect.centerY() + 1f)
-        assertNull("jitter in panel-adjacent gap must not trigger flick bubble", onMain { view.t9Gesture.flickBubbleState })
+        assertNull("jitter in panel-adjacent gap must not trigger flick bubble", onMain { view.t9FlickBubbleOptionForTest() })
         dispatchTouch(t0, t0 + 35L, MotionEvent.ACTION_UP, gapX + 1f, punctRect.centerY() + 1f)
         assertEquals(listOf("set:，"), punctEvents)
 
@@ -432,7 +434,7 @@ class T9LandscapeTouchTest {
         val t1 = SystemClock.uptimeMillis()
         dispatchTouch(t1, t1, MotionEvent.ACTION_DOWN, pGapX, abc.centerY())
         dispatchTouch(t1, t1 + 16L, MotionEvent.ACTION_MOVE, pGapX + 0.8f, abc.centerY() + 1f)
-        assertNull("jitter inside portrait T9 gap must not trigger flick", onMain { view.t9Gesture.flickBubbleState })
+        assertNull("jitter inside portrait T9 gap must not trigger flick", onMain { view.t9FlickBubbleOptionForTest() })
         dispatchTouch(t1, t1 + 35L, MotionEvent.ACTION_UP, pGapX + 0.8f, abc.centerY() + 1f)
         assertEquals(listOf('2'), t9Tokens)
 
@@ -440,7 +442,7 @@ class T9LandscapeTouchTest {
         assertFindKeyImpliesHitBounds(pt9)
     }
 
-    private fun assertFindKeyImpliesHitBounds(t9: com.copydeep.deepkey.keyboard.t9.T9Metrics) {
+    private fun assertFindKeyImpliesHitBounds(t9: T9Metrics) {
         val contentRight = t9.contentLeftPx + t9.contentWidthPx
         val step = 12f
         var y = t9.keyAreaTopPx

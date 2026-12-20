@@ -5,17 +5,18 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.clipboard.ClipboardTab
-import com.copydeep.deepkey.ime.emoji.EmojiCategory
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.ClipboardTab
+import com.copydeep.deepkey.core.model.EmojiCategory
+import com.copydeep.deepkey.core.model.KeyPageId
+import com.copydeep.deepkey.core.model.KeyboardPackId
 import com.copydeep.deepkey.keyboard.KeyboardPage
 import com.copydeep.deepkey.keyboard.KeyboardUiState
 import com.copydeep.deepkey.keyboard.KeyboardView
-import com.copydeep.deepkey.keyboard.Plane
+import com.copydeep.deepkey.core.model.Plane
 import com.copydeep.deepkey.keyboard.emoji.EmojiPageController
-import com.copydeep.deepkey.keyboard.gesture.ShiftState
+import com.copydeep.deepkey.core.model.ShiftState
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
-import com.copydeep.deepkey.keyboard.t9.T9Page
+import com.copydeep.deepkey.core.model.T9Page
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,7 +37,7 @@ class KeyboardUiStateTest {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         width = context.resources.displayMetrics.widthPixels
         onMain {
-            view = KeyboardView(context)
+            view = createTestKeyboardView(context)
             view.onEditorInfo(editorInfo())
             measure()
         }
@@ -198,7 +199,7 @@ class KeyboardUiStateTest {
     @Test
     fun closingFullPageInT9RestoresSourceT9PageAcrossRotation() {
         onMain {
-            view.setInputMode(InputMode.CHINESE_T9)
+            view.setPack(KeyboardPackId.ZH_T9)
             view.onEditorInfo(editorInfo())
             view.setSuggestionBarVisible(true)
             measure()
@@ -212,7 +213,7 @@ class KeyboardUiStateTest {
             view.snapshotUiState()
         }
         assertEquals(KeyboardPage.EMOJI, emojiState.page)
-        assertEquals(T9Page.NUMBERS_MORE, emojiState.t9Page)
+        assertEquals(KeyPageId.NUMBERS_MORE, emojiState.pageId)
 
         onMain {
             view.onEditorInfo(editorInfo())
@@ -240,7 +241,7 @@ class KeyboardUiStateTest {
         val landscapeEnv = KeyboardEnvironment.synthetic(2800, 3.5f, 2800, 1272, landscape = true)
 
         onMain {
-            view.setInputMode(InputMode.CHINESE_T9)
+            view.setPack(KeyboardPackId.ZH_T9)
             view.onEditorInfo(editorInfo())
             view.setSuggestionBarVisible(true)
             view.setEnvironmentOverrideForTest(portraitEnv)

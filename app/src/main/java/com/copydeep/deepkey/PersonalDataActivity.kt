@@ -1,6 +1,7 @@
 package com.copydeep.deepkey
 
 import android.app.Dialog
+import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
@@ -28,7 +29,27 @@ class PersonalDataActivity : AppLocaleActivity() {
     private lateinit var dataClipboardValue: TextView
     private lateinit var dataClearAllRow: TextView
     private var dialogRequestSeq = 0
-    private var clearInFlight = false
+    private var inspectRequestSeq = 0
+    private var lastHasAnyData = false
+
+    private val clearListener = object : UserDataManager.ClearListener {
+        override fun onClearStateChanged(inFlight: Boolean) {
+            if (isDestroyed || isFinishing) return
+            dataClearAllRow.isEnabled = !inFlight && lastHasAnyData
+        }
+
+        override fun onClearFinished(kind: UserDataManager.ClearKind, ok: Boolean) {
+            if (isDestroyed || isFinishing) return
+            refreshPersonalDataUi()
+            val successRes = if (kind == UserDataManager.ClearKind.ALL) {
+                R.string.data_clear_all_done
+            } else {
+                R.string.data_dialog_cleared
+            }
+            val toastRes = if (ok) successRes else R.string.data_dialog_clear_failed
+            Toast.makeText(this@PersonalDataActivity, toastRes, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,9 +64,20 @@ class PersonalDataActivity : AppLocaleActivity() {
         bindViews()
     }
 
+    override fun onStart() {
+        super.onStart()
+        UserDataManager.addClearListener(clearListener)
+    }
+
+    override fun onStop() {
+        UserDataManager.removeClearListener(clearListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (isRecreatingForLocale) return
+        dataClearAllRow.isEnabled = !UserDataManager.isClearInFlight && lastHasAnyData
         refreshPersonalDataUi()
     }
 
@@ -100,10 +132,12 @@ class PersonalDataActivity : AppLocaleActivity() {
         )
 
         dataClearAllRow.setOnClickListener {
-            if (clearInFlight) return@setOnClickListener
+            if (UserDataManager.isClearInFlight) return@setOnClickListener
             val requestId = ++dialogRequestSeq
             refreshPersonalDataUi { summary ->
-                if (clearInFlight || requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
+                if (UserDataManager.isClearInFlight || requestId != dialogRequestSeq || !canShowDialog) {
+                    return@refreshPersonalDataUi
+                }
                 if (!summary.hasAnyData) return@refreshPersonalDataUi
                 showManagedDialog {
                     IosScreenChrome.showIosConfirmDialog(
@@ -111,12 +145,8 @@ class PersonalDataActivity : AppLocaleActivity() {
                         titleRes = R.string.data_clear_all_title,
                         messageRes = R.string.data_clear_all_confirm,
                     ) {
-                        if (clearInFlight) return@showIosConfirmDialog
-                        clearInFlight = true
-                        dataClearAllRow.isEnabled = false
-                        UserDataManager.clearAll(this) { ok ->
-                            onClearComplete(ok, R.string.data_clear_all_done)
-                        }
+                        if (UserDataManager.isClearInFlight) return@showIosConfirmDialog
+                        UserDataManager.clearAll(applicationContext) {}
                     }
                 }
             }
@@ -128,13 +158,15 @@ class PersonalDataActivity : AppLocaleActivity() {
         showDetail: (PersonalDataActivity, UserDataSummary, () -> Unit) -> Dialog,
         @StringRes clearTitleRes: Int,
         @StringRes clearMessageRes: Int,
-        clearAction: (PersonalDataActivity, (Boolean) -> Unit) -> Unit,
+        clearAction: (Context, (Boolean) -> Unit) -> Unit,
     ) {
         findViewById<View>(rowId).setOnClickListener {
-            if (clearInFlight) return@setOnClickListener
+            if (UserDataManager.isClearInFlight) return@setOnClickListener
             val requestId = ++dialogRequestSeq
             refreshPersonalDataUi { summary ->
-                if (clearInFlight || requestId != dialogRequestSeq || !canShowDialog) return@refreshPersonalDataUi
+                if (UserDataManager.isClearInFlight || requestId != dialogRequestSeq || !canShowDialog) {
+                    return@refreshPersonalDataUi
+                }
                 showManagedDialog {
                     showDetail(this, summary) {
                         showManagedDialog {
@@ -143,12 +175,8 @@ class PersonalDataActivity : AppLocaleActivity() {
                                 titleRes = clearTitleRes,
                                 messageRes = clearMessageRes,
                             ) {
-                                if (clearInFlight) return@showIosConfirmDialog
-                                clearInFlight = true
-                                dataClearAllRow.isEnabled = false
-                                clearAction(this) { ok ->
-                                    onClearComplete(ok, R.string.data_dialog_cleared)
-                                }
+                                if (UserDataManager.isClearInFlight) return@showIosConfirmDialog
+                                clearAction(applicationContext) {}
                             }
                         }
                     }
@@ -157,28 +185,22 @@ class PersonalDataActivity : AppLocaleActivity() {
         }
     }
 
-    private fun onClearComplete(ok: Boolean, successToastRes: Int) {
-        clearInFlight = false
-        if (isDestroyed || isFinishing) return
-        refreshPersonalDataUi()
-        val toastRes = if (ok) successToastRes else R.string.data_dialog_clear_failed
-        Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
-    }
-
     private fun refreshPersonalDataUi(onReady: ((UserDataSummary) -> Unit)? = null) {
+        val seq = ++inspectRequestSeq
         UserDataManager.inspectAsync(this) { summary ->
-            if (isDestroyed || isFinishing) return@inspectAsync
+            if (isDestroyed || isFinishing || seq != inspectRequestSeq) return@inspectAsync
             renderPersonalDataSummary(summary)
             onReady?.invoke(summary)
         }
     }
 
     private fun renderPersonalDataSummary(summary: UserDataSummary) {
+        lastHasAnyData = summary.hasAnyData
         dataEnglishValue.text = PersonalDataFormatter.englishSummary(this, summary.english)
         dataChineseValue.text = PersonalDataFormatter.chineseSummary(this, summary)
         dataEmojiValue.text = PersonalDataFormatter.emojiSummary(this, summary.emoji.size)
         dataKaomojiValue.text = PersonalDataFormatter.kaomojiSummary(this, summary.kaomoji.size)
         dataClipboardValue.text = PersonalDataFormatter.clipboardSummary(this, summary.clipboard)
-        dataClearAllRow.isEnabled = !clearInFlight && summary.hasAnyData
+        dataClearAllRow.isEnabled = !UserDataManager.isClearInFlight && summary.hasAnyData
     }
 }

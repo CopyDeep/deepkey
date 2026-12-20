@@ -1,53 +1,77 @@
 package com.copydeep.deepkey.ime
 
 import android.content.SharedPreferences
-import android.view.inputmethod.EditorInfo
-import com.copydeep.deepkey.keyboard.InputMode
+import com.copydeep.deepkey.core.model.KeyboardCapabilities
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.model.KeyboardPackRegistry
+import com.copydeep.deepkey.core.model.KeyboardSelectionConfig
+import com.copydeep.deepkey.core.model.KeyboardSelectionPolicy
+import com.copydeep.deepkey.core.model.StandardDualLayoutPolicy
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 
 /**
- * Owns the active [KeyboardSettings], resolved [InputMode], SharedPreferences
- * observation, language-switch cycling, and temporary English QWERTY fallback
- * resolved from [EditorFieldProfile].
+ * Owns the active [KeyboardSettings], generalized [KeyboardSelectionConfig]
+ * backed by [KeyboardPackRegistry] + [KeyboardSelectionPolicy], SharedPreferences
+ * observation, Globe-key cycling, and capability-driven temporary ASCII-safe
+ * fallback resolved from [EditorFieldProfile].
  */
 internal class InputModeManager internal constructor(
     private val loadSettings: () -> KeyboardSettings,
     private val registerSettingsListener: (SharedPreferences.OnSharedPreferenceChangeListener) -> Unit,
     private val unregisterSettingsListener: (SharedPreferences.OnSharedPreferenceChangeListener) -> Unit,
-    private val loadInputMode: () -> InputMode,
-    private val saveInputMode: (InputMode) -> Unit,
+    private val loadActivePackId: () -> KeyboardPackId,
+    private val saveActivePackId: (KeyboardPackId) -> Unit,
     private val host: Host,
+    private val registry: KeyboardPackRegistry = DefaultKeyboardPacks.coreRegistry,
+    private val policy: KeyboardSelectionPolicy = StandardDualLayoutPolicy,
+    private val enabledPacksProvider: ((KeyboardSettings) -> List<KeyboardPackId>)? = null,
 ) {
     constructor(
         settingsStore: KeyboardSettingsStore,
         inputModeStore: InputModeStore,
         host: Host,
+        registry: KeyboardPackRegistry = DefaultKeyboardPacks.coreRegistry,
+        policy: KeyboardSelectionPolicy = StandardDualLayoutPolicy,
     ) : this(
         loadSettings = settingsStore::load,
         registerSettingsListener = settingsStore::registerListener,
         unregisterSettingsListener = settingsStore::unregisterListener,
-        loadInputMode = inputModeStore::load,
-        saveInputMode = inputModeStore::save,
+        loadActivePackId = inputModeStore::load,
+        saveActivePackId = inputModeStore::save,
         host = host,
+        registry = registry,
+        policy = policy,
     )
 
     interface Host {
-        fun currentEditorInfo(): EditorInfo?
+        fun currentEditorContext(): EditorContext?
         fun applySettingsToView(settings: KeyboardSettings)
         fun onChineseEnabledTurnedOn()
-        fun onModeResolvedSilently(mode: InputMode)
-        fun onBeforeModeSwitch()
-        fun onAfterModeSwitch(mode: InputMode, refreshSuggestions: Boolean = true)
+        fun onPackResolvedSilently(packId: KeyboardPackId)
+        fun onBeforePackSwitch()
+        fun onAfterPackSwitch(packId: KeyboardPackId, refreshSuggestions: Boolean = true)
     }
 
     var currentSettings: KeyboardSettings = KeyboardSettings.Default
         private set
 
-    var inputMode: InputMode = InputMode.ENGLISH
+    var selection: KeyboardSelectionConfig = registry.normalize(
+        KeyboardSelectionConfig(
+            enabledPackIds = listOf(registry.fallbackSafePackId()),
+            activePackId = registry.fallbackSafePackId(),
+        ),
+        policy,
+    )
         private set
 
-    /** Saved Chinese mode while temporarily showing English QWERTY for the current field. */
-    private var modeBeforeFallback: InputMode? = null
+    val activePackId: KeyboardPackId
+        get() = selection.activePackId
+
+    val activeCapabilities: KeyboardCapabilities
+        get() = capabilitiesOf(activePackId)
+
+    /** Saved pack while temporarily showing an ASCII-safe fallback pack for the current field. */
+    private var packBeforeFallback: KeyboardPackId? = null
 
     /** Field where the user explicitly tapped Globe to override an [EditorFieldProfile.EnglishFallback.SOFT] fallback. */
     private var softOverrideFieldKey: EditorFieldKey? = null
@@ -78,48 +102,49 @@ internal class InputModeManager internal constructor(
     }
 
     /**
-     * Syncs settings and mode when (re)creating the input view (including across
-     * orientation changes). Preserves an active fallback or already-resolved
-     * in-memory mode instead of overwriting it with stale persisted storage, and
-     * applies field fallback upfront when [Host.currentEditorInfo] is already known.
+     * Syncs settings and active pack when (re)creating the input view
+     * (including across orientation changes). Preserves an active fallback or
+     * already-resolved in-memory pack instead of overwriting it with stale
+     * persisted storage, and applies field fallback upfront when
+     * [Host.currentEditorContext] is already known.
      */
     fun syncForViewCreation() {
+        val fallbackSafeId = registry.fallbackSafePackId()
         if (!initializedFromStore) {
             syncFromStore(persistResolved = true, refreshView = false)
         } else {
             val newSettings = loadSettings()
             currentSettings = newSettings
-            if (reconcileFallbackMode(newSettings, persist = true)) {
-                inputMode = InputMode.ENGLISH
-                host.onModeResolvedSilently(inputMode)
+            val enabled = normalizedEnabledPacks(newSettings)
+            if (reconcileFallbackPack(enabled, persist = true)) {
+                selection = KeyboardSelectionConfig(enabled, fallbackSafeId)
+                host.onPackResolvedSilently(activePackId)
                 return
             }
-            val resolved = newSettings.resolveInputMode(inputMode)
-            if (resolved != inputMode) {
-                saveInputMode(resolved)
-                inputMode = resolved
+            val resolved = resolvePackForEnabled(activePackId, enabled)
+            if (resolved != activePackId) {
+                persistPack(resolved)
             }
+            selection = KeyboardSelectionConfig(enabled, resolved)
         }
-        val info = host.currentEditorInfo()
-        if (info != null && modeBeforeFallback == null) {
-            val fieldKey = EditorFieldKey.from(info)
-            val fallback = EditorFieldProfile.from(info).englishFallback(inputMode)
+        val context = host.currentEditorContext()
+        if (context != null && packBeforeFallback == null) {
+            val fallback = fallbackForPack(context.profile, activePackId)
             val shouldFallback = fallback == EditorFieldProfile.EnglishFallback.HARD ||
-                (fallback == EditorFieldProfile.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
+                (fallback == EditorFieldProfile.EnglishFallback.SOFT && softOverrideFieldKey != context.fieldKey)
             if (shouldFallback) {
-                modeBeforeFallback = inputMode
-                inputMode = InputMode.ENGLISH
+                packBeforeFallback = activePackId
+                selection = selection.copy(activePackId = fallbackSafeId)
             }
         }
-        host.onModeResolvedSilently(inputMode)
+        host.onPackResolvedSilently(activePackId)
     }
 
     fun onLanguageSwitch() {
-        val info = host.currentEditorInfo()
+        val context = host.currentEditorContext()
         onLanguageSwitch(
-            inputType = info?.inputType,
-            imeOptions = info?.imeOptions ?: 0,
-            fieldKey = info?.let(EditorFieldKey::from),
+            profile = context?.profile,
+            fieldKey = context?.fieldKey,
         )
     }
 
@@ -128,42 +153,52 @@ internal class InputModeManager internal constructor(
         imeOptions: Int = 0,
         fieldKey: EditorFieldKey? = null,
     ) {
-        val next = currentSettings.toggledInputMode(inputMode) ?: return
-        val fallback = if (inputType != null) {
-            EditorFieldProfile.from(inputType, imeOptions).englishFallback(next)
-        } else {
-            EditorFieldProfile.EnglishFallback.NONE
+        onLanguageSwitch(
+            profile = inputType?.let { EditorFieldProfile.from(it, imeOptions) },
+            fieldKey = fieldKey,
+        )
+    }
+
+    private fun onLanguageSwitch(
+        profile: EditorFieldProfile?,
+        fieldKey: EditorFieldKey?,
+    ) {
+        if (!selection.canCycle) return
+        var candidateConfig = selection
+        var chosenPack: KeyboardPackId? = null
+        var chosenFallback = EditorFieldProfile.EnglishFallback.NONE
+        for (i in 0 until selection.enabledPackIds.size - 1) {
+            val next = candidateConfig.nextPackId() ?: break
+            val fallback = if (profile != null) {
+                fallbackForPack(profile, next)
+            } else {
+                EditorFieldProfile.EnglishFallback.NONE
+            }
+            if (fallback != EditorFieldProfile.EnglishFallback.HARD) {
+                chosenPack = next
+                chosenFallback = fallback
+                break
+            }
+            candidateConfig = candidateConfig.copy(activePackId = next)
         }
-        if (fallback == EditorFieldProfile.EnglishFallback.HARD) {
-            // Field disallows Chinese for [next]; stay on English QWERTY
-            // without dropping the saved return mode.
-            return
-        }
-        softOverrideFieldKey = if (fallback == EditorFieldProfile.EnglishFallback.SOFT && fieldKey != null) {
+        val nextPack = chosenPack ?: return
+        softOverrideFieldKey = if (chosenFallback == EditorFieldProfile.EnglishFallback.SOFT && fieldKey != null) {
             fieldKey
         } else {
             null
         }
-        modeBeforeFallback = null
-        switchInputMode(next, persist = true, refreshSuggestions = true)
+        packBeforeFallback = null
+        switchActivePack(nextPack, persist = true, refreshSuggestions = true)
     }
 
     /**
-     * Synchronizes settings from storage and resolves any temporary English
-     * QWERTY fallback (or restores the saved Chinese mode) for the newly
-     * focused editor in one pass, without firing an intermediate suggestion
-     * refresh before the view applies the new [EditorInfo].
-     *
-     * Preserves the saved mode across consecutive fallback fields (e.g.
-     * email -> password -> numeric) and respects manual Globe overrides on
-     * [EditorFieldProfile.EnglishFallback.SOFT] fields across restarts or
-     * orientation changes of the same field.
+     * Synchronizes settings from storage and resolves any temporary ASCII-safe
+     * fallback (or restores the saved non-ASCII pack) for the newly focused
+     * editor in one pass, without firing an intermediate suggestion refresh
+     * before the view applies the new [EditorContext].
      */
-    fun syncForEditor(
-        info: EditorInfo,
-        fieldKey: EditorFieldKey = EditorFieldKey.from(info),
-    ) {
-        syncForEditor(info.inputType, info.imeOptions, fieldKey)
+    fun syncForEditor(context: EditorContext) {
+        syncForEditor(context.profile, context.fieldKey)
     }
 
     internal fun syncForEditor(
@@ -171,46 +206,58 @@ internal class InputModeManager internal constructor(
         imeOptions: Int,
         fieldKey: EditorFieldKey,
     ) {
-        val previousMode = inputMode
+        syncForEditor(EditorFieldProfile.from(inputType, imeOptions), fieldKey)
+    }
+
+    private fun syncForEditor(
+        profile: EditorFieldProfile,
+        fieldKey: EditorFieldKey,
+    ) {
+        val previousPack = activePackId
         val newSettings = loadSettings()
         currentSettings = newSettings
         host.applySettingsToView(newSettings)
 
-        var targetMode = newSettings.resolveInputMode(inputMode)
-        if (targetMode != inputMode) {
-            saveInputMode(targetMode)
+        val enabled = normalizedEnabledPacks(newSettings)
+        val fallbackSafeId = registry.fallbackSafePackId()
+        var targetPack = resolvePackForEnabled(activePackId, enabled)
+        if (targetPack != activePackId) {
+            persistPack(targetPack)
         }
+        selection = KeyboardSelectionConfig(enabled, activePackId)
 
         if (softOverrideFieldKey != null && softOverrideFieldKey != fieldKey) {
             softOverrideFieldKey = null
         }
 
-        val profile = EditorFieldProfile.from(inputType, imeOptions)
-        val restore = modeBeforeFallback
+        val restore = packBeforeFallback
         if (restore != null) {
-            val resolvedRestore = newSettings.resolveInputMode(restore)
-            val fallbackForRestore = profile.englishFallback(resolvedRestore)
+            val resolvedRestore = resolvePackForEnabled(restore, enabled)
+            val fallbackForRestore = fallbackForPack(profile, resolvedRestore)
             if (fallbackForRestore != EditorFieldProfile.EnglishFallback.NONE) {
-                modeBeforeFallback = resolvedRestore
-                targetMode = InputMode.ENGLISH
+                packBeforeFallback = resolvedRestore
+                targetPack = fallbackSafeId
             } else {
-                modeBeforeFallback = null
-                targetMode = resolvedRestore
+                packBeforeFallback = null
+                targetPack = resolvedRestore
             }
         } else {
-            val fallback = profile.englishFallback(targetMode)
+            val fallback = fallbackForPack(profile, targetPack)
             val shouldFallback = fallback == EditorFieldProfile.EnglishFallback.HARD ||
                 (fallback == EditorFieldProfile.EnglishFallback.SOFT && softOverrideFieldKey != fieldKey)
             if (shouldFallback) {
-                modeBeforeFallback = targetMode
-                targetMode = InputMode.ENGLISH
+                packBeforeFallback = targetPack
+                targetPack = fallbackSafeId
             }
         }
 
-        if (targetMode != previousMode) {
-            switchInputMode(targetMode, persist = false, refreshSuggestions = false)
-        } else if (targetMode.isChinese) {
-            host.onModeResolvedSilently(targetMode)
+        if (targetPack != previousPack) {
+            switchActivePack(targetPack, persist = false, refreshSuggestions = false)
+        } else {
+            selection = KeyboardSelectionConfig(enabled, targetPack)
+            if (capabilitiesOf(targetPack).usesComposingEngine) {
+                host.onPackResolvedSilently(activePackId)
+            }
         }
     }
 
@@ -231,47 +278,98 @@ internal class InputModeManager internal constructor(
         if (refreshView) {
             host.applySettingsToView(newSettings)
         }
-        val baseMode = if (refreshView) inputMode else loadInputMode()
+        val enabled = normalizedEnabledPacks(newSettings)
+        val basePack = if (refreshView) activePackId else loadActivePackId()
         if (!refreshView) initializedFromStore = true
-        val resolved = newSettings.resolveInputMode(baseMode)
+        val resolved = resolvePackForEnabled(basePack, enabled)
         if (refreshView) {
-            reconcileFallbackMode(newSettings, persist = persistResolved)
-            if (resolved != inputMode) {
-                switchInputMode(resolved, persist = true, refreshSuggestions = true)
+            reconcileFallbackPack(enabled, persist = persistResolved)
+            selection = KeyboardSelectionConfig(enabled, activePackId)
+            if (resolved != activePackId) {
+                switchActivePack(resolved, persist = true, refreshSuggestions = true)
             }
         } else {
-            inputMode = resolved
-            host.onModeResolvedSilently(resolved)
-            if (persistResolved && resolved != baseMode) {
-                saveInputMode(resolved)
+            selection = KeyboardSelectionConfig(enabled, resolved)
+            host.onPackResolvedSilently(activePackId)
+            if (persistResolved && resolved != basePack) {
+                persistPack(resolved)
             }
         }
     }
 
-    /** Updates or clears [modeBeforeFallback] against [newSettings]; returns true if fallback was active. */
-    private fun reconcileFallbackMode(newSettings: KeyboardSettings, persist: Boolean): Boolean {
-        val restore = modeBeforeFallback ?: return false
-        val resolvedRestore = newSettings.resolveInputMode(restore)
-        if (!resolvedRestore.isChinese) {
-            modeBeforeFallback = null
-            if (persist) saveInputMode(resolvedRestore)
+    /** Updates or clears [packBeforeFallback] against [enabled]; returns true if fallback was active. */
+    private fun reconcileFallbackPack(enabled: List<KeyboardPackId>, persist: Boolean): Boolean {
+        val restore = packBeforeFallback ?: return false
+        val resolvedRestore = resolvePackForEnabled(restore, enabled)
+        if (capabilitiesOf(resolvedRestore).isAsciiSafe) {
+            packBeforeFallback = null
+            if (persist) persistPack(resolvedRestore)
         } else if (resolvedRestore != restore) {
-            modeBeforeFallback = resolvedRestore
-            if (persist) saveInputMode(resolvedRestore)
+            packBeforeFallback = resolvedRestore
+            if (persist) persistPack(resolvedRestore)
         }
         return true
     }
 
-    private fun switchInputMode(
-        next: InputMode,
+    private fun normalizedEnabledPacks(settings: KeyboardSettings): List<KeyboardPackId> {
+        val provider = enabledPacksProvider
+            ?: return PackSelectionMigration.fromLegacy(
+                chineseLayout = settings.chineseLayout,
+                activePackId = KeyboardPackId.EN_QWERTY,
+                registry = registry,
+                policy = policy,
+            ).enabledPackIds
+        val requested = provider(settings)
+        return registry.normalize(
+            KeyboardSelectionConfig(
+                enabledPackIds = requested,
+                activePackId = requested.firstOrNull() ?: registry.fallbackSafePackId(),
+            ),
+            policy,
+        ).enabledPackIds
+    }
+
+    /**
+     * Resolves [candidate] against [enabled]: keeps [candidate] when still enabled,
+     * swaps to another enabled pack in the same logical group when the user switched
+     * layouts within a mutually exclusive group (e.g. ZH_QWERTY <-> ZH_T9), or falls
+     * back to the first enabled pack.
+     */
+    private fun resolvePackForEnabled(
+        candidate: KeyboardPackId,
+        enabled: List<KeyboardPackId>,
+    ): KeyboardPackId {
+        if (candidate in enabled) return candidate
+        val group = registry.descriptorOf(candidate)?.group
+        if (group != null) {
+            enabled.firstOrNull { registry.descriptorOf(it)?.group == group }?.let { return it }
+        }
+        return enabled.firstOrNull() ?: registry.fallbackSafePackId()
+    }
+
+    fun capabilitiesOf(packId: KeyboardPackId): KeyboardCapabilities =
+        registry.descriptorOf(packId)?.capabilities
+            ?: registry.descriptorOf(registry.fallbackSafePackId())!!.capabilities
+
+    private fun fallbackForPack(
+        profile: EditorFieldProfile,
+        packId: KeyboardPackId,
+    ): EditorFieldProfile.EnglishFallback = profile.fallbackFor(capabilitiesOf(packId))
+
+    private fun persistPack(packId: KeyboardPackId) {
+        saveActivePackId(packId)
+    }
+
+    private fun switchActivePack(
+        next: KeyboardPackId,
         persist: Boolean = true,
         refreshSuggestions: Boolean = true,
     ) {
-        host.onBeforeModeSwitch()
-        inputMode = next
+        host.onBeforePackSwitch()
+        selection = selection.copy(activePackId = next)
         if (persist) {
-            saveInputMode(next)
+            persistPack(next)
         }
-        host.onAfterModeSwitch(next, refreshSuggestions)
+        host.onAfterPackSwitch(activePackId, refreshSuggestions)
     }
 }

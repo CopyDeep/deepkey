@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -89,8 +90,13 @@ internal object AuthorInfoDialog {
             val label = ctx.getString(labelRes)
             val value = ctx.getString(valueRes)
             val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
-            Toast.makeText(ctx, ctx.getString(R.string.author_info_copied, label), Toast.LENGTH_SHORT).show()
+                ?: return@setOnLongClickListener true
+            val copied = runCatching {
+                clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+            }.isSuccess
+            if (copied && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(ctx, ctx.getString(R.string.author_info_copied, label), Toast.LENGTH_SHORT).show()
+            }
             true
         }
     }

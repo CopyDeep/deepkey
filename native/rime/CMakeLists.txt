@@ -1,6 +1,6 @@
 # libdeepkey_rime: rime_jni.cc and rime_bridge.cc over a static librime and its
 # dependencies (yaml-cpp, leveldb, marisa-trie, OpenCC, Boost headers), all in
-# one shared library. Driven by tools/rime/build-android.sh, which passes the
+# one shared library. Driven by tools/rime/build_android.py, which passes the
 # librime checkout in RIME_SRC and an unpacked Boost in BOOST_SRC; see
 # ../../README.md for the build and install commands.
 #
@@ -13,6 +13,19 @@ project(deepkey_rime C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Apply size, hidden-visibility, section-splitting, and ThinLTO flags globally
+# across librime and all statically linked dependencies (yaml-cpp, leveldb,
+# marisa-trie, OpenCC). Only JNIEXPORT entry points whitelisted in jni.map are
+# exported from libdeepkey_rime.so.
+add_compile_options(
+    -Os
+    -fvisibility=hidden
+    -ffunction-sections
+    -fdata-sections
+    -flto=thin
+)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fvisibility-inlines-hidden>)
 
 set(RIME_SRC "" CACHE PATH "librime source tree, with deps/ submodules")
 set(BOOST_SRC "" CACHE PATH "Boost source tree (the -cmake release layout)")
@@ -144,10 +157,12 @@ target_link_libraries(deepkey_rime_obj PUBLIC deepkey_boost yaml-cpp leveldb mar
 
 add_library(deepkey_rime SHARED rime_jni.cc rime_bridge.cc $<TARGET_OBJECTS:deepkey_rime_obj>)
 target_link_libraries(deepkey_rime PRIVATE deepkey_rime_obj log)
-target_compile_options(deepkey_rime PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(deepkey_rime PRIVATE
+    -Os
+    -flto=thin
     -Wl,--no-undefined
     -Wl,--gc-sections
+    -Wl,--icf=safe
     -Wl,--exclude-libs,ALL
     -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/jni.map
     -Wl,--build-id=sha1

@@ -15,15 +15,17 @@ import android.view.inputmethod.InputConnection
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.copydeep.deepkey.ime.DefaultKeyboardPacks
+import com.copydeep.deepkey.ime.EditorContext
 import com.copydeep.deepkey.ime.InputController
 import com.copydeep.deepkey.ime.ReturnKey
 import com.copydeep.deepkey.ime.SuggestionCoordinator
-import com.copydeep.deepkey.keyboard.InputMode
-import com.copydeep.deepkey.keyboard.KeyType
-import com.copydeep.deepkey.keyboard.KeyboardLayout
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.model.KeyType
+import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.keyboard.KeyboardView
-import com.copydeep.deepkey.keyboard.Plane
-import com.copydeep.deepkey.keyboard.t9.T9Page
+import com.copydeep.deepkey.core.model.Plane
+import com.copydeep.deepkey.core.model.T9Page
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,7 +51,7 @@ class ReturnKeyIntegrationTest {
     private lateinit var context: Context
     private lateinit var view: KeyboardView
     private var editorInfo: EditorInfo? = null
-    private var inputMode: InputMode = InputMode.ENGLISH
+    private var activePackId: KeyboardPackId = KeyboardPackId.EN_QWERTY
     private lateinit var coordinator: SuggestionCoordinator
     private var returnTapCount = 0
 
@@ -58,41 +60,24 @@ class ReturnKeyIntegrationTest {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         returnTapCount = 0
         onMain {
-            view = KeyboardView(context)
+            view = createTestKeyboardView(context)
             view.listener = object : KeyboardView.Listener {
-                override fun onChar(text: String) = Unit
-                override fun onAccentChar(text: String) = Unit
-                override fun onDelete(): Boolean = false
-                override fun onSpace() = Unit
-                override fun onReturn() {
-                    returnTapCount++
+                override fun onPackEvent(event: PackKeyEvent): Boolean {
+                    if (event == PackKeyEvent.Return) {
+                        returnTapCount++
+                        return true
+                    }
+                    return false
                 }
-                override fun onLanguageSwitch() = Unit
-                override fun onEmojiMenuSelected() = Unit
-                override fun onClipboardMenuSelected() = Unit
-                override fun onHideKeyboardMenuSelected() = Unit
-                override fun onEmoji(text: String) = Unit
-                override fun onEmojiPageClosed() = Unit
-                override fun onClipboardEntry(text: String) = Unit
-                override fun onClipboardClear(tab: com.copydeep.deepkey.ime.clipboard.ClipboardTab) = Unit
-                override fun onClipboardDelete(tab: com.copydeep.deepkey.ime.clipboard.ClipboardTab, text: String) = Unit
-                override fun onClipboardFavorite(text: String) = Unit
-                override fun onClipboardMoveFavorite(text: String, delta: Int) = Unit
-                override fun onClipboardPageClosed() = Unit
-                override fun onKaomoji() = Unit
-                override fun onKaomojiSelected(text: String) = Unit
-                override fun onKaomojiClosed() = Unit
-                override fun onMoveCursor(direction: Int) = Unit
-                override fun onSuggestion(index: Int) = Unit
-                override fun onCandidate(index: Int) = Unit
-                override fun onShiftStateChanged() = Unit
             }
             layoutView(widthPx = 1080)
             coordinator = SuggestionCoordinator(
                 viewProvider = { view },
                 sessionProvider = { null },
-                editorInfoProvider = { editorInfo },
-                inputModeProvider = { inputMode },
+                editorContextProvider = { editorInfo?.let(EditorContext::from) },
+                capabilitiesProvider = {
+                    DefaultKeyboardPacks.coreRegistry.descriptorOf(activePackId)!!.capabilities
+                },
                 connectionProvider = { null },
             )
         }
@@ -126,7 +111,7 @@ class ReturnKeyIntegrationTest {
                     true
                 }
 
-                val resolved = ReturnKey.resolve(info, chinese = false)
+                val resolved = ReturnKey.resolve(info, languageTag = "en")
                 assertEquals(enLabel, resolved.label)
                 assertTrue(resolved.active)
                 assertEquals(ReturnKey.Behavior.PerformAction(action), resolved.behavior)
@@ -136,12 +121,12 @@ class ReturnKeyIntegrationTest {
 
                 for (theme in themes) {
                     view.theme = theme
-                    for ((mode, expectedLabel) in listOf(
-                        InputMode.ENGLISH to enLabel,
-                        InputMode.CHINESE_PINYIN to zhLabel,
+                    for ((packId, expectedLabel) in listOf(
+                        KeyboardPackId.EN_QWERTY to enLabel,
+                        KeyboardPackId.ZH_QWERTY to zhLabel,
                     )) {
-                        inputMode = mode
-                        view.setInputMode(mode)
+                        activePackId = packId
+                        view.setPack(packId)
                         editorInfo = info
                         view.onEditorInfo(info)
                         coordinator.refresh()
@@ -149,7 +134,7 @@ class ReturnKeyIntegrationTest {
                         assertEquals(expectedLabel, view.returnLabelForTest())
                         assertTrue(view.returnActiveForTest())
                         assertEquals(
-                            "Blue cap expected for action=$action theme=${theme.isDark} mode=$mode",
+                            "Blue cap expected for action=$action theme=${theme.isDark} pack=$packId",
                             theme.returnActive,
                             sampleReturnCapColor(),
                         )
@@ -184,7 +169,7 @@ class ReturnKeyIntegrationTest {
                 false
             }
 
-            val multilineState = ReturnKey.resolve(multilineInfo, chinese = true)
+            val multilineState = ReturnKey.resolve(multilineInfo, languageTag = "zh")
             assertEquals("换行", multilineState.label)
             assertFalse(multilineState.active)
             assertEquals(ReturnKey.Behavior.CommitNewline, multilineState.behavior)
@@ -197,8 +182,8 @@ class ReturnKeyIntegrationTest {
             // Verify gray modifier cap color in both themes.
             for (theme in listOf(KeyboardTheme.Light, KeyboardTheme.Dark)) {
                 view.theme = theme
-                inputMode = InputMode.CHINESE_PINYIN
-                view.setInputMode(inputMode)
+                activePackId = KeyboardPackId.ZH_QWERTY
+                view.setPack(activePackId)
                 editorInfo = multilineInfo
                 view.onEditorInfo(multilineInfo)
                 coordinator.refresh()
@@ -230,7 +215,7 @@ class ReturnKeyIntegrationTest {
                     }
                 }
 
-                val state = ReturnKey.resolve(info, chinese = false)
+                val state = ReturnKey.resolve(info, languageTag = "en")
                 assertEquals("return", state.label)
                 assertFalse(state.active)
                 assertEquals(ReturnKey.Behavior.SendEnterKey, state.behavior)
@@ -270,7 +255,7 @@ class ReturnKeyIntegrationTest {
                 inputType = InputType.TYPE_NULL
                 imeOptions = EditorInfo.IME_NULL
             }
-            val nullState = ReturnKey.resolve(nullInfo, chinese = false)
+            val nullState = ReturnKey.resolve(nullInfo, languageTag = "en")
             assertEquals("return", nullState.label)
             assertFalse(nullState.active)
             assertEquals(ReturnKey.Behavior.SendEnterKey, nullState.behavior)
@@ -326,11 +311,11 @@ class ReturnKeyIntegrationTest {
                     true
                 }
 
-                val zhState = ReturnKey.resolve(info, chinese = true)
+                val zhState = ReturnKey.resolve(info, languageTag = "zh")
                 assertEquals(zhLabel, zhState.label)
                 assertTrue(zhState.active)
                 assertEquals(ReturnKey.Behavior.PerformAction(action), zhState.behavior)
-                assertEquals(enLabel, ReturnKey.resolve(info, chinese = false).label)
+                assertEquals(enLabel, ReturnKey.resolve(info, languageTag = "en").label)
 
                 dispatchToRealConnection(zhState.behavior, ic!!)
                 assertEquals(action, received)
@@ -352,7 +337,7 @@ class ReturnKeyIntegrationTest {
                 receivedCustomId = actionId
                 true
             }
-            val customState = ReturnKey.resolve(customInfo, chinese = true)
+            val customState = ReturnKey.resolve(customInfo, languageTag = "zh")
             assertEquals("翻译", customState.label)
             assertTrue(customState.active)
             assertEquals(ReturnKey.Behavior.PerformAction(customActionId), customState.behavior)
@@ -386,8 +371,8 @@ class ReturnKeyIntegrationTest {
     fun returnStateSurvivesPlanesChineseComposingFullPagesAndPressedHighlight() {
         onMain {
             view.theme = KeyboardTheme.Light
-            inputMode = InputMode.CHINESE_PINYIN
-            view.setInputMode(inputMode)
+            activePackId = KeyboardPackId.ZH_QWERTY
+            view.setPack(activePackId)
             val searchInfo = EditorInfo().apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -408,13 +393,13 @@ class ReturnKeyIntegrationTest {
             assertEquals(KeyboardTheme.Light.modifier, sampleReturnCapColor())
 
             // 3. Switch to NUMBERS & SYMBOLS while composing -> iOS 18 keeps gray 确认 across planes.
-            tapKey("switch_numbers", Plane.LETTERS, InputMode.CHINESE_PINYIN)
+            tapKey("switch_numbers", Plane.LETTERS, KeyboardPackId.ZH_QWERTY)
             assertEquals(Plane.NUMBERS, view.plane)
             assertEquals("确认", view.returnLabelForTest())
             assertFalse(view.returnActiveForTest())
             assertEquals(KeyboardTheme.Light.modifier, sampleReturnCapColor())
 
-            tapKey("switch_symbols", Plane.NUMBERS, InputMode.CHINESE_PINYIN)
+            tapKey("switch_symbols", Plane.NUMBERS, KeyboardPackId.ZH_QWERTY)
             assertEquals(Plane.SYMBOLS, view.plane)
             assertEquals("确认", view.returnLabelForTest())
             assertFalse(view.returnActiveForTest())
@@ -428,7 +413,7 @@ class ReturnKeyIntegrationTest {
             assertEquals(KeyboardTheme.Light.returnActive, sampleReturnCapColor())
 
             // 5. Return to LETTERS -> stays blue 搜索.
-            tapKey("switch_alpha", Plane.SYMBOLS, InputMode.CHINESE_PINYIN)
+            tapKey("switch_alpha", Plane.SYMBOLS, KeyboardPackId.ZH_QWERTY)
             assertEquals(Plane.LETTERS, view.plane)
             assertEquals("搜索", view.returnLabelForTest())
             assertTrue(view.returnActiveForTest())
@@ -494,8 +479,8 @@ class ReturnKeyIntegrationTest {
     fun t9ReturnKeyCoversStandardActionsComposingAcrossPagesNumericFieldsAndCustomLabels() {
         onMain {
             view.theme = KeyboardTheme.Light
-            inputMode = InputMode.CHINESE_T9
-            view.setInputMode(InputMode.CHINESE_T9)
+            activePackId = KeyboardPackId.ZH_T9
+            view.setPack(KeyboardPackId.ZH_T9)
 
             // 1. Standard action on T9 LETTERS: double-height narrow Return renders blue 搜索.
             val searchInfo = EditorInfo().apply {
@@ -589,7 +574,7 @@ class ReturnKeyIntegrationTest {
     }
 
     private fun findKeyByType(type: KeyType): com.copydeep.deepkey.keyboard.KeyRect =
-        view.geometry.keyRects.first { it.key.type == type }
+        view.keyRectsForTest.first { it.key.type == type }
 
     private fun sampleActiveReturnCapColor(): Int {
         val rect = findKeyByType(KeyType.RETURN).rect
@@ -616,7 +601,7 @@ class ReturnKeyIntegrationTest {
     }
 
     private fun returnKeyRect(): android.graphics.RectF {
-        val key = KeyboardLayout.rows(view.plane, inputMode)
+        val key = testPackRows(view.plane, activePackId)
             .flatten()
             .first { it.type == KeyType.RETURN }
         val m = view.metrics
@@ -643,8 +628,8 @@ class ReturnKeyIntegrationTest {
         }
     }
 
-    private fun tapKey(id: String, plane: Plane, mode: InputMode) {
-        val key = KeyboardLayout.rows(plane, mode).flatten().first { it.id == id }
+    private fun tapKey(id: String, plane: Plane, packId: KeyboardPackId) {
+        val key = testPackRows(plane, packId).flatten().first { it.id == id }
         val m = view.metrics
         val cx = m.contentLeftPx + (key.xRef + key.widthRef / 2f) * m.scaleX
         val cy = m.keyAreaTopPx + (key.row + 0.5f) * m.rowPitchPx

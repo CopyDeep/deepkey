@@ -35,7 +35,7 @@ DEFAULT_PATCH = ROOT / "tools" / "rime" / "rime_ice.custom.yaml"
 DEFAULT_T9_PATCH = ROOT / "tools" / "rime" / "t9.custom.yaml"
 DEFAULT_OUTPUT = ROOT / "app" / "src" / "main" / "assets" / "rime" / "rime-ice-prebuilt.zip"
 DEFAULT_MANIFEST = ROOT / "app" / "src" / "main" / "assets" / "rime" / "prebuilt-manifest.properties"
-BUILD_SCRIPT = ROOT / "tools" / "rime" / "build-android.sh"
+BUILD_SCRIPT = ROOT / "tools" / "rime" / "build_android.py"
 MANIFEST_NAME = "manifest.properties"
 
 # Runtime files taken verbatim from the rime-ice source zip. cn_dicts/,
@@ -53,6 +53,7 @@ REQUIRED_BUILD_FILES = (
     "build/rime_ice.schema.yaml",
     "build/rime_ice.prism.bin",
     "build/rime_ice.table.bin",
+    "build/rime_ice.reverse.bin",
     "build/rime_ice_exact.schema.yaml",
     "build/rime_ice_exact.prism.bin",
     "build/rime_ice_no_corr.schema.yaml",
@@ -73,6 +74,7 @@ CORRECTION_ALGEBRA_MARKERS = (
 )
 REQUIRED_RUNTIME_FILES = (
     "opencc/emoji.json",
+    "opencc/emoji.txt",
     "en_dicts/cn_en.txt",
 )
 FORBIDDEN_PREFIXES = (
@@ -110,7 +112,7 @@ def read_patch_rules(patch_path: Path) -> list[str]:
 
 def read_rime_version() -> str:
     text = BUILD_SCRIPT.read_text(encoding="utf-8")
-    match = re.search(r"^RIME_TAG=(\S+)\s*$", text, re.MULTILINE)
+    match = re.search(r'^RIME_TAG\s*=\s*"([^"]+)"\s*$', text, re.MULTILINE)
     if not match:
         raise SystemExit(f"could not read RIME_TAG from {BUILD_SCRIPT}")
     return match.group(1)

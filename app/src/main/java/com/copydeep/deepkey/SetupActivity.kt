@@ -73,11 +73,7 @@ class SetupActivity : AppLocaleActivity() {
         }
 
         findViewById<Button>(R.id.enable_keyboard).setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-            } catch (_: ActivityNotFoundException) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
+            openSystemSettingsSafely()
         }
 
         keyboardsSummary = findViewById(R.id.keyboards_summary)
@@ -190,6 +186,23 @@ class SetupActivity : AppLocaleActivity() {
             height = iconHeightPx
         }
         mark.baseline = (iconHeightPx * (BRAND_D_ARC_BOTTOM / BRAND_D_VIEWPORT_H)).roundToInt()
+    }
+
+    private fun openSystemSettingsSafely() {
+        val actions = arrayOf(
+            Settings.ACTION_INPUT_METHOD_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        for (action in actions) {
+            try {
+                startActivity(Intent(action))
+                return
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "settings activity unavailable for $action", e)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "settings activity denied for $action", e)
+            }
+        }
     }
 
     private companion object {

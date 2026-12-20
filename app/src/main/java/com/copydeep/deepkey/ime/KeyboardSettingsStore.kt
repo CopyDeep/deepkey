@@ -13,7 +13,7 @@ import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 class KeyboardSettingsStore(context: Context) {
 
     private val preferences: SharedPreferences =
-        StoragePaths.keyboardPreferences(context)
+        KeyboardPrefsMigration.open(context)
 
     fun load(): KeyboardSettings = KeyboardSettings(
         chineseLayout = loadChineseLayout(),
@@ -44,15 +44,7 @@ class KeyboardSettingsStore(context: Context) {
     fun saveChineseLayout(layout: ChineseLayout?) {
         preferences.edit()
             .putString(KEY_CHINESE_LAYOUT, layout?.name ?: VALUE_CHINESE_NONE)
-            .putBoolean(KEY_CHINESE_ENABLED, layout != null)
             .apply()
-    }
-
-    fun resetLanguageSettings() {
-        preferences.edit().apply {
-            for (key in LANGUAGE_KEYS) remove(key)
-            remove(LEGACY_KEY_ENGLISH_ENABLED)
-        }.apply()
     }
 
     /** Resets all feedback, feature, spacing, and typography settings to defaults, keeping keyboard layouts intact. */
@@ -61,7 +53,6 @@ class KeyboardSettingsStore(context: Context) {
             for (key in APPEARANCE_KEYS) remove(key)
             for (key in FEEDBACK_KEYS) remove(key)
             for (key in FEATURE_KEYS) remove(key)
-            for (key in LEGACY_KEYS) remove(key)
         }.apply()
     }
 
@@ -128,16 +119,10 @@ class KeyboardSettingsStore(context: Context) {
         preferences.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
-    private fun loadChineseLayout(): ChineseLayout? {
-        if (preferences.contains(KEY_CHINESE_LAYOUT)) {
-            return parseChineseLayout(
-                runCatching { preferences.getString(KEY_CHINESE_LAYOUT, null) }.getOrNull(),
-            )
-        }
-        // Migrate legacy v1.1.x preference: chinese_enabled=true -> QWERTY, false -> off.
-        val legacyEnabled = loadBoolean(KEY_CHINESE_ENABLED, true)
-        return if (legacyEnabled) ChineseLayout.QWERTY else null
-    }
+    private fun loadChineseLayout(): ChineseLayout? =
+        parseChineseLayout(
+            runCatching { preferences.getString(KEY_CHINESE_LAYOUT, null) }.getOrNull(),
+        )
 
     private fun loadBoolean(key: String, default: Boolean): Boolean =
         runCatching { preferences.getBoolean(key, default) }.getOrDefault(default)
@@ -161,13 +146,10 @@ class KeyboardSettingsStore(context: Context) {
     }
 
     companion object {
-        private const val LEGACY_KEY_ENGLISH_ENABLED = "english_enabled"
-        const val KEY_CHINESE_ENABLED = "chinese_enabled"
         const val KEY_CHINESE_LAYOUT = "chinese_layout"
         const val VALUE_CHINESE_NONE = "NONE"
         const val KEY_PORTRAIT_BOTTOM_PT = "portrait_bottom_area_pt"
         const val KEY_LANDSCAPE_BOTTOM_PT = "landscape_bottom_area_pt"
-        private const val LEGACY_KEY_PORTRAIT_BOTTOM_DP = "portrait_bottom_area_dp"
         const val KEY_FONT_SCALE = "key_font_scale"
         const val KEY_ENGLISH_CANDIDATE_FONT_SCALE = "english_candidate_font_scale"
         const val KEY_CHINESE_CANDIDATE_FONT_SCALE = "chinese_candidate_font_scale"
@@ -183,17 +165,6 @@ class KeyboardSettingsStore(context: Context) {
             ChineseLayout.QWERTY.name, null -> ChineseLayout.QWERTY
             else -> ChineseLayout.QWERTY
         }
-
-        private val LEGACY_KEYS = setOf(
-            LEGACY_KEY_PORTRAIT_BOTTOM_DP,
-            "portrait_trackpad_step_dp",
-            "landscape_trackpad_step_dp",
-        )
-
-        private val LANGUAGE_KEYS = setOf(
-            KEY_CHINESE_ENABLED,
-            KEY_CHINESE_LAYOUT,
-        )
 
         private val APPEARANCE_KEYS = setOf(
             KEY_PORTRAIT_BOTTOM_PT,
@@ -214,7 +185,7 @@ class KeyboardSettingsStore(context: Context) {
             KEY_PINYIN_CORRECTION_ENABLED,
         )
 
-        private val ALL_KEYS = LANGUAGE_KEYS + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS
+        private val ALL_KEYS = setOf(KEY_CHINESE_LAYOUT) + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS
 
         /** True when [key] belongs to this store (or prefs were cleared). */
         fun isSettingsKey(key: String?): Boolean = key == null || key in ALL_KEYS

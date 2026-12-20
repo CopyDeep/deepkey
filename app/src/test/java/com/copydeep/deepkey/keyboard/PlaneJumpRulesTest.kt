@@ -1,5 +1,8 @@
 package com.copydeep.deepkey.keyboard
 
+import com.copydeep.deepkey.core.model.KeyPageId
+import com.copydeep.deepkey.packs.enqwerty.EnQwertyPack
+import com.copydeep.deepkey.packs.zhqwerty.ZhQwertyPack
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,13 +12,13 @@ class PlaneJumpRulesTest {
     @Test
     fun chineseNumbersPageReturnsForTheListedKeys() {
         listOf("；", "（", "）", "@", "“", "”", "。", "，", "、", "？", "！")
-            .forEach { assertTrue(it, PlaneJumpRules.charReturnsToLetters(InputMode.CHINESE_PINYIN, it)) }
+            .forEach { assertTrue(it, ZhQwertyPack.shouldCharJumpBack(KeyPageId.NUMBERS, it, true)) }
     }
 
     @Test
     fun chineseNumbersPageKeepsUnlistedKeys() {
         listOf("：", "¥", "-", "/", ".")
-            .forEach { assertFalse(it, PlaneJumpRules.charReturnsToLetters(InputMode.CHINESE_PINYIN, it)) }
+            .forEach { assertFalse(it, ZhQwertyPack.shouldCharJumpBack(KeyPageId.NUMBERS, it, true)) }
     }
 
     @Test
@@ -23,26 +26,27 @@ class PlaneJumpRulesTest {
         listOf(
             "【", "】", "｛", "｝", "#", "%", "^", "*", "+", "=", "_", "\\",
             "｜", "《", "》", "&", "·", "，", "？", "！", "'",
-        ).forEach { assertTrue(it, PlaneJumpRules.charReturnsToLetters(InputMode.CHINESE_PINYIN, it)) }
+        ).forEach { assertTrue(it, ZhQwertyPack.shouldCharJumpBack(KeyPageId.SYMBOLS, it, true)) }
     }
 
     @Test
     fun chineseSymbolsPageKeepsUnlistedKeys() {
         listOf("—", "～", "$", "…")
-            .forEach { assertFalse(it, PlaneJumpRules.charReturnsToLetters(InputMode.CHINESE_PINYIN, it)) }
+            .forEach { assertFalse(it, ZhQwertyPack.shouldCharJumpBack(KeyPageId.SYMBOLS, it, true)) }
     }
 
     @Test
     fun englishReturnsUnconditionallyOnlyForApostropheBaseKey() {
-        assertTrue(PlaneJumpRules.charReturnsToLetters(InputMode.ENGLISH, "'"))
-        assertFalse(PlaneJumpRules.charReturnsToLetters(InputMode.ENGLISH, "’"))
-        assertFalse(PlaneJumpRules.charReturnsToLetters(InputMode.ENGLISH, "!"))
-        assertFalse(PlaneJumpRules.charReturnsToLetters(InputMode.ENGLISH, "."))
+        assertTrue(EnQwertyPack.shouldCharJumpBack(KeyPageId.NUMBERS, "'", true))
+        assertFalse(EnQwertyPack.shouldCharJumpBack(KeyPageId.NUMBERS, "’", true))
+        assertFalse(EnQwertyPack.shouldCharJumpBack(KeyPageId.NUMBERS, "!", true))
+        assertFalse(EnQwertyPack.shouldCharJumpBack(KeyPageId.NUMBERS, ".", true))
     }
 
     @Test
     fun spaceReturnsOnlyInChineseMode() {
-        assertTrue(PlaneJumpRules.spaceReturnsToLetters(InputMode.CHINESE_PINYIN))
-        assertFalse(PlaneJumpRules.spaceReturnsToLetters(InputMode.ENGLISH))
+        assertTrue(ZhQwertyPack.shouldSpaceJumpBack(KeyPageId.NUMBERS, composing = false, chineseInputAllowed = true))
+        assertFalse(ZhQwertyPack.shouldSpaceJumpBack(KeyPageId.NUMBERS, composing = true, chineseInputAllowed = true))
+        assertFalse(EnQwertyPack.shouldSpaceJumpBack(KeyPageId.NUMBERS, composing = false, chineseInputAllowed = true))
     }
 }

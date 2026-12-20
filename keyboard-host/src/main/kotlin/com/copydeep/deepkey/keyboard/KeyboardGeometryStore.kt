@@ -1,0 +1,218 @@
+package com.copydeep.deepkey.keyboard
+
+import android.content.res.Configuration
+import com.copydeep.deepkey.core.model.KeyboardPackId
+import com.copydeep.deepkey.core.model.PinyinTapHint
+import com.copydeep.deepkey.keyboard.kit.QwertyGridKit
+import com.copydeep.deepkey.keyboard.pack.HostPageBuildContext
+import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
+import com.copydeep.deepkey.keyboard.style.KeyboardSettings
+
+/**
+ * Owns environment caching, [KeyboardMetrics] computation, pack-delegated
+ * [KeyRect] layout construction, and hit-testing for [KeyboardView].
+ */
+internal class KeyboardGeometryStore(
+    private val view: KeyboardView,
+) {
+    var settings: KeyboardSettings = KeyboardSettings.Default
+        private set
+    private var testEnvironmentOverride: KeyboardEnvironment? = null
+    var environment: KeyboardEnvironment = KeyboardEnvironment.read(view.context)
+        private set
+    var environmentDirty: Boolean = false
+    val screenLocation: IntArray = IntArray(2)
+
+    var metrics: KeyboardMetrics = KeyboardMetrics.compute(environment)
+        private set
+    var keyRects: List<KeyRect> = emptyList()
+        private set
+    private var cachedPackId: KeyboardPackId? = null
+
+    val usesTopSuggestionBar: Boolean
+        get() = view.activePack.usesTopSuggestionBar(environment)
+
+    val isGridActive: Boolean
+        get() = !view.isFullPageActive && (view.activePackExtension?.isGridPageActive == true)
+
+    val candidateStripTopPx: Float
+        get() = view.activePackExtension?.frameOverride?.candidateStripTopPx ?: 0f
+
+    val candidateStripHeightPx: Float
+        get() = view.activePackExtension?.frameOverride?.candidateStripHeightPx
+            ?: metrics.suggestionBarHeightPx
+
+    val candidatePanelRowHeightPx: Float
+        get() = view.activePackExtension?.frameOverride?.candidatePanelRowHeightPx
+            ?: metrics.panel.rowHeightPx
+
+    val candidatePanelBottomPx: Float
+        get() = view.activePackExtension?.frameOverride?.candidatePanelBottomPx
+            ?: metrics.bottomAreaTopPx
+
+    val moveSlopPx: Float
+        get() = metrics.appearance.visualPtPx * view.tuning.gestures.moveSlopPt
+
+    /** Updates stored settings and returns true if appearance metrics changed. */
+    fun updateSettings(newSettings: KeyboardSettings): Boolean {
+        val sanitized = newSettings.sanitized()
+        if (settings == sanitized) return false
+        val appearanceChanged = !settings.hasSameAppearance(sanitized)
+        settings = sanitized
+        if (!appearanceChanged) return false
+        environmentDirty = true
+        applyEnvironment(
+            windowWidthPx = if (view.width > 0) view.width else environment.windowWidthPx,
+            windowLeftPx = environment.windowLeftPx,
+        )
+        return true
+    }
+
+    fun setEnvironmentOverride(override: KeyboardEnvironment?) {
+        testEnvironmentOverride = override
+        environmentDirty = true
+        applyEnvironment(
+            windowWidthPx = override?.windowWidthPx
+                ?: if (view.width > 0) view.width else environment.windowWidthPx,
+            windowLeftPx = override?.windowLeftPx ?: environment.windowLeftPx,
+        )
+    }
+
+    fun applyEnvironment(
+        windowWidthPx: Int,
+        windowLeftPx: Float,
+    ) {
+        val nextEnvironment = testEnvironmentOverride?.copy(settings = settings)
+            ?: KeyboardEnvironment.read(
+                view.context,
+                windowWidthPx = windowWidthPx,
+                windowLeftPx = windowLeftPx,
+                settings = settings,
+            )
+        environmentDirty = false
+        val effectiveBarVisible = view.suggestionBarVisible &&
+            view.activePack.usesTopSuggestionBar(nextEnvironment)
+        val extensionSynced = view.activePackExtension == null ||
+            view.activePackExtension?.frameOverride != null
+        if (nextEnvironment == environment &&
+            cachedPackId == view.activePackId &&
+            (view.isFullPageActive || (metrics.suggestionBarVisible == effectiveBarVisible && extensionSynced))
+        ) {
+            return
+        }
+        val orientationChanged = environment.isLandscape != nextEnvironment.isLandscape
+        environment = nextEnvironment
+        if (orientationChanged) {
+            view.candidates.collapsePanel()
+        }
+        recomputeMetrics(rebuildKeys = true, orientationChanged = orientationChanged)
+    }
+
+    fun recomputeMetrics(
+        rebuildKeys: Boolean,
+        orientationChanged: Boolean = false,
+    ) {
+        val effectiveBarVisible = view.suggestionBarVisible && usesTopSuggestionBar
+        metrics = KeyboardMetrics.compute(environment, effectiveBarVisible)
+        cachedPackId = view.activePackId
+        view.activePackExtension?.onMetricsChanged(
+            environment = environment,
+            metrics = metrics,
+            suggestionBarVisible = view.suggestionBarVisible,
+            orientationChanged = orientationChanged,
+        )
+        view.candidateLayouts.invalidate()
+        view.candidates.onMetricsChanged()
+        view.fullPageHost.onMetricsChanged(metrics)
+        if (rebuildKeys) rebuildKeys()
+    }
+
+    fun markPackSynced() {
+        cachedPackId = view.activePackId
+    }
+
+    fun rebuildKeys() {
+        keyRects = view.activePack.buildKeyRects(
+            pageId = view.pageId,
+            context = HostPageBuildContext(
+                environment = environment,
+                metrics = metrics,
+                composing = view.chineseComposingActive,
+                chineseInputAllowed = view.chineseInputAllowed,
+                suggestionBarVisible = view.suggestionBarVisible,
+            ),
+            extension = view.activePackExtension,
+        )
+        view.activePackExtension?.syncAuxiliaryLayouts()
+    }
+
+    fun matchesCachedEnvironment(windowWidthPx: Int): Boolean {
+        if (environmentDirty) return false
+        if (windowWidthPx != environment.windowWidthPx) return false
+        if (cachedPackId != view.activePackId) return false
+        val effectiveBarVisible = view.suggestionBarVisible && usesTopSuggestionBar
+        if (!view.isFullPageActive && metrics.suggestionBarVisible != effectiveBarVisible) return false
+        if (!view.isFullPageActive && view.activePackExtension != null &&
+            view.activePackExtension?.frameOverride == null
+        ) {
+            return false
+        }
+        if (testEnvironmentOverride != null) return true
+        val res = view.resources
+        val rawDensity = res.displayMetrics.density
+        val currentDensity = if (rawDensity.isFinite() && rawDensity > 0f) rawDensity else 1f
+        if (currentDensity != environment.density) return false
+        return when (res.configuration.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> environment.isLandscape
+            Configuration.ORIENTATION_PORTRAIT -> !environment.isLandscape
+            else -> true
+        }
+    }
+
+    fun measuredHeightPx(): Int = when {
+        view.isFullPageActive -> metrics.fullPage.totalHeightPx
+        else -> view.activePackExtension?.frameOverride?.totalHeightPx ?: metrics.totalHeightPx
+    }
+
+    /**
+     * Never returns null inside the key area: a touch in the visual gap between
+     * keys is assigned to the nearest key, so the whole key area is reachable.
+     * The bottom accessory area and any pack-excluded auxiliary panel regions
+     * never snap to surrounding keys.
+     */
+    fun findKey(x: Float, y: Float): KeyRect? {
+        if (view.activePackExtension?.excludesKeyHitTest(x, y) == true) return null
+        val frame = view.activePackExtension?.frameOverride
+        val contentLeft = frame?.keyContentLeftPx ?: metrics.contentLeftPx
+        val contentRight = contentLeft + (frame?.keyContentWidthPx ?: metrics.contentWidthPx)
+        val keyAreaTop = frame?.keyAreaTopPx ?: metrics.keyAreaTopPx
+        val keyAreaBottom = frame?.keyAreaBottomPx ?: (metrics.keyAreaTopPx + metrics.keyAreaHeightPx)
+        return QwertyGridKit.findNearestKey(
+            x = x,
+            y = y,
+            keyRects = keyRects,
+            contentLeft = contentLeft,
+            contentRight = contentRight,
+            keyAreaTop = keyAreaTop,
+            keyAreaBottom = keyAreaBottom,
+        )
+    }
+
+    /**
+     * Captures the closest adjacent lowercase letter key and directional
+     * off-center bias when pinyin correction is enabled and the active pack
+     * supports tap hints on the current page.
+     */
+    fun findLetterTapHint(x: Float, y: Float, primary: KeyRect): PinyinTapHint? {
+        if (!settings.pinyinCorrectionEnabled || !view.activePack.allowsTapHint(view.pageId)) {
+            return null
+        }
+        return QwertyGridKit.findLetterTapHint(
+            x = x,
+            y = y,
+            primary = primary,
+            keyRects = keyRects,
+            labelOf = view::labelOf,
+        )
+    }
+}

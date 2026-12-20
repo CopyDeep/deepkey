@@ -8,9 +8,9 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.copydeep.deepkey.ime.ImeContainerLayout
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardCapsuleView
+import com.copydeep.deepkey.keyboard.clipboard.ImeContainerLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,7 +40,7 @@ class ClipboardCapsuleTouchTest {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         width = context.resources.displayMetrics.widthPixels
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            keyboardView = KeyboardView(context)
+            keyboardView = createTestKeyboardView(context)
             capsuleView = ClipboardCapsuleView(context).apply {
                 onPaste = { pasted += it }
                 onDismiss = { dismissed++ }

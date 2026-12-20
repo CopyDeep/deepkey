@@ -1,0 +1,272 @@
+package com.copydeep.deepkey.keyboard
+
+import com.copydeep.deepkey.core.spi.PackKeyEvent
+import com.copydeep.deepkey.core.spi.PackSurfaceState
+import com.copydeep.deepkey.core.tuning.KeyboardStrings
+import com.copydeep.deepkey.keyboard.candidate.StripMode
+
+/**
+ * Owns candidate strip mode/ownership state, Return key label/action override
+ * state, composing flag, and strip-item dispatch for [KeyboardView].
+ */
+internal class KeyboardStripState(
+    private val view: KeyboardView,
+) {
+    private enum class StripOwner { NONE, KAOMOJI, PACK_PUNCTUATION }
+
+    var returnLabel: String? = null
+        private set
+    var returnActive: Boolean = false
+        private set
+
+    /** Field-level Return state before the composing 确认 override. */
+    private var baseReturnLabel: String? = null
+    private var baseReturnActive: Boolean = false
+
+    var suggestionBarVisible: Boolean = false
+        private set
+    var suggestions: List<String> = emptyList()
+        private set
+    var stripMode: StripMode = StripMode.QUICKTYPE
+        private set
+
+    private var stripOwner: StripOwner = StripOwner.NONE
+    val kaomojiActive: Boolean get() = stripOwner == StripOwner.KAOMOJI
+    val packPunctuationStripActive: Boolean get() = stripOwner == StripOwner.PACK_PUNCTUATION
+
+    /** True while the active composing pack has an active composition. */
+    var chineseComposingActive: Boolean = false
+        private set
+
+    var preserveExpandedPanelOnNextUpdate: Boolean = false
+
+    fun resetForEditor() {
+        chineseComposingActive = false
+        stripOwner = StripOwner.NONE
+        preserveExpandedPanelOnNextUpdate = false
+        view.activePackExtension?.onEditorReset()
+        suggestions = emptyList()
+        stripMode = defaultStripMode()
+        view.candidateLayouts.invalidate()
+        view.candidates.onItemsChanged(selectFirst = false, changed = true)
+    }
+
+    fun resetForInputMode() {
+        chineseComposingActive = false
+        stripOwner = StripOwner.NONE
+        preserveExpandedPanelOnNextUpdate = false
+        view.activePackExtension?.onEditorReset()
+        resetReturnKey()
+        suggestions = emptyList()
+        stripMode = defaultStripMode()
+        view.candidateLayouts.invalidate()
+        view.candidates.onItemsChanged(selectFirst = false, changed = true)
+    }
+
+    private fun defaultStripMode(): StripMode =
+        if (view.activePack.capabilities.usesComposingEngine) {
+            StripMode.CHINESE
+        } else {
+            StripMode.QUICKTYPE
+        }
+
+    fun setReturnKey(label: String, active: Boolean) {
+        if (baseReturnLabel == label && baseReturnActive == active) return
+        baseReturnLabel = label
+        baseReturnActive = active
+        applyReturnState()
+    }
+
+    fun resetReturnKey() {
+        baseReturnLabel = KeyboardStrings.locale(view.chromeLanguageTag).returnDefault
+        baseReturnActive = false
+        applyReturnState()
+    }
+
+    /**
+     * Composing input state replaces the field's Return label with the active
+     * chrome locale's composing confirm label in the normal, non-highlighted
+     * colour. The field's action label and colour come back once composing ends.
+     */
+    fun applyReturnState() {
+        val inputState = isChineseInputState()
+        val label = if (inputState) {
+            KeyboardStrings.locale(view.chromeLanguageTag).composingConfirm
+        } else {
+            baseReturnLabel
+        }
+        val active = !inputState && baseReturnActive
+        if (returnLabel == label && returnActive == active) return
+        returnLabel = label
+        returnActive = active
+        view.invalidate()
+    }
+
+    /** True while the active pack uses a composing engine and has an active composition. */
+    fun isChineseInputState(): Boolean =
+        view.activePack.capabilities.usesComposingEngine && chineseComposingActive
+
+    /** True when idle next-word predictions may populate the candidate strip on the current page. */
+    fun showsChinesePredictions(): Boolean =
+        view.activePack.showsIdlePredictions(view.pageId)
+
+    fun setPackPunctuationStrip(candidates: List<String>?, statePayload: PackSurfaceState? = null) {
+        if (statePayload != null) {
+            view.activePackExtension?.onStateUpdate(statePayload)
+        }
+        if (candidates != null && !view.isFullPageActive) {
+            stripOwner = StripOwner.PACK_PUNCTUATION
+            setStripItems(StripMode.T9_PUNCTUATION, candidates)
+        } else {
+            val wasActive = stripOwner == StripOwner.PACK_PUNCTUATION
+            if (wasActive) stripOwner = StripOwner.NONE
+            if (wasActive && stripMode == StripMode.T9_PUNCTUATION) {
+                val fallbackMode = if (view.activePack.capabilities.usesComposingEngine) {
+                    StripMode.CHINESE_PREDICTION
+                } else {
+                    StripMode.QUICKTYPE
+                }
+                clearStripItemsOnOwnerRelease(fallbackMode)
+            }
+        }
+        view.invalidate()
+    }
+
+    fun onCandidatePanelExpandedChanged(expanded: Boolean) {
+        if (!expanded) {
+            preserveExpandedPanelOnNextUpdate = false
+        }
+        if (packPunctuationStripActive) {
+            view.activePackExtension?.onCandidatePanelExpandedChanged(expanded)
+        }
+    }
+
+    fun setSuggestionBarVisible(visible: Boolean) {
+        if (suggestionBarVisible == visible) return
+        if (view.isFullPageActive) {
+            suggestionBarVisible = visible
+            return
+        }
+        view.candidates.stopScrollAnimations()
+        if (!visible) {
+            view.candidates.cancelTouch()
+            view.quickTypeFade.reset()
+            view.candidates.collapsePanel(syncStripScroll = false)
+        }
+        suggestionBarVisible = visible
+        view.activePackExtension?.onSuggestionBarVisibilityChanged(visible)
+        if (!view.geometry.usesTopSuggestionBar) {
+            // Packs without a top suggestion strip (e.g. landscape T9) toggle
+            // embedded panel content without resizing the keyboard frame.
+            view.invalidate()
+            return
+        }
+        view.geometry.recomputeMetrics(rebuildKeys = true)
+        view.requestLayout()
+        view.invalidate()
+    }
+
+    fun setKaomojiCandidates(list: List<String>) {
+        if (view.isFullPageActive) return
+        if (!suggestionBarVisible) setSuggestionBarVisible(true)
+        stripOwner = StripOwner.KAOMOJI
+        setStripItems(StripMode.KAOMOJI, list)
+    }
+
+    fun exitKaomoji(notify: Boolean = true) {
+        if (stripOwner != StripOwner.KAOMOJI) return
+        stripOwner = StripOwner.NONE
+        clearStripItemsOnOwnerRelease(defaultStripMode())
+        if (notify) view.listener?.onPackEvent(PackKeyEvent.KaomojiClosed)
+    }
+
+    private fun clearStripItemsOnOwnerRelease(fallbackMode: StripMode) {
+        if (!view.isFullPageActive) {
+            setStripItems(fallbackMode, emptyList())
+            return
+        }
+        preserveExpandedPanelOnNextUpdate = false
+        view.candidates.collapsePanel(syncStripScroll = false)
+        stripMode = fallbackMode
+        suggestions = emptyList()
+        view.candidateLayouts.invalidate()
+        view.quickTypeFade.reset()
+        view.activePackExtension?.onStripItemsChanged()
+        view.candidates.onItemsChanged(
+            selectFirst = false,
+            changed = true,
+            keepPanelExpanded = false,
+        )
+    }
+
+    fun setChineseComposing(active: Boolean) {
+        val next = active && view.activePack.capabilities.usesComposingEngine
+        if (chineseComposingActive == next) return
+        chineseComposingActive = next
+        view.geometry.rebuildKeys()
+        applyReturnState()
+        view.invalidate()
+    }
+
+    fun setStripItems(mode: StripMode, list: List<String>) {
+        if (view.isFullPageActive) return
+        if (stripOwner == StripOwner.KAOMOJI && mode != StripMode.KAOMOJI) return
+        if (stripOwner == StripOwner.PACK_PUNCTUATION && mode != StripMode.T9_PUNCTUATION) return
+        if (mode == StripMode.KAOMOJI) stripOwner = StripOwner.KAOMOJI
+        val changed = stripMode != mode || suggestions != list
+        val keepPanel = preserveExpandedPanelOnNextUpdate && mode == StripMode.CHINESE
+        if (changed || mode != StripMode.CHINESE) {
+            preserveExpandedPanelOnNextUpdate = false
+        }
+        if (changed) {
+            val previousMode = stripMode
+            val previousList = suggestions
+            if (!keepPanel) view.candidates.collapsePanel(syncStripScroll = false)
+            stripMode = mode
+            suggestions = list
+            view.candidateLayouts.invalidate()
+            view.activePackExtension?.onStripItemsChanged()
+            if (mode == StripMode.QUICKTYPE &&
+                previousMode == StripMode.QUICKTYPE &&
+                suggestionBarVisible
+            ) {
+                view.quickTypeFade.onSuggestionsChanged(previousList, list)
+            } else {
+                view.quickTypeFade.reset()
+            }
+        } else {
+            view.quickTypeFade.clearArm()
+            if (mode == StripMode.QUICKTYPE && suggestionBarVisible) {
+                view.quickTypeFade.consumeSuppression()
+            }
+            view.activePackExtension?.syncAuxiliaryLayouts()
+        }
+        view.candidates.onItemsChanged(
+            selectFirst = mode == StripMode.CHINESE,
+            changed = changed,
+            keepPanelExpanded = keepPanel,
+        )
+    }
+
+    fun dispatchQuickTypeSuggestion(index: Int) {
+        view.quickTypeFade.armSelection(index, suggestions)
+        view.listener?.onPackEvent(PackKeyEvent.SuggestionSelected(index))
+    }
+
+    fun dispatchStripItemSelected(mode: StripMode, index: Int, text: String) {
+        when (mode) {
+            StripMode.KAOMOJI -> view.listener?.onPackEvent(PackKeyEvent.KaomojiSelected(text))
+            StripMode.CHINESE_PREDICTION -> view.listener?.onPackEvent(PackKeyEvent.PredictionSelected(text))
+            StripMode.T9_PUNCTUATION -> {
+                view.activePackExtension?.onPackStripCandidateSelected(text)
+            }
+            StripMode.QUICKTYPE -> dispatchQuickTypeSuggestion(index)
+            StripMode.CHINESE -> view.listener?.onPackEvent(PackKeyEvent.CandidateSelected(index))
+        }
+    }
+
+    fun dispatchPackCandidate(index: Int) {
+        if (index !in suggestions.indices) return
+        dispatchStripItemSelected(stripMode, index, suggestions[index])
+    }
+}
