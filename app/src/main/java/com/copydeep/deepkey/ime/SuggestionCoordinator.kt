@@ -277,9 +277,12 @@ class SuggestionCoordinator private constructor(
                 val raw = composingState.rawBuffer.ifEmpty { composingState.text }
                 val corrections = chineseWordCorrectionProvider(raw)
                 val secondaryEnglish = chineseEnglishSecondaryProvider(raw)
+                // Put word-level corrections before Rime's often-long primary
+                // list so a correction such as woziang -> 我想 is visible on
+                // the first page instead of being hidden behind the chevron.
                 view.setChineseCandidates(
-                    composingCandidates,
-                    corrections + secondaryEnglish,
+                    corrections + composingCandidates,
+                    secondaryEnglish,
                 )
             } else if (profile.showsChinesePredictions && view.showsChinesePredictions()) {
                 val predictor = chinesePredictorProvider()

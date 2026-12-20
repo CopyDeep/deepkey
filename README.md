@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.18.0-007AFF" alt="v1.18.0">
+  <img src="https://img.shields.io/badge/version-v1.18.1-007AFF" alt="v1.18.1">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| **当前版本** | `v1.18.0`，iOS 原生键盘对标实现见 [docs/ios-keyboard-parity.md](docs/ios-keyboard-parity.md) |
+| **当前版本** | `v1.18.1`，iOS 原生键盘对标实现见 [docs/ios-keyboard-parity.md](docs/ios-keyboard-parity.md) |
 | **包名** | `com.copydeep.deepkey` |
 | **系统支持** | Android 9+（`minSdk 28` / `targetSdk 36`） |
 | **架构支持** | `arm64-v8a`（现代 64 位直板手机） |
@@ -46,7 +46,7 @@
 
 ### 中英文双语输入
 - **英文全键盘**：字母 / 数字 / 符号三平面；离线 QuickType 智能预测与本机学习，支持原文候选格、无撇号缩略词提示（如 `dont → don't`、`im → I'm`）、候选级单步拼写建议、自动大小写与可撤销的 Auto-Correction（设置中可关闭）。
-- **中文全键盘（全拼）**：内置 `librime 1.18.0` 与预编译 `rime-ice`（雾凇拼音），开箱即用免本机编译；支持平翘舌（`zh/z`、`ch/c`、`sh/s`）与部分前后鼻音（`en/eng`、`in/ing`）双向模糊音、触点感知 26 键拼音纠错（顺序打反、邻键按偏与非法连按，均支持设置内即时独立开关）、展开候选网格、前缀上屏与离线上下文联想。1.18.0 增补完整中文下一词预测表、完整混合预测词表与词级拼音纠错（如 `woziang` / `eoziang` → `woxiang` → `我想`，覆盖 1–2 edit、Top-N 候选和 tap hint 加权）。
+- **中文全键盘（全拼）**：内置 `librime 1.18.1` 与预编译 `rime-ice`（雾凇拼音），开箱即用免本机编译；支持平翘舌（`zh/z`、`ch/c`、`sh/s`）与部分前后鼻音（`en/eng`、`in/ing`）双向模糊音、触点感知 26 键拼音纠错（顺序打反、邻键按偏与非法连按，均支持设置内即时独立开关）、展开候选网格、前缀上屏与离线上下文联想。1.18.1 增补完整中文下一词预测表、完整混合预测词表与词级拼音纠错（如 `woziang` / `eoziang` → `woxiang` → `我想`，覆盖 1–2 edit、Top-N 候选和 tap hint 加权）。
 - **中文九宫格（T9）**：在「键盘布局」中与中文全键盘二选一；支持竖屏与横屏分栏布局、级联音节锁定与「选拼音」循环、四向快划与长按十字盘、常用标点连击及数字「更多」页。
 - **输入框智能适配**：自动识别密码、邮箱、地址栏、数字/电话、多行文本及终端等场景，切换合适键盘形态与 Return 动作键。
 
@@ -68,11 +68,11 @@
 
 ## 安装与启用
 
-1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.18.0-arm64-v8a-release.apk`）。
+1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.18.1-arm64-v8a-release.apk`）。
 2. 安装后打开 **DeepKey**，点击 **启用键盘** 在系统设置中勾选 DeepKey，并在输入法切换器中设为当前输入法。
 3. 可选使用 `adb` 安装（部分 ROM 如 ColorOS 需加 `--no-streaming`）：
    ```bash
-   adb install --no-streaming -r deepkey-v1.18.0-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.18.1-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```

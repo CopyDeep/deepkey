@@ -1621,23 +1621,24 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         // Chinese candidate.
         val composing = inputSession?.chineseComposing
         val primaryCount = composing?.candidates?.size ?: 0
-        if (composing != null && index >= primaryCount) {
-            val offset = index - primaryCount
-            if (offset < chineseWordCorrections.size) {
-                val word = chineseWordCorrections[offset]
-                if (chineseInput.commitReplacement(word, appendSpace = false)) {
-                    wordCorrectionRaw = null
-                    wordCorrectionWords = emptyList()
-                    pendingWordCorrectionRaw = null
-                    chineseWordCorrections = emptyList()
-                    suggestions.refresh()
-                }
-            } else {
-                val word = chineseSecondaryEnglish.getOrNull(offset - chineseWordCorrections.size) ?: return
-                if (chineseInput.commitEnglishReplacement(word)) {
-                    chineseSecondaryEnglish = emptyList()
-                    suggestions.refresh()
-                }
+        val correctionCount = chineseWordCorrections.size
+        val primaryAndCorrectionCount = correctionCount + primaryCount
+        if (correctionCount > 0 && index < correctionCount) {
+            val word = chineseWordCorrections[index]
+            if (chineseInput.commitReplacement(word, appendSpace = false)) {
+                wordCorrectionRaw = null
+                wordCorrectionWords = emptyList()
+                pendingWordCorrectionRaw = null
+                chineseWordCorrections = emptyList()
+                suggestions.refresh()
+            }
+            return
+        }
+        if (composing != null && index >= primaryAndCorrectionCount) {
+            val word = chineseSecondaryEnglish.getOrNull(index - primaryAndCorrectionCount) ?: return
+            if (chineseInput.commitEnglishReplacement(word)) {
+                chineseSecondaryEnglish = emptyList()
+                suggestions.refresh()
             }
             return
         }
@@ -1646,7 +1647,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         // transient candidatesStart = -1 callback on non-batching editors
         // cannot wipe the remaining composition.
         composingSpan.reset()
-        if (!chineseInput.selectCandidate(index)) return
+        if (!chineseInput.selectCandidate(index - correctionCount)) return
         suggestions.refresh()
     }
 
