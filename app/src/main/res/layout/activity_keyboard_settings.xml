@@ -241,6 +241,9 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- iOS typing aids: Auto-Correction, punctuation, Slide to Type, shortcuts, one hand -->
+            <include layout="@layout/view_keyboard_typing_aids" />
+
             <!-- Section 3: Bottom spacing -->
             <TextView
                 style="@style/IosSectionHeader"

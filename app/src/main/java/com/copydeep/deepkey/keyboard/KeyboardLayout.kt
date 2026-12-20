@@ -329,31 +329,60 @@ object KeyboardLayout {
                 row = 3,
             )
         }
-        return listOf(
-            left,
-            KeySpec(
-                id = "language",
-                type = KeyType.LANGUAGE,
-                xRef = spec.bottomLanguageX,
-                widthRef = spec.bottomLanguageWidth,
-                row = 3,
-            ),
-            KeySpec(
-                id = "space",
-                type = KeyType.SPACE,
-                label = KeyboardStrings.spaceLabel(chinese),
-                xRef = spec.bottomSpaceX,
-                widthRef = spec.bottomSpaceWidth,
-                row = 3,
-            ),
-            KeySpec(
-                id = "return",
-                type = KeyType.RETURN,
-                label = KeyboardStrings.returnLabel(chinese),
-                xRef = spec.bottomReturnX,
-                widthRef = spec.bottomReturnWidth,
-                row = 3,
-            ),
+        val language = KeySpec(
+            id = "language",
+            type = KeyType.LANGUAGE,
+            xRef = spec.bottomLanguageX,
+            widthRef = spec.bottomLanguageWidth,
+            row = 3,
         )
+        val space = KeySpec(
+            id = "space",
+            type = KeyType.SPACE,
+            label = KeyboardStrings.spaceLabel(chinese),
+            xRef = spec.bottomSpaceX,
+            widthRef = spec.bottomSpaceWidth,
+            row = 3,
+        )
+        val returnKey = KeySpec(
+            id = "return",
+            type = KeyType.RETURN,
+            label = KeyboardStrings.returnLabel(chinese),
+            xRef = spec.bottomReturnX,
+            widthRef = spec.bottomReturnWidth,
+            row = 3,
+        )
+        if (plane == Plane.LETTERS) {
+            // Reference layout: the comma key sits directly left of Space and
+            // the period key directly right of it. Chinese keyboards commit
+            // full-width punctuation, English keyboards ASCII punctuation.
+            return listOf(
+                left,
+                language,
+                charKey(
+                    base = if (chinese) "，" else ",",
+                    x = spec.bottomCommaX,
+                    width = spec.bottomCommaWidth,
+                    row = 3,
+                    mode = mode,
+                ),
+                space.copy(
+                    xRef = spec.bottomPunctSpaceX,
+                    widthRef = spec.bottomPunctSpaceWidth,
+                ),
+                charKey(
+                    base = if (chinese) "。" else ".",
+                    x = spec.bottomPeriodX,
+                    width = spec.bottomPeriodWidth,
+                    row = 3,
+                    mode = mode,
+                ),
+                returnKey.copy(
+                    xRef = spec.bottomPunctReturnX,
+                    widthRef = spec.bottomPunctReturnWidth,
+                ),
+            )
+        }
+        return listOf(left, language, space, returnKey)
     }
 }

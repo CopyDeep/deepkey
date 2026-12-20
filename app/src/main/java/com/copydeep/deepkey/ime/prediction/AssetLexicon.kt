@@ -70,9 +70,18 @@ class AssetLexicon private constructor(
         return if (items.size <= limit) items.asList() else items.asList().subList(0, limit)
     }
 
+    override fun forEachWord(block: (WordEntry) -> Unit) {
+        for (entry in sortedWords) block(entry)
+    }
+
     override fun containsWord(word: String): Boolean {
         if (word.isEmpty() || sortedWords.isEmpty()) return false
         return binarySearchExact(asciiLower(word)) != null
+    }
+
+    override fun lookup(word: String): WordEntry? {
+        if (word.isEmpty() || sortedWords.isEmpty()) return null
+        return binarySearchExact(asciiLower(word))
     }
 
     override fun corrections(token: String, limit: Int): List<CorrectionEntry> {
@@ -406,27 +415,35 @@ class AssetLexicon private constructor(
             )
         }
 
-        fun load(context: Context): AssetLexicon {
+        fun load(
+            context: Context,
+            wordsAsset: String = WORDS_ASSET,
+            bigramsAsset: String? = BIGRAMS_ASSET,
+        ): AssetLexicon {
             val sortedWords = try {
-                context.assets.open(WORDS_ASSET).use { stream ->
+                context.assets.open(wordsAsset).use { stream ->
                     parseWords(BufferedReader(InputStreamReader(stream, Charsets.UTF_8), READER_BUFFER_CHARS))
                 }
             } catch (error: Exception) {
-                Log.w(TAG, "could not load $WORDS_ASSET", error)
+                Log.w(TAG, "could not load $wordsAsset", error)
                 emptyArray()
             }
 
             val internPool = buildInternPool(sortedWords)
-            val bigrams = try {
-                context.assets.open(BIGRAMS_ASSET).use { stream ->
-                    parseBigrams(
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8), READER_BUFFER_CHARS),
-                        internPool,
-                    )
-                }
-            } catch (error: Exception) {
-                Log.w(TAG, "could not load $BIGRAMS_ASSET", error)
+            val bigrams = if (bigramsAsset == null) {
                 emptyMap()
+            } else {
+                try {
+                    context.assets.open(bigramsAsset).use { stream ->
+                        parseBigrams(
+                            BufferedReader(InputStreamReader(stream, Charsets.UTF_8), READER_BUFFER_CHARS),
+                            internPool,
+                        )
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "could not load $bigramsAsset", error)
+                    emptyMap()
+                }
             }
 
             return AssetLexicon(

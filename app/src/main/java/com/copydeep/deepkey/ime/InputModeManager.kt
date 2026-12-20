@@ -114,6 +114,22 @@ internal class InputModeManager internal constructor(
         host.onModeResolvedSilently(inputMode)
     }
 
+    /** Explicitly selects a keyboard from the globe menu's keyboard list. */
+    internal fun selectInputMode(mode: InputMode) {
+        val target = currentSettings.resolveInputMode(mode)
+        if (target == inputMode) return
+        val info = host.currentEditorInfo()
+        val fallback = if (info != null) {
+            EditorFieldProfile.from(info.inputType, info.imeOptions).englishFallback(target)
+        } else {
+            EditorFieldProfile.EnglishFallback.NONE
+        }
+        if (fallback == EditorFieldProfile.EnglishFallback.HARD) return
+        softOverrideFieldKey = null
+        modeBeforeFallback = null
+        switchInputMode(target, persist = true, refreshSuggestions = true)
+    }
+
     fun onLanguageSwitch() {
         val info = host.currentEditorInfo()
         onLanguageSwitch(

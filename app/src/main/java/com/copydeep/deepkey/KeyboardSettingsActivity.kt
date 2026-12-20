@@ -1,5 +1,6 @@
 package com.copydeep.deepkey
 
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.View
@@ -14,8 +15,11 @@ import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import com.copydeep.deepkey.keyboard.style.LandscapeStyle
+import com.copydeep.deepkey.keyboard.style.MixedLanguage
+import com.copydeep.deepkey.keyboard.style.OneHandedMode
 import com.copydeep.deepkey.keyboard.style.PortraitStyle
 import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
+import com.copydeep.deepkey.ui.chrome.IosOptionSheetDialog
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 import kotlin.math.roundToInt
 
@@ -45,6 +49,7 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         resetAllRow = findViewById(R.id.settings_reset_all_row)
 
         bindInteractionToggles()
+        bindTypingAidRows()
         bindAllSettingsSliders()
         resetAllRow.setOnClickListener {
             val current = settingsStore.load()
@@ -110,6 +115,218 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
             read = { it.pinyinCorrectionEnabled },
             save = { settingsStore.savePinyinCorrectionEnabled(it) },
         )
+        bindToggleRow(
+            rowId = R.id.setting_autocorrect_row,
+            titleId = R.id.setting_autocorrect_title,
+            checkId = R.id.setting_autocorrect_check,
+            read = { it.autoCorrectionEnabled },
+            save = { settingsStore.saveAutoCorrectionEnabled(it) },
+        )
+        bindToggleRow(
+            rowId = R.id.setting_smart_punctuation_row,
+            titleId = R.id.setting_smart_punctuation_title,
+            checkId = R.id.setting_smart_punctuation_check,
+            read = { it.smartPunctuationEnabled },
+            save = { settingsStore.saveSmartPunctuationEnabled(it) },
+        )
+        bindToggleRow(
+            rowId = R.id.setting_period_shortcut_row,
+            titleId = R.id.setting_period_shortcut_title,
+            checkId = R.id.setting_period_shortcut_check,
+            read = { it.periodShortcutEnabled },
+            save = { settingsStore.savePeriodShortcutEnabled(it) },
+        )
+        bindToggleRow(
+            rowId = R.id.setting_slide_to_type_row,
+            titleId = R.id.setting_slide_to_type_title,
+            checkId = R.id.setting_slide_to_type_check,
+            read = { it.slideToTypeEnabled },
+            save = { settingsStore.saveSlideToTypeEnabled(it) },
+        )
+    }
+
+    private fun bindTypingAidRows() {
+        val textReplacementRow = findViewById<View>(R.id.setting_text_replacement_row)
+        val textReplacementValue = findViewById<TextView>(R.id.setting_text_replacement_value)
+        textReplacementRow.setOnClickListener {
+            startActivity(Intent(this, TextReplacementActivity::class.java))
+        }
+        settingsSyncs += {
+            textReplacementValue.text = getString(
+                R.string.setting_text_replacement_value,
+                settingsStore.loadTextReplacements().size,
+            )
+        }
+
+        val englishAidsRow = findViewById<View>(R.id.setting_english_aids_row)
+        val englishAidsValue = findViewById<TextView>(R.id.setting_english_aids_value)
+        val englishAidsCount = { settings: KeyboardSettings ->
+            listOf(
+                settings.predictiveTextEnabled,
+                settings.inlinePredictionsEnabled,
+                settings.spellCheckEnabled,
+                settings.autoCapitalizationEnabled,
+                settings.characterPreviewEnabled,
+                settings.capsLockEnabled,
+                settings.deleteSlideToTypeByWordEnabled,
+                settings.pinyinEnglishSecondaryEnabled,
+            ).count { it }
+        }
+        settingsSyncs += {
+            englishAidsValue.text = getString(
+                R.string.setting_english_aids_value,
+                englishAidsCount(it),
+            )
+        }
+        englishAidsRow.setOnClickListener {
+            fun option(
+                titleRes: Int,
+                subtitleRes: Int,
+                read: (KeyboardSettings) -> Boolean,
+                save: (Boolean) -> Unit,
+            ): IosOptionSheetDialog.OptionSpec = IosOptionSheetDialog.OptionSpec(
+                titleRes = titleRes,
+                subtitleRes = subtitleRes,
+                isChecked = { read(settingsStore.load()) },
+                onClick = { _, sync ->
+                    val next = !read(settingsStore.load())
+                    save(next)
+                    val updated = settingsStore.load()
+                    syncSettingsUi()
+                    refreshResetAllState(updated)
+                    sync()
+                },
+            )
+            IosOptionSheetDialog.show(
+                activity = this,
+                titleRes = R.string.setting_english_aids_title,
+                subtitleRes = R.string.setting_english_aids_sub,
+                mode = IosOptionSheetDialog.SelectionMode.MULTI,
+                options = listOf(
+                    option(
+                        R.string.setting_predictive_text_title,
+                        R.string.setting_predictive_text_sub,
+                        { it.predictiveTextEnabled },
+                        settingsStore::savePredictiveTextEnabled,
+                    ),
+                    option(
+                        R.string.setting_inline_predictions_title,
+                        R.string.setting_inline_predictions_sub,
+                        { it.inlinePredictionsEnabled },
+                        settingsStore::saveInlinePredictionsEnabled,
+                    ),
+                    option(
+                        R.string.setting_check_spelling_title,
+                        R.string.setting_check_spelling_sub,
+                        { it.spellCheckEnabled },
+                        settingsStore::saveSpellCheckEnabled,
+                    ),
+                    option(
+                        R.string.setting_auto_capitalization_title,
+                        R.string.setting_auto_capitalization_sub,
+                        { it.autoCapitalizationEnabled },
+                        settingsStore::saveAutoCapitalizationEnabled,
+                    ),
+                    option(
+                        R.string.setting_character_preview_title,
+                        R.string.setting_character_preview_sub,
+                        { it.characterPreviewEnabled },
+                        settingsStore::saveCharacterPreviewEnabled,
+                    ),
+                    option(
+                        R.string.setting_enable_caps_lock_title,
+                        R.string.setting_enable_caps_lock_sub,
+                        { it.capsLockEnabled },
+                        settingsStore::saveCapsLockEnabled,
+                    ),
+                    option(
+                        R.string.setting_delete_slide_word_title,
+                        R.string.setting_delete_slide_word_sub,
+                        { it.deleteSlideToTypeByWordEnabled },
+                        settingsStore::saveDeleteSlideToTypeByWordEnabled,
+                    ),
+                    option(
+                        R.string.setting_pinyin_english_title,
+                        R.string.setting_pinyin_english_sub,
+                        { it.pinyinEnglishSecondaryEnabled },
+                        settingsStore::savePinyinEnglishSecondaryEnabled,
+                    ),
+                ),
+            )
+        }
+
+        val oneHandedRow = findViewById<View>(R.id.setting_one_handed_row)
+        val oneHandedValue = findViewById<TextView>(R.id.setting_one_handed_value)
+        val oneHandedLabel = { mode: OneHandedMode ->
+            getString(
+                when (mode) {
+                    OneHandedMode.OFF -> R.string.one_handed_off
+                    OneHandedMode.LEFT -> R.string.one_handed_left
+                    OneHandedMode.RIGHT -> R.string.one_handed_right
+                },
+            )
+        }
+        settingsSyncs += { oneHandedValue.text = oneHandedLabel(it.oneHandedMode) }
+        oneHandedRow.setOnClickListener {
+            val next = settingsStore.load().oneHandedMode.next()
+            settingsStore.saveOneHandedMode(next)
+            val updated = settingsStore.load()
+            syncSettingsUi()
+            refreshResetAllState(updated)
+        }
+        val mixedRow = findViewById<View>(R.id.setting_mixed_prediction_row)
+        val mixedValue = findViewById<TextView>(R.id.setting_mixed_prediction_value)
+        val languageNameRes = { language: MixedLanguage ->
+            when (language) {
+                MixedLanguage.CHINESE_PINYIN -> R.string.setting_mixed_prediction_zh
+                MixedLanguage.SPANISH -> R.string.setting_mixed_prediction_es
+                MixedLanguage.FRENCH -> R.string.setting_mixed_prediction_fr
+            }
+        }
+        val mixedLabel = { languages: Set<MixedLanguage> ->
+            if (languages.isEmpty()) {
+                getString(R.string.setting_mixed_prediction_off)
+            } else {
+                MixedLanguage.entries.filter { it in languages }
+                    .joinToString(" + ") { getString(languageNameRes(it)) }
+            }
+        }
+        settingsSyncs += { mixedValue.text = mixedLabel(it.mixedPredictionLanguages) }
+        mixedRow.setOnClickListener {
+            val choices = listOf(
+                R.string.setting_mixed_prediction_off to emptySet<MixedLanguage>(),
+                R.string.setting_mixed_prediction_zh to setOf(MixedLanguage.CHINESE_PINYIN),
+                R.string.setting_mixed_prediction_es to setOf(MixedLanguage.SPANISH),
+                R.string.setting_mixed_prediction_fr to setOf(MixedLanguage.FRENCH),
+                R.string.setting_mixed_prediction_zh_es to
+                    setOf(MixedLanguage.CHINESE_PINYIN, MixedLanguage.SPANISH),
+                R.string.setting_mixed_prediction_zh_fr to
+                    setOf(MixedLanguage.CHINESE_PINYIN, MixedLanguage.FRENCH),
+                R.string.setting_mixed_prediction_es_fr to
+                    setOf(MixedLanguage.SPANISH, MixedLanguage.FRENCH),
+            )
+            IosOptionSheetDialog.show(
+                activity = this,
+                titleRes = R.string.setting_mixed_prediction_title,
+                subtitleRes = R.string.setting_mixed_prediction_sub,
+                mode = IosOptionSheetDialog.SelectionMode.SINGLE,
+                options = choices.map { (titleRes, languages) ->
+                    IosOptionSheetDialog.OptionSpec(
+                        titleRes = titleRes,
+                        isChecked = {
+                            settingsStore.load().mixedPredictionLanguages == languages
+                        },
+                        onClick = { _, sync ->
+                            settingsStore.saveMixedPredictionLanguages(languages)
+                            val updated = settingsStore.load()
+                            syncSettingsUi()
+                            refreshResetAllState(updated)
+                            sync()
+                        },
+                    )
+                },
+            )
+        }
     }
 
     private fun bindToggleRow(

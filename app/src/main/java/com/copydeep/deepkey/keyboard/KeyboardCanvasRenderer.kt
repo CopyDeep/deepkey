@@ -1,12 +1,17 @@
 package com.copydeep.deepkey.keyboard
 
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import com.copydeep.deepkey.keyboard.candidate.CandidateStripPainter
 import com.copydeep.deepkey.keyboard.candidate.ChinesePanelPainter
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardPageLayout
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardPagePainter
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardRenderState
 import com.copydeep.deepkey.keyboard.emoji.EmojiPagePainter
+import com.copydeep.deepkey.keyboard.emoji.EmojiSearchLayout
+import com.copydeep.deepkey.keyboard.emoji.EmojiSearchUiState
 import com.copydeep.deepkey.keyboard.t9.T9LandscapePanelPainter
 import com.copydeep.deepkey.keyboard.t9.T9Page
 import com.copydeep.deepkey.keyboard.t9.T9PinyinBarPainter
@@ -14,6 +19,7 @@ import com.copydeep.deepkey.keyboard.theme.KeyPainter
 import com.copydeep.deepkey.keyboard.theme.KeyRenderState
 import com.copydeep.deepkey.keyboard.theme.KeyboardPaints
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
+import com.copydeep.deepkey.keyboard.tuning.KeyboardStrings
 
 /**
  * Owns shared [KeyboardPaints] and orchestrates canvas rendering for full-page
@@ -33,6 +39,12 @@ internal class KeyboardCanvasRenderer(
     private val emojiPainter = EmojiPagePainter(paints)
     private val clipboardPainter = ClipboardPagePainter(paints)
     private val clipboardRenderState = ClipboardRenderState()
+    private val bottomBarPainter = BottomBarPainter()
+    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val backgroundPath = Path()
+    private val backgroundRect = RectF()
 
     fun clipboardViewerMaxScrollPx(text: String, layout: ClipboardPageLayout): Float =
         clipboardPainter.viewerMaxScrollPx(text, view.metrics.emojiPage, layout)
@@ -56,7 +68,7 @@ internal class KeyboardCanvasRenderer(
 
         val theme = view.theme
         val metrics = view.metrics
-        canvas.drawColor(theme.background)
+        drawKeyboardBackground(canvas, theme.background)
 
         val stripTop = view.candidateStripTopPx
         val stripHeight = view.candidateStripHeightPx
@@ -95,6 +107,8 @@ internal class KeyboardCanvasRenderer(
                 t9CrossPopupKeyId = t9Cross?.keyId
                 t9BlankKeyId = t9Flick?.keyId
                 t9ActivePunctKeyId = view.strip.t9ActivePunctKeyId
+                swipeUpKeyId = view.swipeUpKeyId
+                chineseKeyboard = view.inputMode.isChinese
             }
             keyPainter.drawKeys(
                 canvas = canvas,
@@ -103,15 +117,48 @@ internal class KeyboardCanvasRenderer(
                 theme = theme,
                 state = keyRenderState,
             )
+            bottomBarPainter.draw(
+                canvas = canvas,
+                context = view.context,
+                metrics = metrics,
+                theme = theme,
+                pressedButton = view.pressedBottomBarButton,
+                paints = paints,
+            )
         }
     }
 
+    /**
+     * iOS 26 keyboard surface: top corners are rounded while the bottom stays
+     * docked to the screen edge. Corners are painted transparent so the host
+     * app's surface can show through.
+     */
+    private fun drawKeyboardBackground(canvas: Canvas, color: Int) {
+        val width = canvas.width.toFloat()
+        val height = canvas.height.toFloat()
+        if (width <= 0f || height <= 0f) return
+        val radius = view.metrics.appearance.visualPtPx * KEYBOARD_TOP_CORNER_PT
+        backgroundRect.set(0f, 0f, width, height)
+        backgroundPath.reset()
+        backgroundPath.addRoundRect(
+            backgroundRect,
+            floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f),
+            Path.Direction.CW,
+        )
+        backgroundPaint.color = color
+        canvas.drawPath(backgroundPath, backgroundPaint)
+    }
+
     private fun drawEmojiPage(canvas: Canvas) {
-        if (view.emojiPageLayout == null) view.geometry.rebuildEmojiLayout()
-        val layout = view.emojiPageLayout ?: return
+        val searchActive = view.emojiPage.isSearchActive
+        if (!searchActive && view.emojiPageLayout == null) view.geometry.rebuildEmojiLayout()
+        val layout = if (searchActive) view.emojiPage.searchLayout else view.emojiPageLayout
+        if (layout == null) return
         val chinese = view.inputMode.isChinese
+        val geometry = EmojiSearchLayout.compute(view.metrics.emojiPage)
         emojiPainter.draw(
             canvas = canvas,
+            context = view.context,
             metrics = view.metrics.emojiPage,
             theme = view.theme,
             layout = layout,
@@ -121,6 +168,15 @@ internal class KeyboardCanvasRenderer(
             emptyHistoryLabel = view.emojiPage.emptyHistoryLabel(chinese),
             returnPressed = view.emojiPage.isReturnPressed,
             deletePressed = view.emojiPage.isDeletePressed,
+            geometry = geometry,
+            search = EmojiSearchUiState(
+                active = searchActive,
+                query = view.emojiPage.searchQuery,
+                hint = KeyboardStrings.emojiSearchHint(chinese),
+                cancelLabel = KeyboardStrings.emojiSearchCancel(chinese),
+                emptyLabel = KeyboardStrings.emojiSearchEmpty(chinese),
+                pressedKey = view.emojiPage.pressedSearchKey,
+            ),
         )
     }
 
@@ -134,11 +190,13 @@ internal class KeyboardCanvasRenderer(
         )
         clipboardPainter.draw(
             canvas = canvas,
+            context = view.context,
             keyboardMetrics = view.metrics,
             theme = view.theme,
             layout = layout,
             state = clipboardRenderState,
         )
+
     }
 
     private fun drawPortraitT9PinyinBar(
@@ -232,6 +290,11 @@ internal class KeyboardCanvasRenderer(
                 scrollPx = view.candidates.stripScrollPx,
                 chevronPressed = view.candidates.chineseExpandPressed,
                 contentAlpha = stripContentAlpha,
+                secondaryStartIndex = if (view.stripMode == KeyboardView.StripMode.CHINESE) {
+                    view.chineseSecondaryStartIndex
+                } else {
+                    -1
+                },
             )
         } else {
             stripPainter.drawQuickType(
@@ -246,6 +309,7 @@ internal class KeyboardCanvasRenderer(
                 fadeSnappedSlot = view.quickTypeFade.snappedSlot,
                 fadeProgress = view.quickTypeFade.progress,
                 contentAlpha = stripContentAlpha,
+                spellCheckError = view.spellCheckError,
             )
         }
         canvas.restore()
@@ -285,5 +349,9 @@ internal class KeyboardCanvasRenderer(
             pinyinScrollPx = view.t9LandscapePanel.pinyinScrollPx,
             trackpadFade = view.trackpadFadeProgress,
         )
+    }
+
+    private companion object {
+        const val KEYBOARD_TOP_CORNER_PT = 10f
     }
 }

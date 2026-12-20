@@ -37,6 +37,9 @@ The JNI bridge under `native/rime/` is adapted from [wasi-master/wmkeyboard](htt
 | [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME) (`en_US_wordlist.combined.gz`) | Mobile English vocabulary, canonical casing, contractions, and offensive-word filtering blended into `en_words.tsv` | Apache-2.0 | `app/src/main/assets/licenses/apache-2.0.txt` |
 | Google Books Ngram | Filtered English unigram and bigram long-tail fallback blended into `en_words.tsv` and `en_bigrams.tsv` | CC BY 3.0 | `app/src/main/assets/licenses/english-ngram-CC-BY-3.0.txt` |
 | Unicode 17.0 `emoji-test.txt` | Base fully-qualified emoji sequence catalog (`app/src/main/assets/emoji/emoji.tsv`); rendered using the device's system emoji font | Unicode Data License | `app/src/main/assets/licenses/unicode-data-license.txt` |
+| [Unicode CLDR Emoji annotations](https://github.com/unicode-org/cldr-json) | English and Simplified Chinese emoji annotations (base and derived) used to generate complete search keywords in `prediction`/`emoji_search.tsv` | Unicode License | `app/src/main/assets/licenses/unicode-data-license.txt` |
+| [FrequencyWords](https://github.com/hermitdave/FrequencyWords) | Top Spanish and French word-frequency lists (`prediction/mixed_es.tsv`, `prediction/mixed_fr.tsv`) used for mixed-language prediction | MIT | `app/src/main/assets/licenses/frequencywords-MIT.txt` |
+| rime-ice dictionaries | Chinese pinyin word list used for mixed-language Chinese candidates (`prediction/mixed_zh.tsv`), derived from `8105.dict.yaml`, `base.dict.yaml`, `tencent.dict.yaml`, and `ext.dict.yaml` | GPL-3.0 | `app/src/main/assets/licenses/rime-ice-GPL-3.0.txt` |
 
 ## Original Assets, Fonts & Media
 

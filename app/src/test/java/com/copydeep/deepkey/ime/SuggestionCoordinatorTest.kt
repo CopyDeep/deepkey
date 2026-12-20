@@ -81,6 +81,8 @@ class SuggestionCoordinatorTest {
         override fun setSuggestions(list: List<String>) {
             englishSuggestions = list
         }
+
+        override fun setSpellCheckError(error: Boolean) = Unit
     }
 
     private fun fakeConnection(beforeText: String, onRead: () -> Unit): InputConnection =
@@ -127,6 +129,52 @@ class SuggestionCoordinatorTest {
         assertTrue(target.barVisible)
         assertEquals(true, target.autoCaps)
         assertTrue(target.englishSuggestions.isNotEmpty())
+    }
+
+    @Test
+    fun contextualEmojiJoinsEnglishQuickTypeSuggestions() {
+        val target = FakeTarget()
+        val session = InputSession(
+            predictor = EnglishPredictor(AssetLexicon.fromData(words = mapOf("happy" to 500L))),
+            chinese = PendingChineseEngine(),
+        )
+        val info = textEditorInfo()
+        session.updateEditorPolicy(info)
+        val coordinator = SuggestionCoordinator.forTarget(
+            targetProvider = { target },
+            sessionProvider = { session },
+            editorInfoProvider = { info },
+            inputModeProvider = { InputMode.ENGLISH },
+            connectionProvider = { fakeConnection("happy") {} },
+            emojiSuggestionProvider = { listOf("😀") },
+        )
+
+        coordinator.refresh(refreshAutoCaps = true)
+
+        assertTrue(target.englishSuggestions.contains("😀"))
+    }
+
+    @Test
+    fun tappingAnnotatedWordShowsRestoreCandidate() {
+        val target = FakeTarget()
+        val session = InputSession(
+            predictor = EnglishPredictor(AssetLexicon.fromData(words = mapOf("hello" to 500L))),
+            chinese = PendingChineseEngine(),
+        )
+        val info = textEditorInfo()
+        session.updateEditorPolicy(info)
+        val coordinator = SuggestionCoordinator.forTarget(
+            targetProvider = { target },
+            sessionProvider = { session },
+            editorInfoProvider = { info },
+            inputModeProvider = { InputMode.ENGLISH },
+            connectionProvider = { fakeConnection("hello ") {} },
+        )
+
+        coordinator.annotateCorrection(start = 0, end = 5, original = "helo")
+        assertTrue(coordinator.onSelectionUpdateForAnnotation(2, -1, -1))
+        assertEquals(listOf("helo"), target.englishSuggestions)
+        assertEquals("helo", coordinator.takeAnnotationSuggestion(0)?.commitText)
     }
 
     @Test

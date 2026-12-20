@@ -2,6 +2,9 @@ package com.copydeep.deepkey.keyboard.emoji
 
 import android.view.MotionEvent
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
+import com.copydeep.deepkey.ime.emoji.EmojiSearch
+import com.copydeep.deepkey.ime.emoji.EmojiSearchEntry
+import com.copydeep.deepkey.ime.emoji.EmojiSection
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.core.DelayedTapFeedback
 import com.copydeep.deepkey.keyboard.core.FeedbackEvent
@@ -28,6 +31,25 @@ internal class EmojiPageController(private val view: KeyboardView) {
 
     var pressedHit: EmojiHit? = null
         private set
+
+    var isSearchActive = false
+        private set
+
+    var searchQuery = ""
+        private set
+
+    var searchLayout: EmojiPageLayout? = null
+        private set
+
+    var pressedSearchKey = -1
+        private set
+
+    private var searchEntries: List<EmojiSearchEntry> = emptyList()
+    private var longPressRunnable: Runnable? = null
+    private var tonePopup: EmojiTonePopup? = null
+    private var searchFieldPressed = false
+    private var savedScrollPx = 0f
+    private var savedCategoryOverride: EmojiCategory? = null
 
     private var pointerId = -1
     private var downX = 0f
@@ -65,12 +87,13 @@ internal class EmojiPageController(private val view: KeyboardView) {
         onScrollUpdate = { next ->
             scrollPx = next
             activeCategoryOverride = null
-            view.onEmojiActiveCategoryUpdated(activeCategory())
+            if (!isSearchActive) view.onEmojiActiveCategoryUpdated(activeCategory())
             view.invalidate()
         },
     )
 
-    private val layout: EmojiPageLayout? get() = view.emojiPageLayout
+    private val layout: EmojiPageLayout?
+        get() = if (isSearchActive) searchLayout else view.emojiPageLayout
 
     /** Position preserved across orientation changes. */
     internal data class EmojiPageSnapshot(
@@ -85,6 +108,11 @@ internal class EmojiPageController(private val view: KeyboardView) {
 
     fun resetForEntry() {
         cancel()
+        isSearchActive = false
+        searchQuery = ""
+        searchLayout = null
+        savedScrollPx = 0f
+        savedCategoryOverride = null
         pendingRestore = null
         val currentLayout = layout
         val hasCatalog = currentLayout?.hasCatalogEmoji == true
@@ -92,6 +120,80 @@ internal class EmojiPageController(private val view: KeyboardView) {
         scrollPx = currentLayout?.defaultScrollPx() ?: 0f
         activeCategoryOverride = null
         pressedHit = null
+    }
+
+    fun setSearchEntries(entries: List<EmojiSearchEntry>) {
+        searchEntries = entries
+        if (isSearchActive) rebuildSearchLayout(resetScroll = false)
+    }
+
+    fun enterSearch() {
+        if (isSearchActive) return
+        savedScrollPx = scrollPx
+        savedCategoryOverride = activeCategoryOverride
+        isSearchActive = true
+        searchQuery = ""
+        pressedSearchKey = -1
+        searchFieldPressed = false
+        pressedHit = null
+        scrollPx = 0f
+        activeCategoryOverride = null
+        fling.reset()
+        rebuildSearchLayout(resetScroll = true)
+        view.invalidate()
+    }
+
+    fun exitSearch() {
+        if (!isSearchActive) return
+        cancel()
+        isSearchActive = false
+        searchQuery = ""
+        searchLayout = null
+        pressedSearchKey = -1
+        searchFieldPressed = false
+        scrollPx = savedScrollPx.coerceIn(0f, view.emojiPageLayout?.maxScrollPx ?: 0f)
+        activeCategoryOverride = savedCategoryOverride
+        savedCategoryOverride = null
+        view.invalidate()
+    }
+
+    private fun rebuildSearchLayout(resetScroll: Boolean) {
+        val geometry = EmojiSearchLayout.compute(view.metrics.emojiPage)
+        val results = EmojiSearch.search(searchEntries, searchQuery)
+        searchLayout = if (results.isEmpty()) {
+            EmojiPageLayout(
+                catalogSections = emptyList(),
+                metrics = geometry.resultsMetrics,
+                includeHistory = false,
+            )
+        } else {
+            EmojiPageLayout(
+                catalogSections = listOf(EmojiSection(EmojiCategory.SMILEYS_PEOPLE, results)),
+                metrics = geometry.resultsMetrics,
+                includeHistory = false,
+            )
+        }
+        if (resetScroll) {
+            scrollPx = 0f
+        } else {
+            scrollPx = scrollPx.coerceIn(0f, searchLayout?.maxScrollPx ?: 0f)
+        }
+    }
+
+    private fun applySearchKey(key: EmojiSearchKey) {
+        if (key.delete) {
+            if (searchQuery.isNotEmpty()) searchQuery = searchQuery.dropLast(1)
+        } else if (key.text.isNotEmpty() && searchQuery.length < MAX_SEARCH_QUERY_CHARS) {
+            searchQuery += key.text
+        } else {
+            return
+        }
+        rebuildSearchLayout(resetScroll = true)
+        view.invalidate()
+    }
+
+    private companion object {
+        const val MAX_SEARCH_QUERY_CHARS = 32
     }
 
     internal fun snapshot(): EmojiPageSnapshot {
@@ -126,6 +228,10 @@ internal class EmojiPageController(private val view: KeyboardView) {
 
     /** Keeps the same logical emoji anchor when layout metrics or catalog change. */
     fun onLayoutChanged(previousAnchor: Pair<EmojiCategory, Int>) {
+        if (isSearchActive) {
+            rebuildSearchLayout(resetScroll = false)
+            return
+        }
         val currentLayout = layout
         val hasCatalog = currentLayout?.hasCatalogEmoji == true
         cancel()
@@ -162,6 +268,9 @@ internal class EmojiPageController(private val view: KeyboardView) {
         layout?.visibleAnchor(scrollPx) ?: (EmojiCategory.SMILEYS_PEOPLE to 0)
 
     fun cancel(notifyDeleteEnded: Boolean = true) {
+        cancelToneLongPress()
+        tonePopup?.dismiss()
+        tonePopup = null
         tapFeedback.cancel()
         fling.reset()
         deleteRepeat.cancel(notifyEnded = notifyDeleteEnded)
@@ -173,6 +282,8 @@ internal class EmojiPageController(private val view: KeyboardView) {
         verticalDrag = false
         isCategoryDragging = false
         scrubCategoryIndex = -1
+        searchFieldPressed = false
+        pressedSearchKey = -1
         val maxScroll = layout?.maxScrollPx ?: 0f
         scrollPx = scrollPx.coerceIn(0f, maxScroll)
         view.invalidate()
@@ -194,6 +305,10 @@ internal class EmojiPageController(private val view: KeyboardView) {
     }
 
     private fun handleDown(event: MotionEvent) {
+        if (tonePopup?.isShowing == true) {
+            tonePopup?.dismiss()
+            return
+        }
         if (pointerId >= 0) return
         fling.stop()
         val index = event.actionIndex
@@ -211,36 +326,64 @@ internal class EmojiPageController(private val view: KeyboardView) {
         pressedControl = null
         scrubCategoryIndex = -1
 
+        val searchGeometry = EmojiSearchLayout.compute(view.metrics.emojiPage)
+        if (isSearchActive) {
+            if (searchGeometry.searchFieldRect.contains(x, y)) {
+                searchFieldPressed = true
+                fling.recycleTracker()
+                view.invalidate()
+                return
+            }
+            val keyIndex = searchGeometry.letterKeys.indexOfFirst { it.rect.contains(x, y) }
+            if (keyIndex >= 0) {
+                pressedSearchKey = keyIndex
+                view.feedback(FeedbackEvent.HAPTIC_TAP)
+                fling.recycleTracker()
+                view.invalidate()
+                return
+            }
+        } else if (searchGeometry.searchFieldRect.contains(x, y)) {
+            searchFieldPressed = true
+            fling.recycleTracker()
+            view.invalidate()
+            return
+        }
+
         val pageMetrics = view.metrics.emojiPage
-        val control = controlAt(x, y)
-        if (control != null) {
-            startedOnControl = true
-            pressedControl = control
-            view.feedback(FeedbackEvent.HAPTIC_TAP)
-            if (control == Control.DELETE) deleteRepeat.start(id)
-            fling.recycleTracker()
-            view.invalidate()
-            return
+        if (!isSearchActive) {
+            val control = controlAt(x, y)
+            if (control != null) {
+                startedOnControl = true
+                pressedControl = control
+                view.feedback(FeedbackEvent.HAPTIC_TAP)
+                if (control == Control.DELETE) deleteRepeat.start(id)
+                fling.recycleTracker()
+                view.invalidate()
+                return
+            }
+
+            val currentLayout = layout
+            val categoryCount = currentLayout?.categories?.size ?: 0
+            val categoryIndex = pageMetrics.categoryIndexAt(x, y, categoryCount)
+            if (categoryIndex >= 0) {
+                isCategoryDragging = true
+                scrubCategoryIndex = categoryIndex
+                jumpToCategoryIndex(categoryIndex, vibrate = true)
+                fling.recycleTracker()
+                view.invalidate()
+                return
+            }
         }
 
-        val currentLayout = layout
-        val categoryCount = currentLayout?.categories?.size ?: 0
-        val categoryIndex = pageMetrics.categoryIndexAt(x, y, categoryCount)
-        if (categoryIndex >= 0) {
-            isCategoryDragging = true
-            scrubCategoryIndex = categoryIndex
-            jumpToCategoryIndex(categoryIndex, vibrate = true)
-            fling.recycleTracker()
-            view.invalidate()
-            return
-        }
-
-        val hit = currentLayout?.hitTest(scrollPx, x, y)
+        val hit = layout?.hitTest(scrollPx, x, y)
         if (hit != null) {
             pressedHit = hit
             // Delay the press haptic so a horizontal swipe starting on an
             // emoji does not trigger tap feedback.
             schedulePressFeedback()
+            if (view.emojiTones[hit.emoji]?.isNotEmpty() == true) {
+                scheduleToneLongPress(hit)
+            }
         }
         fling.startTracking(event)
         view.invalidate()
@@ -254,6 +397,24 @@ internal class EmojiPageController(private val view: KeyboardView) {
         val dx = x - downX
         val dy = y - downY
         fling.addMovement(event)
+
+        if (searchFieldPressed) {
+            val field = EmojiSearchLayout.compute(view.metrics.emojiPage).searchFieldRect
+            if (!field.contains(x, y)) {
+                searchFieldPressed = false
+                view.invalidate()
+            }
+            return
+        }
+        if (tonePopup?.isShowing == true) return
+        if (pressedSearchKey >= 0) {
+            val keys = EmojiSearchLayout.compute(view.metrics.emojiPage).letterKeys
+            if (keys.getOrNull(pressedSearchKey)?.rect?.contains(x, y) != true) {
+                pressedSearchKey = -1
+                view.invalidate()
+            }
+            return
+        }
 
         if (isCategoryDragging) {
             val count = layout?.categories?.size ?: 0
@@ -278,6 +439,7 @@ internal class EmojiPageController(private val view: KeyboardView) {
 
         if (verticalDrag) return
         val slop = view.moveSlopPx
+        if (abs(dx) >= slop || abs(dy) >= slop) cancelToneLongPress()
         if (!isDragging) {
             if (abs(dy) >= slop && abs(dy) > abs(dx)) {
                 verticalDrag = true
@@ -309,7 +471,7 @@ internal class EmojiPageController(private val view: KeyboardView) {
             )
             if (next != scrollPx) {
                 scrollPx = next
-                view.onEmojiActiveCategoryUpdated(activeCategory())
+                if (!isSearchActive) view.onEmojiActiveCategoryUpdated(activeCategory())
                 view.invalidate()
             }
         }
@@ -325,6 +487,31 @@ internal class EmojiPageController(private val view: KeyboardView) {
         val x = event.getX(index)
         val y = event.getY(index)
         fling.addMovement(event)
+
+        val searchGeometry = EmojiSearchLayout.compute(view.metrics.emojiPage)
+        if (searchFieldPressed) {
+            val inField = searchGeometry.searchFieldRect.contains(x, y)
+            val inCancel = searchGeometry.cancelRect.contains(x, y)
+            searchFieldPressed = false
+            cleanupPointer()
+            if (!isSearchActive && inField) {
+                enterSearch()
+            } else if (isSearchActive && inCancel) {
+                exitSearch()
+            }
+            return
+        }
+        if (pressedSearchKey >= 0) {
+            val keys = searchGeometry.letterKeys
+            val pressed = pressedSearchKey
+            val released = keys.indexOfFirst { it.rect.contains(x, y) }
+            pressedSearchKey = -1
+            cleanupPointer()
+            if (pressed == released && keys.getOrNull(pressed) != null) {
+                applySearchKey(keys[pressed])
+            }
+            return
+        }
 
         if (isCategoryDragging) {
             isCategoryDragging = false
@@ -347,6 +534,10 @@ internal class EmojiPageController(private val view: KeyboardView) {
             return
         }
 
+        if (tonePopup?.isShowing == true) {
+            cleanupPointer()
+            return
+        }
         if (isDragging) {
             val maxScroll = layout?.maxScrollPx ?: 0f
             val velocity = fling.dominantAxisVelocity(id)
@@ -368,14 +559,64 @@ internal class EmojiPageController(private val view: KeyboardView) {
                 currentHit.itemIndex == initialHit.itemIndex
             ) {
                 tapFeedback.triggerIfNeeded()
-                view.listener?.onEmoji(initialHit.emoji)
+                commitEmoji(initialHit.emoji)
+                if (isSearchActive) {
+                    cleanupPointer()
+                    exitSearch()
+                    return
+                }
             }
         }
         cleanupPointer()
         fling.springBackIfOverscrolled(scrollPx, layout?.maxScrollPx ?: 0f)
     }
 
+    private fun commitEmoji(emoji: String) {
+        view.listener?.onEmoji(emoji)
+    }
+
+    private fun scheduleToneLongPress(hit: EmojiHit) {
+        cancelToneLongPress()
+        val runnable = Runnable {
+            longPressRunnable = null
+            if (pointerId < 0 || pressedHit?.emoji != hit.emoji || isDragging || verticalDrag ||
+                startedOnControl || searchFieldPressed || pressedSearchKey >= 0
+            ) {
+                return@Runnable
+            }
+            showTonePopup(hit)
+            pressedHit = null
+            tapFeedback.cancel()
+            view.invalidate()
+        }
+        longPressRunnable = runnable
+        view.handler.postDelayed(runnable, view.tuning.gestures.longPressMs)
+    }
+
+    private fun cancelToneLongPress() {
+        longPressRunnable?.let { view.handler.removeCallbacks(it) }
+        longPressRunnable = null
+    }
+
+    private fun showTonePopup(hit: EmojiHit) {
+        val variants = view.emojiTones[hit.emoji].orEmpty()
+        if (variants.isEmpty()) return
+        val currentLayout = layout ?: return
+        val section = currentLayout.sections.getOrNull(hit.sectionIndex) ?: return
+        val choices = listOf(hit.emoji) + variants
+        val anchorX = currentLayout.metrics.gridLeftPx +
+            section.startXPx + (hit.column + 0.5f) * currentLayout.metrics.cellWidthPx - scrollPx
+        val anchorY = currentLayout.metrics.gridTopPx + (hit.row + 0.5f) * currentLayout.metrics.cellHeightPx
+        tonePopup?.dismiss()
+        tonePopup = EmojiTonePopup(view, choices, view.theme) { chosen ->
+            commitEmoji(chosen)
+            if (isSearchActive) exitSearch()
+        }.also { it.show(anchorX, anchorY) }
+        view.feedback(FeedbackEvent.HAPTIC_TAP)
+    }
+
     private fun cleanupPointer() {
+        cancelToneLongPress()
         pointerId = -1
         tapFeedback.cancel()
         fling.recycleTracker()
@@ -385,6 +626,8 @@ internal class EmojiPageController(private val view: KeyboardView) {
         pressedControl = null
         pressedHit = null
         scrubCategoryIndex = -1
+        searchFieldPressed = false
+        pressedSearchKey = -1
         view.invalidate()
     }
 

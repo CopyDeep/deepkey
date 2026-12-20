@@ -50,8 +50,8 @@ object KeyboardStrings {
     }
 
     // Globe long-press menu
-    private val GLOBE_MENU_ZH = listOf("剪切板", "表情", "收起")
-    private val GLOBE_MENU_EN = listOf("Clipboard", "Emoji", "Hide")
+    private val GLOBE_MENU_ZH = listOf("表情", "键盘设置", "单手键盘", "键盘", "收起")
+    private val GLOBE_MENU_EN = listOf("Emoji", "Keyboard Settings", "One-Handed", "Keyboards", "Hide")
 
     fun globeMenuLabels(chinese: Boolean): List<String> =
         if (chinese) GLOBE_MENU_ZH else GLOBE_MENU_EN
@@ -59,8 +59,33 @@ object KeyboardStrings {
     // Emoji page
     fun emojiRecentEmpty(chinese: Boolean): String =
         if (chinese) "暂无常用表情" else "No Recent Emoji"
+    fun emojiSearchHint(chinese: Boolean): String =
+        if (chinese) "搜索表情（拼音也可）" else "Search Emoji (pinyin too)"
+    fun emojiSearchCancel(chinese: Boolean): String =
+        if (chinese) "取消" else "Cancel"
+    fun emojiSearchEmpty(chinese: Boolean): String =
+        if (chinese) "没有找到相关表情" else "No Emoji Found"
+    fun dictationListening(chinese: Boolean): String =
+        if (chinese) "正在听写，松开空格结束" else "Listening… release Space to finish"
+    fun dictationStopped(chinese: Boolean): String =
+        if (chinese) "已停止听写" else "Dictation stopped"
+    fun dictationNeedPermission(chinese: Boolean): String =
+        if (chinese) "听写需要麦克风权限" else "Microphone permission is needed for dictation"
+    fun dictationUnavailable(chinese: Boolean): String =
+        if (chinese) "系统没有可用的语音识别服务" else "No speech recognition service is available"
+    fun dictationFailed(chinese: Boolean): String =
+        if (chinese) "听写失败，请重试" else "Dictation failed, please try again"
+    fun dictationNoSpeech(chinese: Boolean): String =
+        if (chinese) "没有识别到语音" else "No speech was recognized"
 
     // Clipboard page & modal sessions
+    fun clipboardTabLabel(chinese: Boolean, favorites: Boolean): String =
+        if (favorites) {
+            if (chinese) "收藏" else "Favorites"
+        } else {
+            if (chinese) "最近" else "Recent"
+        }
+
     fun clipboardEmpty(chinese: Boolean, favorites: Boolean): String = when {
         favorites && chinese -> "暂无收藏记录"
         favorites -> "No Favorites"
@@ -91,6 +116,8 @@ object KeyboardStrings {
     fun clipboardToastAlreadyFavorited(chinese: Boolean): String = if (chinese) "已在收藏中" else "Already in favorites"
     fun clipboardToastFavoritesFull(chinese: Boolean, maxFavorites: Int): String =
         if (chinese) "最多收藏 $maxFavorites 条" else "Up to $maxFavorites items can be favorited"
+    fun clipboardToastRemovedFavorite(chinese: Boolean): String =
+        if (chinese) "已移出收藏" else "Removed from favorites"
 
     // Rime initialization error toasts (always Chinese mode)
     fun rimeNoSpace(requiredMb: Int): String =

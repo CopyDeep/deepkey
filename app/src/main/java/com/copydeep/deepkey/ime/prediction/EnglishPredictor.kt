@@ -26,9 +26,11 @@ class EnglishPredictor(
         before: CharSequence?,
         limit: Int = 3,
         capitalization: Capitalization = Capitalization.OFF,
+        sentenceCase: Boolean = true,
     ): List<Suggestion> {
         if (limit <= 0) return emptyList()
-        val context = parse(before?.toString().orEmpty())
+        val parsed = parse(before?.toString().orEmpty())
+        val context = if (sentenceCase) parsed else parsed.copy(sentenceStart = false)
         val results = ArrayList<Suggestion>(limit)
 
         if (context.currentToken.isNotEmpty()) {
@@ -39,6 +41,77 @@ class EnglishPredictor(
         }
         return results
     }
+
+    /**
+     * iOS-style Auto-Correction: returns the best spelling correction for the
+     * token in progress, or null when there is nothing safe to rewrite.
+     *
+     * The token must be at least [MIN_AUTOCORRECT_LENGTH] characters, contain
+     * no digits, not be ALL-CAPS (acronyms are left alone), and the chosen
+     * correction must come from a confident 1-edit rule
+     * ([MIN_AUTOCORRECT_PENALTY], e.g. transposition, adjacent key, missing or
+     * doubled letter). Existing dictionary words are never "corrected".
+     */
+    fun autocorrect(
+        before: CharSequence?,
+        capitalization: Capitalization = Capitalization.OFF,
+    ): Suggestion? {
+        val context = parse(before?.toString().orEmpty())
+        val token = context.currentToken
+        if (token.isEmpty() || containsDigit(token)) return null
+        if (token.length < MIN_AUTOCORRECT_LENGTH) return null
+        val letters = token.filter { it.isLetter() }
+        if (letters.length >= 2 && letters.all { it.isUpperCase() }) return null
+        val lowerToken = normalizeLookupKey(token)
+        val lowerPrevious = context.previousWord?.let(::normalizeLookupKey)
+        val raw = lexicon.corrections(lowerToken, AUTOCORRECT_CANDIDATE_WINDOW)
+        if (raw.isEmpty()) return null
+        val ranked = rankCorrections(raw, lowerPrevious)
+        val best = ranked.firstOrNull() ?: return null
+        val penalty = raw.firstOrNull { it.entry.word == best.word }?.penalty ?: return null
+        if (penalty < MIN_AUTOCORRECT_PENALTY) return null
+        val display = displayCompletion(best.display, token, capitalization)
+        if (display == token) return null
+        return Suggestion(
+            label = display,
+            commitText = display,
+            kind = SuggestionKind.COMPLETION,
+            replacePrefix = token.codePointCount(0, token.length),
+            learnWord = asciiLower(display),
+            previousWord = context.previousWord,
+        )
+    }
+
+    /**
+     * Secondary English words offered after Chinese pinyin candidates. Unlike
+     * QuickType this never returns a literal token or autocorrect guess: it
+     * only returns an exact known word, or high-frequency prefix completions
+     * for a prefix of at least three letters.
+     */
+    fun secondaryCandidates(prefix: String, limit: Int = 2): List<String> {
+        if (limit <= 0 || prefix.length < 2 || prefix.any { it !in 'a'..'z' }) return emptyList()
+        val lower = prefix.lowercase()
+        val exact = lexicon.lookup(lower)
+        if (exact != null) return listOf(exact.display).take(limit)
+        if (lower.length < 3) return emptyList()
+        val out = ArrayList<String>(limit)
+        for (entry in lexicon.completions(lower, limit * 3)) {
+            if (entry.word.length <= lower.length) continue
+            if (out.any { it.equals(entry.display, ignoreCase = true) }) continue
+            out += entry.display
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** Decodes a Slide to Type gesture with the offline lexicon. */
+    fun decodeGlide(trace: GlideTrace, limit: Int = 3): List<GlideResult> {
+        if (!isReady) return emptyList()
+        val activeDecoder = glideDecoder ?: GlideDecoder(lexicon).also { glideDecoder = it }
+        return activeDecoder.decode(trace, limit)
+    }
+
+    private var glideDecoder: GlideDecoder? = null
 
     /** Records a suggestion the user accepted. */
     fun recordCommitted(text: String, previousWord: String?) {
@@ -53,6 +126,23 @@ class EnglishPredictor(
         val word = learnableWord(context.currentToken) ?: return
         if (containsDigit(word)) return
         history?.record(sanitizePreviousWord(context.previousWord), word)
+    }
+
+    /**
+     * Conservative Check Spelling signal: the token is long enough to judge,
+     * is not a word, and has no genuine prefix completion. Typing "hel" on the
+     * way to "hello" stays unmarked; "helo" with no completion is marked.
+     */
+    fun hasSpellingError(before: CharSequence?): Boolean {
+        val context = parse(before?.toString().orEmpty())
+        val token = context.currentToken
+        if (token.length < 4 || containsDigit(token)) return false
+        val letters = token.filter { it.isLetter() }
+        if (letters.length >= 2 && letters.all { it.isUpperCase() }) return false
+        val lower = normalizeLookupKey(token)
+        if (lexicon.containsWord(lower)) return false
+        if (lexicon.completions(lower, 1).isNotEmpty()) return false
+        return true
     }
 
     private fun addLiteral(context: Context, out: MutableList<Suggestion>) {
@@ -406,5 +496,8 @@ class EnglishPredictor(
         const val MAX_CONTEXT_CHARS = 160
         const val BIGRAM_BOOST_WINDOW = 8
         const val STATIC_BIGRAM_CORRECTION_BOOST = 1.6
+        const val MIN_AUTOCORRECT_LENGTH = 3
+        const val MIN_AUTOCORRECT_PENALTY = 0.5
+        const val AUTOCORRECT_CANDIDATE_WINDOW = 18
     }
 }

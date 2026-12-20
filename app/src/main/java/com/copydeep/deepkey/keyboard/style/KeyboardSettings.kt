@@ -34,6 +34,24 @@ enum class ChineseLayout {
 }
 
 /**
+ * One-handed keyboard placement, mirroring the iPhone keyboard's left/right
+ * shift layouts. The keyboard keeps its full height and scales horizontally
+ * so the keys move closer to the thumb; a tap on the empty side recentres it.
+ */
+enum class OneHandedMode {
+    OFF,
+    LEFT,
+    RIGHT;
+
+    /** Globe-menu cycle: Off → Left → Right → Off. */
+    fun next(): OneHandedMode = when (this) {
+        OFF -> LEFT
+        LEFT -> RIGHT
+        RIGHT -> OFF
+    }
+}
+
+/**
  * User-adjustable keyboard preferences. Null appearance fields use the built-in
  * default (or automatic policy for bottom blank areas) so "reset to default"
  * and future default tuning stay exact.
@@ -67,6 +85,39 @@ data class KeyboardSettings(
     val fuzzyPinyinEnabled: Boolean = DEFAULT_FUZZY_PINYIN_ENABLED,
     /** Whether 26-key Chinese fallback pinyin typo correction is enabled (default on). */
     val pinyinCorrectionEnabled: Boolean = DEFAULT_PINYIN_CORRECTION_ENABLED,
+    /** Whether iOS-style Auto-Correction applies the best spelling on space/punctuation. */
+    val autoCorrectionEnabled: Boolean = DEFAULT_AUTO_CORRECTION_ENABLED,
+    /** Whether Smart Punctuation substitutes curly quotes, em dashes and ellipses. */
+    val smartPunctuationEnabled: Boolean = DEFAULT_SMART_PUNCTUATION_ENABLED,
+    /** Whether double-tapping Space inserts a period and a space. */
+    val periodShortcutEnabled: Boolean = DEFAULT_PERIOD_SHORTCUT_ENABLED,
+    /** Whether Slide to Type (glide typing) is enabled on the English QWERTY letters plane. */
+    val slideToTypeEnabled: Boolean = DEFAULT_SLIDE_TO_TYPE_ENABLED,
+    /** Whether user-defined Text Replacement shortcuts expand on space/punctuation. */
+    val textReplacementEnabled: Boolean = DEFAULT_TEXT_REPLACEMENT_ENABLED,
+    /** Whether QuickType English predictions and completions are shown. */
+    val predictiveTextEnabled: Boolean = DEFAULT_PREDICTIVE_TEXT_ENABLED,
+    /** Whether inline English predictions are shown as composing text. */
+    val inlinePredictionsEnabled: Boolean = DEFAULT_INLINE_PREDICTIONS_ENABLED,
+    /** Whether spelling errors and correction candidates are shown. */
+    val spellCheckEnabled: Boolean = DEFAULT_SPELL_CHECK_ENABLED,
+    /** Whether sentence-start Auto-Capitalization is applied. */
+    val autoCapitalizationEnabled: Boolean = DEFAULT_AUTO_CAPITALIZATION_ENABLED,
+    /** Whether the character callout bubble is shown while a key is pressed. */
+    val characterPreviewEnabled: Boolean = DEFAULT_CHARACTER_PREVIEW_ENABLED,
+    /** Whether double-tapping Shift locks Caps Lock. */
+    val capsLockEnabled: Boolean = DEFAULT_CAPS_LOCK_ENABLED,
+    /** Whether the first Delete after Slide to Type removes the whole word. */
+    val deleteSlideToTypeByWordEnabled: Boolean = DEFAULT_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED,
+    /** Whether pinyin composition also offers a secondary English word candidate. */
+    val pinyinEnglishSecondaryEnabled: Boolean = DEFAULT_PINYIN_ENGLISH_SECONDARY_ENABLED,
+    /** One-handed placement of the keyboard. */
+    val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
+    /**
+     * Up to two secondary prediction languages used together with English on
+     * the Latin QWERTY keyboard. Empty means mixed prediction is off.
+     */
+    val mixedPredictionLanguages: Set<MixedLanguage> = emptySet(),
 ) {
     /** English QWERTY is always enabled so passwords, URLs, and Latin input stay reliable. */
     val englishEnabled: Boolean
@@ -131,11 +182,26 @@ data class KeyboardSettings(
         keySoundEnabled != FeedbackSettings.DEFAULT_KEY_SOUND_ENABLED ||
             hapticFeedbackEnabled != FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED
 
-    /** True when any feature toggle (quick paste, fuzzy pinyin, pinyin correction) differs from its default. */
+    /** True when any feature toggle differs from its default. */
     fun hasCustomizedFeatures(): Boolean =
         clipboardCapsuleEnabled != DEFAULT_CLIPBOARD_CAPSULE_ENABLED ||
             fuzzyPinyinEnabled != DEFAULT_FUZZY_PINYIN_ENABLED ||
-            pinyinCorrectionEnabled != DEFAULT_PINYIN_CORRECTION_ENABLED
+            pinyinCorrectionEnabled != DEFAULT_PINYIN_CORRECTION_ENABLED ||
+            autoCorrectionEnabled != DEFAULT_AUTO_CORRECTION_ENABLED ||
+            smartPunctuationEnabled != DEFAULT_SMART_PUNCTUATION_ENABLED ||
+            periodShortcutEnabled != DEFAULT_PERIOD_SHORTCUT_ENABLED ||
+            slideToTypeEnabled != DEFAULT_SLIDE_TO_TYPE_ENABLED ||
+            textReplacementEnabled != DEFAULT_TEXT_REPLACEMENT_ENABLED ||
+            predictiveTextEnabled != DEFAULT_PREDICTIVE_TEXT_ENABLED ||
+            inlinePredictionsEnabled != DEFAULT_INLINE_PREDICTIONS_ENABLED ||
+            spellCheckEnabled != DEFAULT_SPELL_CHECK_ENABLED ||
+            autoCapitalizationEnabled != DEFAULT_AUTO_CAPITALIZATION_ENABLED ||
+            characterPreviewEnabled != DEFAULT_CHARACTER_PREVIEW_ENABLED ||
+            capsLockEnabled != DEFAULT_CAPS_LOCK_ENABLED ||
+            deleteSlideToTypeByWordEnabled != DEFAULT_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED ||
+            pinyinEnglishSecondaryEnabled != DEFAULT_PINYIN_ENGLISH_SECONDARY_ENABLED ||
+            oneHandedMode != OneHandedMode.OFF ||
+            mixedPredictionLanguages.isNotEmpty()
 
     /** True when any feedback or feature toggle differs from its default. */
     fun hasCustomizedInteraction(): Boolean =
@@ -172,12 +238,29 @@ data class KeyboardSettings(
         keyFontScale = keyFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
         englishCandidateFontScale = englishCandidateFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
         chineseCandidateFontScale = chineseCandidateFontScale?.takeIf { it.isFinite() }?.let(::clampFontScale),
+        mixedPredictionLanguages = MixedLanguage.entries
+            .filter { it in mixedPredictionLanguages }
+            .take(2)
+            .toSet(),
     )
 
     companion object {
         const val DEFAULT_CLIPBOARD_CAPSULE_ENABLED = true
         const val DEFAULT_FUZZY_PINYIN_ENABLED = true
         const val DEFAULT_PINYIN_CORRECTION_ENABLED = true
+        const val DEFAULT_AUTO_CORRECTION_ENABLED = true
+        const val DEFAULT_SMART_PUNCTUATION_ENABLED = true
+        const val DEFAULT_PERIOD_SHORTCUT_ENABLED = true
+        const val DEFAULT_SLIDE_TO_TYPE_ENABLED = true
+        const val DEFAULT_TEXT_REPLACEMENT_ENABLED = true
+        const val DEFAULT_PREDICTIVE_TEXT_ENABLED = true
+        const val DEFAULT_INLINE_PREDICTIONS_ENABLED = true
+        const val DEFAULT_SPELL_CHECK_ENABLED = true
+        const val DEFAULT_AUTO_CAPITALIZATION_ENABLED = true
+        const val DEFAULT_CHARACTER_PREVIEW_ENABLED = true
+        const val DEFAULT_CAPS_LOCK_ENABLED = true
+        const val DEFAULT_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED = true
+        const val DEFAULT_PINYIN_ENGLISH_SECONDARY_ENABLED = true
 
         val Default = KeyboardSettings()
 

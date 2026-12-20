@@ -100,6 +100,7 @@ class PopupController(
         shiftState: ShiftState,
         metrics: KeyboardMetrics,
         theme: KeyboardTheme,
+        showCallout: Boolean = true,
     ) {
         if (accentActive && pointerId != accentPointer) return
         if (accentActive) {
@@ -112,6 +113,7 @@ class PopupController(
         if (row != null) {
             scheduleAccent(pointerId, key, row, pressX, metrics, theme)
         }
+        if (!showCallout) return
 
         val currentKey = calloutKey
         val samePointerSlide = pointerId == calloutPointer

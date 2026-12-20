@@ -191,7 +191,8 @@ data class T9Metrics(
          * 378/956 = 39.54%, matching QWERTY's 0.38 cap over 36.19%). Keeps 1:1
          * proportions on tall 20:9 phones while scaling down cleanly on 16:9.
          */
-        const val MAX_PORTRAIT_T9_HEIGHT_RATIO = 0.42f
+        const val MAX_PORTRAIT_T9_HEIGHT_RATIO = 0.44f
+        const val PORTRAIT_KEY_SCALE = 1.10f
 
         /** Largest portrait T9 key height (in physical px) allowed for [displayHeightPx]. */
         fun maxPortraitKeyHeightPx(displayHeightPx: Float): Float {
@@ -214,7 +215,8 @@ data class T9Metrics(
             // Mirror PortraitStyle in physical pixels so T9 stays DPI-immune,
             // honors the 42% cap, and keeps its 217pt key area taller than
             // QWERTY's 213pt symbol block at every narrow window width.
-            val widthBasedKeyHeightPx = KEY_HEIGHT_PT * contentWidth / REFERENCE_WIDTH_PT
+            val widthBasedKeyHeightPx =
+                KEY_HEIGHT_PT * contentWidth / REFERENCE_WIDTH_PT * PORTRAIT_KEY_SCALE
             val maxKeyHeightPx = maxPortraitKeyHeightPx(environment.displayHeightPx.toFloat())
             val keyHeightPx = max(1f, min(widthBasedKeyHeightPx, maxKeyHeightPx))
             val scaleY = keyHeightPx / KEY_HEIGHT_PT

@@ -19,6 +19,7 @@ import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
 import com.copydeep.deepkey.ime.emoji.EmojiData
 import com.copydeep.deepkey.ime.emoji.EmojiSection
+import com.copydeep.deepkey.ime.prediction.GlideTrace
 import com.copydeep.deepkey.keyboard.candidate.CandidateLayoutStore
 import com.copydeep.deepkey.keyboard.candidate.CandidateTouchController
 import com.copydeep.deepkey.keyboard.candidate.QuickTypeFadeController
@@ -36,6 +37,7 @@ import com.copydeep.deepkey.keyboard.gesture.ShiftController
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
 import com.copydeep.deepkey.keyboard.gesture.SpaceTrackpadController
 import com.copydeep.deepkey.keyboard.popup.KeyboardToastPopup
+import com.copydeep.deepkey.keyboard.popup.KeyboardChoicePopup
 import com.copydeep.deepkey.keyboard.popup.LanguageMenuController
 import com.copydeep.deepkey.keyboard.popup.PopupController
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
@@ -89,6 +91,16 @@ class KeyboardView @JvmOverloads constructor(
         fun onClipboardMenuSelected() {}
         /** Emoji was chosen from the globe long-press menu. */
         fun onEmojiMenuSelected() {}
+        /** Keyboard Settings was chosen from the globe long-press menu. */
+        fun onKeyboardSettingsMenuSelected() {}
+        /** One-handed layout was chosen from the globe long-press menu. */
+        fun onOneHandedMenuSelected() {}
+        /** Keyboard list was chosen from the globe long-press menu. */
+        fun onKeyboardMenuSelected() {}
+        /** A longer space long-press requested dictation. */
+        fun onDictationMenuSelected() {}
+        /** The space long-press that started dictation was released. */
+        fun onSpaceDictationReleased() {}
         /** Hide was chosen from the globe long-press menu. */
         fun onHideKeyboardMenuSelected() {}
         /** Inserts one emoji from the emoji page. */
@@ -105,6 +117,8 @@ class KeyboardView @JvmOverloads constructor(
         fun onClipboardDelete(tab: ClipboardTab, text: String) {}
         /** Copies one recent record into the independent Favorites page. */
         fun onClipboardFavorite(text: String) {}
+        /** Removes [text] from favorites when the filled star is tapped. */
+        fun onClipboardUnfavorite(text: String) {}
         /** Moves one favorite record earlier (`delta < 0`) or later (`delta > 0`). */
         fun onClipboardMoveFavorite(text: String, delta: Int) {}
         /** Chinese symbols-page kaomoji key. */
@@ -116,6 +130,9 @@ class KeyboardView @JvmOverloads constructor(
         fun onMoveCursor(direction: Int)
         /** The spacebar trackpad ended after moving or holding the cursor. */
         fun onTrackpadEnded() {}
+        fun onTrackpadSelectionBegan() {}
+        fun onTrackpadSelectionMoved(direction: Int) {}
+        fun onTrackpadSelectionEnded() {}
         fun onSuggestion(index: Int)
         fun onCandidate(index: Int)
         /** One Chinese next-word prediction selected while not composing. */
@@ -134,6 +151,8 @@ class KeyboardView @JvmOverloads constructor(
         fun onT9PunctuationConfirm() {}
         /** Expanded candidate panel opened or closed while in T9 punctuation cycling. */
         fun onT9PunctuationPanelExpandedChanged(expanded: Boolean) {}
+        /** A Slide to Type gesture finished; decode and commit a word for [trace]. */
+        fun onGlide(trace: GlideTrace) {}
         /** The active keyboard plane (letters / numbers / symbols) changed. */
         fun onPlaneChanged() {}
         fun onShiftStateChanged()
@@ -194,6 +213,22 @@ class KeyboardView @JvmOverloads constructor(
     internal var chineseInputAllowed: Boolean = true
         private set
 
+    /**
+     * Whether Slide to Type may start on this view. Set by the service from
+     * the `slideToTypeEnabled` setting plus the editor's typing-aid policy.
+     */
+    internal var glideInputEnabled: Boolean = false
+
+    /** Letter key whose slide-up secondary character is armed, or null. */
+    internal var swipeUpKeyId: String? = null
+
+    /** Bottom-bar button currently held down (HIDE/CLIPBOARD), or -1. */
+    internal var pressedBottomBarButton: Int = -1
+
+    /** True when the current English token should be marked as misspelled. */
+    internal var spellCheckError: Boolean = false
+        private set
+
     var inputMode: InputMode = InputMode.ENGLISH
         private set
 
@@ -206,12 +241,21 @@ class KeyboardView @JvmOverloads constructor(
     internal var emojiSections: List<EmojiSection> = emptyList()
         private set
     internal var emojiHistory: List<String> = emptyList()
+    internal var emojiTones: Map<String, List<String>> = emptyMap()
+    /** Start index of English secondary candidates inside the Chinese strip, or -1. */
+    internal var chineseSecondaryStartIndex: Int = -1
+    private var characterPreviewEnabled: Boolean = true
+    private var choicePopup: KeyboardChoicePopup? = null
         private set
     private var emojiHistoryDirty = false
 
     internal var clipboardRecentEntries: List<String> = emptyList()
         private set
     internal var clipboardFavoriteEntries: List<String> = emptyList()
+        private set
+    internal var clipboardRecentTimestamps: List<Long> = emptyList()
+        private set
+    internal var clipboardFavoriteTimestamps: List<Long> = emptyList()
         private set
 
     internal val geometry = KeyboardGeometryStore(this)
@@ -381,6 +425,8 @@ class KeyboardView @JvmOverloads constructor(
     fun setEmojiData(data: EmojiData) {
         val anchor = if (isEmojiPageActive) emojiPage.currentAnchor() else null
         emojiSections = data.sections
+        emojiTones = data.tones
+        emojiPage.setSearchEntries(data.search)
         if (isEmojiPageActive) {
             geometry.rebuildEmojiLayout()
             emojiPage.onLayoutChanged(anchor ?: (EmojiCategory.SMILEYS_PEOPLE to 0))
@@ -424,10 +470,17 @@ class KeyboardView @JvmOverloads constructor(
     fun setClipboardEntries(
         recent: List<String>,
         favorites: List<String> = emptyList(),
+        recentTimestamps: List<Long> = emptyList(),
+        favoriteTimestamps: List<Long> = emptyList(),
     ) {
-        val changed = clipboardRecentEntries != recent || clipboardFavoriteEntries != favorites
+        val changed = clipboardRecentEntries != recent ||
+            clipboardFavoriteEntries != favorites ||
+            clipboardRecentTimestamps != recentTimestamps ||
+            clipboardFavoriteTimestamps != favoriteTimestamps
         clipboardRecentEntries = recent
         clipboardFavoriteEntries = favorites
+        clipboardRecentTimestamps = recentTimestamps
+        clipboardFavoriteTimestamps = favoriteTimestamps
         if (changed || (recent.isEmpty() && favorites.isEmpty())) {
             renderer.clearClipboardCaches()
         }
@@ -441,6 +494,19 @@ class KeyboardView @JvmOverloads constructor(
 
     internal fun clipboardViewerMaxScrollPx(text: String, layout: ClipboardPageLayout): Float =
         renderer.clipboardViewerMaxScrollPx(text, layout)
+
+    /** Shows a small iOS-style vertical choice card anchored above the globe key. */
+    internal fun showGlobeChoicePopup(labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        val anchor = geometry.keyRects.firstOrNull { it.key.type == KeyType.LANGUAGE }?.rect ?: return
+        val popup = choicePopup ?: KeyboardChoicePopup(this).also { choicePopup = it }
+        popup.show(anchor, metrics, theme, labels, selected, onPick)
+    }
+
+    internal fun dismissChoicePopup() {
+        choicePopup?.dismiss()
+    }
+
+    internal fun isChoicePopupShowing(): Boolean = choicePopup?.isShowing == true
 
     fun showEmojiPage() {
         showFullPage(KeyboardPage.EMOJI)
@@ -610,8 +676,21 @@ class KeyboardView @JvmOverloads constructor(
     fun setSuggestions(list: List<String>) =
         strip.setStripItems(StripMode.QUICKTYPE, list)
 
-    fun setChineseCandidates(list: List<String>) =
+    fun setSpellCheckError(error: Boolean) {
+        if (spellCheckError == error) return
+        spellCheckError = error
+        invalidate()
+    }
+
+    fun setChineseCandidates(list: List<String>) {
+        chineseSecondaryStartIndex = -1
         strip.setStripItems(StripMode.CHINESE, list)
+    }
+
+    fun setChineseCandidates(primary: List<String>, secondary: List<String>) {
+        chineseSecondaryStartIndex = if (secondary.isEmpty()) -1 else primary.size
+        strip.setStripItems(StripMode.CHINESE, primary + secondary)
+    }
 
     fun setChinesePredictions(list: List<String>) =
         strip.setStripItems(StripMode.CHINESE_PREDICTION, list)
@@ -673,6 +752,7 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         toastPopup?.dismiss()
+        dismissChoicePopup()
         touch.resetInteractiveState(
             resetCandidateEditor = false,
             revertPlane = false,
@@ -699,9 +779,40 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     fun setSettings(newSettings: KeyboardSettings) {
-        if (!geometry.updateSettings(newSettings)) return
+        characterPreviewEnabled = newSettings.characterPreviewEnabled
+        shift.capsLockEnabled = newSettings.capsLockEnabled
+        if (!geometry.updateSettings(newSettings)) {
+            invalidate()
+            return
+        }
         requestLayout()
         invalidate()
+    }
+
+    /**
+     * Converts a raw pixel-space touching trace into a normalized [GlideTrace]
+     * with the current letter-key centers. Returns null before the view has a
+     * measured width or while the letters plane is not showing A–Z keys.
+     */
+    internal fun buildGlideTrace(pointsPx: FloatArray): GlideTrace? {
+        val viewWidth = width.toFloat()
+        if (viewWidth <= 0f || pointsPx.size < 6) return null
+        val normalized = FloatArray(pointsPx.size) { pointsPx[it] / viewWidth }
+        val centers = FloatArray(52) { -1f }
+        var found = 0
+        for (item in geometry.keyRects) {
+            if (item.key.type != KeyType.CHAR) continue
+            val label = labelOf(item.key)
+            if (label.length != 1) continue
+            val ch = label[0].lowercaseChar()
+            if (ch !in 'a'..'z') continue
+            val index = (ch - 'a') * 2
+            centers[index] = item.rect.centerX() / viewWidth
+            centers[index + 1] = item.rect.centerY() / viewWidth
+            found++
+        }
+        if (found < 2) return null
+        return GlideTrace(normalized, centers)
     }
 
     internal fun setEnvironmentOverrideForTest(override: KeyboardEnvironment?) {
@@ -824,6 +935,7 @@ class KeyboardView @JvmOverloads constructor(
             shiftState,
             metrics,
             theme,
+            showCallout = characterPreviewEnabled,
         )
     }
 

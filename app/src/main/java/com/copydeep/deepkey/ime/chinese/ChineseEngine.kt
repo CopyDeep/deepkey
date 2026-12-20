@@ -54,6 +54,9 @@ interface ChineseEngine {
     /** Current composing state, or null when not composing. */
     val composing: ComposingState?
 
+    /** Current per-character QWERTY tap hints, for optional correction scoring. */
+    fun currentTapHints(): List<PinyinTapHint> = emptyList()
+
     /**
      * Full literal reading to keep in the editor when the user ends composing
      * without choosing a candidate (Return/确认, language switch, uppercase).

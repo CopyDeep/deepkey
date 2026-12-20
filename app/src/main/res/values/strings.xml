@@ -249,4 +249,73 @@
     <string name="data_emoji_count_badge" translatable="false">×%d</string>
     <string name="data_clipboard_rank" translatable="false">#%d</string>
     <string name="data_clipboard_meta_format" translatable="false">%1$s · %2$s</string>
+
+    <!-- iOS typing aids -->
+    <string name="settings_section_typing_aids">Typing Aids</string>
+    <string name="setting_autocorrect_title">Auto-Correction</string>
+    <string name="setting_autocorrect_sub">Correct misspelled English words on space; tap the quoted word to undo</string>
+    <string name="setting_smart_punctuation_title">Smart Punctuation</string>
+    <string name="setting_smart_punctuation_sub">Curly quotes, em dashes and ellipses</string>
+    <string name="setting_period_shortcut_title">Period Shortcut</string>
+    <string name="setting_period_shortcut_sub">Double-tap Space to insert a period and a space</string>
+    <string name="setting_slide_to_type_title">Slide to Type</string>
+    <string name="setting_slide_to_type_sub">Glide across letters to type English words offline</string>
+    <string name="setting_text_replacement_title">Text Replacement</string>
+    <string name="setting_pinyin_english_title">English in Pinyin Candidates</string>
+    <string name="setting_pinyin_english_sub">Offer a secondary English word after Chinese pinyin candidates</string>
+    <string name="setting_english_aids_title">English Typing Aids</string>
+    <string name="setting_english_aids_sub">Fine-grained prediction, spelling, preview and Caps Lock controls</string>
+    <string name="setting_english_aids_value">%1$d/8 on</string>
+    <string name="setting_predictive_text_title">Predictive Text</string>
+    <string name="setting_predictive_text_sub">Show English QuickType predictions and completions</string>
+    <string name="setting_inline_predictions_title">Inline Predictions</string>
+    <string name="setting_inline_predictions_sub">Show the predicted suffix inside the text field</string>
+    <string name="setting_check_spelling_title">Check Spelling</string>
+    <string name="setting_check_spelling_sub">Mark misspelled English words and show corrections</string>
+    <string name="setting_auto_capitalization_title">Auto-Capitalization</string>
+    <string name="setting_auto_capitalization_sub">Capitalize the first word of a sentence automatically</string>
+    <string name="setting_character_preview_title">Character Preview</string>
+    <string name="setting_character_preview_sub">Show a larger callout while a key is pressed</string>
+    <string name="setting_enable_caps_lock_title">Enable Caps Lock</string>
+    <string name="setting_enable_caps_lock_sub">Double-tap Shift to lock uppercase</string>
+    <string name="setting_delete_slide_word_title">Delete Slide-to-Type by Word</string>
+    <string name="setting_delete_slide_word_sub">First Delete after a glide removes the whole word</string>
+    <string name="setting_mixed_prediction_title">Mixed Prediction</string>
+    <string name="setting_mixed_prediction_sub">Predict in two or three languages on the English QWERTY keyboard</string>
+    <string name="setting_mixed_prediction_off">Off</string>
+    <string name="setting_mixed_prediction_zh">Chinese Pinyin</string>
+    <string name="setting_mixed_prediction_es">Spanish</string>
+    <string name="setting_mixed_prediction_fr">French</string>
+    <string name="setting_mixed_prediction_zh_es">Chinese Pinyin + Spanish</string>
+    <string name="setting_mixed_prediction_zh_fr">Chinese Pinyin + French</string>
+    <string name="setting_mixed_prediction_es_fr">Spanish + French</string>
+    <string name="setting_text_replacement_value">%1$d</string>
+    <string name="setting_one_handed_title">One-Handed Keyboard</string>
+    <string name="setting_one_handed_sub">Move the keyboard nearer to your thumb</string>
+    <string name="one_handed_off">Off</string>
+    <string name="one_handed_left">Left</string>
+    <string name="one_handed_right">Right</string>
+    <string name="text_replacement_title">Text Replacement</string>
+    <string name="text_replacement_intro">Type a shortcut, then a space, punctuation mark or Return to expand it into the full phrase. Everything stays on this device.</string>
+    <string name="text_replacement_add">Add Phrase</string>
+    <string name="text_replacement_export">Export Shortcuts</string>
+    <string name="text_replacement_import">Import Shortcuts</string>
+    <string name="text_replacement_export_done">Exported %1$d shortcuts</string>
+    <string name="text_replacement_import_done">Imported %1$d shortcuts</string>
+    <string name="text_replacement_import_failed">Could not read that file</string>
+    <string name="text_replacement_export_failed">Could not write that file</string>
+    <string name="text_replacement_shortcut">Shortcut</string>
+    <string name="text_replacement_phrase">Phrase</string>
+    <string name="text_replacement_empty">No shortcuts yet</string>
+    <string name="text_replacement_edit_title">Edit Phrase</string>
+    <string name="text_replacement_add_title">Add Phrase</string>
+    <string name="text_replacement_save">Save</string>
+    <string name="text_replacement_no_shortcut">Dictionary word</string>
+    <string name="text_replacement_invalid_shortcut">Shortcuts can’t be empty or contain spaces.</string>
+    <string name="text_replacement_invalid_phrase">Enter a phrase to expand to.</string>
+    <string name="text_replacement_delete_title">Delete “%1$s”?</string>
+    <string name="text_replacement_delete_message">This shortcut will no longer expand.</string>
+
+    <string name="text_replacement_delete_confirm_title">Delete Shortcut?</string>
+    <string name="text_replacement_delete_action">Delete</string>
 </resources>

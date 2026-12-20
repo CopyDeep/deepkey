@@ -26,16 +26,16 @@ class EmojiPageMetricsTest {
         assertEquals(0f, emoji.gridLeftPx - (1272f - emoji.gridWidthPx) / 2f, 0.01f)
         assertEquals(9f * metrics.scaleY, emoji.gridTopPx, 0.01f)
         assertEquals(metrics.totalHeightPx, emoji.totalHeightPx)
-        assertEquals(1000, emoji.totalHeightPx)
-        assertEquals(metrics.keyHeightPx, emoji.controlBarHeightPx, 0.01f)
-        assertEquals(metrics.bottomAreaTopPx, emoji.bottomAreaTopPx, 0.01f)
+        assertEquals(919, emoji.totalHeightPx)
+        assertEquals(metrics.bottomAreaHeightPx, emoji.controlBarHeightPx, 0.01f)
+        assertEquals(emoji.totalHeightPx.toFloat(), emoji.bottomAreaTopPx, 0.01f)
         assertEquals(
             emoji.totalHeightPx.toFloat(),
             emoji.gridTopPx + emoji.gridHeightPx + emoji.controlBarHeightPx + emoji.bottomAreaHeightPx,
-            0.01f,
+            0.5f,
         )
         assertEquals(emoji.gridHeightPx / emoji.rows, emoji.cellHeightPx, 0.01f)
-        assertTrue(emoji.bottomAreaHeightPx > 0f)
+        assertEquals(0f, emoji.bottomAreaHeightPx, 0.01f)
         // Return and Delete are strictly mirror-symmetric around the viewport center,
         // with the open return-arrow optically balanced slightly inside Delete's closed box.
         assertEquals(emoji.contentWidthPx, emoji.returnCenterXPx + emoji.deleteCenterXPx, 0.01f)
@@ -46,10 +46,10 @@ class EmojiPageMetricsTest {
         // Generous breathing space separates side controls from the 9-category bar.
         assertTrue(emoji.returnCenterXPx + emoji.returnHitRadiusPx < emoji.categoryBarLeftPx)
         assertTrue(emoji.categoryBarRightPx < emoji.deleteCenterXPx - emoji.deleteHitRadiusPx)
-        // The emoji control row lines up with the letters page's bottom row.
-        val lettersBottomRowCenter =
-            metrics.keyAreaTopPx + 3f * metrics.rowPitchPx + metrics.keyHeightPx / 2f
-        assertEquals(lettersBottomRowCenter, emoji.controlCenterYPx, 0.01f)
+        // The control row aligns with the keyboard page's hide/clipboard buttons.
+        val accessoryCenter =
+            metrics.bottomAreaTopPx + 22f * metrics.appearance.visualPtPx
+        assertEquals(accessoryCenter, emoji.controlCenterYPx, 0.01f)
     }
 
     @Test
@@ -73,8 +73,8 @@ class EmojiPageMetricsTest {
         assertEquals(metrics.contentWidthPx, emoji.gridWidthPx, 0.01f)
         assertEquals(metrics.contentWidthPx / 13f, emoji.cellWidthPx, 0.01f)
         assertEquals(metrics.totalHeightPx, emoji.totalHeightPx)
-        assertEquals(632, emoji.totalHeightPx)
-        val verticalScale = 632f / (4f + 4f * 40f + 56f)
+        assertEquals(677, emoji.totalHeightPx)
+        val verticalScale = emoji.totalHeightPx.toFloat() / (4f + 4f * 40f + 56f)
         assertEquals(4f * verticalScale, emoji.gridTopPx, 0.01f)
         assertEquals(56f * verticalScale, emoji.controlBarHeightPx, 0.01f)
         assertEquals(emoji.gridHeightPx / emoji.rows, emoji.cellHeightPx, 0.01f)

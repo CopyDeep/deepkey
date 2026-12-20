@@ -7,6 +7,7 @@ import android.util.SparseLongArray
 import android.view.MotionEvent
 import com.copydeep.deepkey.keyboard.KeyRect
 import com.copydeep.deepkey.keyboard.KeyType
+import com.copydeep.deepkey.keyboard.SecondaryKeyLabels
 import com.copydeep.deepkey.keyboard.KeyboardView
 import com.copydeep.deepkey.keyboard.candidate.CandidateTouchController
 import com.copydeep.deepkey.keyboard.core.FeedbackPolicy
@@ -31,6 +32,88 @@ class KeyGestureCoordinator(
     /** Pointers that originated on a slide-capable key (CHAR, KAOMOJI, or SPACE). */
     private val slideCapablePointers = SparseBooleanArray()
     private val lingeringPressed = HashMap<String, Runnable>()
+
+    /** At most one Slide to Type trace is collected at a time. */
+    private val glideSessions = HashMap<Int, GlideSession>()
+
+    /** Per-pointer slide-up session for the secondary character above a letter key. */
+    private val swipeUpSessions = HashMap<Int, SwipeUpSession>()
+
+    private class SwipeUpSession(
+        val keyId: String,
+        val startX: Float,
+        val startY: Float,
+        val symbol: String,
+        val keyWidthPx: Float,
+        val keyHeightPx: Float,
+    ) {
+        var active: Boolean = false
+
+        fun shouldActivate(x: Float, y: Float): Boolean {
+            val upward = startY - y
+            val drift = kotlin.math.abs(x - startX)
+            return upward >= keyHeightPx * SWIPE_UP_TRIGGER_FRACTION &&
+                drift <= keyWidthPx * SWIPE_UP_MAX_DRIFT_FRACTION
+        }
+
+        companion object {
+            const val SWIPE_UP_TRIGGER_FRACTION = 0.30f
+            const val SWIPE_UP_MAX_DRIFT_FRACTION = 0.8f
+        }
+    }
+
+    private class GlideSession(startX: Float, startY: Float) {
+        val points = ArrayList<Float>(128)
+        val visitedLetters = HashSet<Char>(8)
+        var pathLengthPx = 0f
+            private set
+        private var lastX = startX
+        private var lastY = startY
+
+        init {
+            points.add(startX)
+            points.add(startY)
+        }
+
+        fun move(x: Float, y: Float, letter: Char?) {
+            val dx = x - lastX
+            val dy = y - lastY
+            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (distance < MOVE_SAMPLE_PX) return
+            pathLengthPx += distance
+            lastX = x
+            lastY = y
+            if (points.size < MAX_POINTS * 2) {
+                points.add(x)
+                points.add(y)
+            }
+            if (letter != null) visitedLetters.add(letter)
+        }
+
+        fun finish(x: Float, y: Float) {
+            val dx = x - lastX
+            val dy = y - lastY
+            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+            pathLengthPx += distance
+            lastX = x
+            lastY = y
+            if (points.size < MAX_POINTS * 2) {
+                points.add(x)
+                points.add(y)
+            }
+        }
+
+        fun qualifies(): Boolean =
+            visitedLetters.size >= MIN_GLIDE_LETTERS && points.size >= 3
+
+        fun toFloatArray(): FloatArray = FloatArray(points.size) { points[it] }
+
+        companion object {
+            const val MOVE_SAMPLE_PX = 2f
+            const val MAX_POINTS = 320
+            const val MIN_GLIDE_LETTERS = 3
+        }
+    }
 
     /** Handles the key part of ACTION_DOWN / ACTION_POINTER_DOWN. */
     fun onPointerDown(event: MotionEvent, index: Int) {
@@ -82,6 +165,37 @@ class KeyGestureCoordinator(
             slideCapablePointers.put(pointerId, true)
         } else {
             slideCapablePointers.delete(pointerId)
+        }
+        if (canStartGlide(key)) {
+            // Only the primary gesture pointer owns a glide; a second finger cancels it
+            // and keeps the regular two-thumb/chord behaviour.
+            if (glideSessions.isNotEmpty()) glideSessions.clear()
+            glideSessions[pointerId] = GlideSession(x, y).also { it.visitedLetters.add(glideLetterOf(key)!!) }
+        } else {
+            if (glideSessions.isNotEmpty()) glideSessions.clear()
+        }
+        val secondary = SecondaryKeyLabels.forKey(
+            plane = view.plane,
+            key = key.key,
+            chineseKeyboard = view.inputMode.isChinese,
+        )
+        if (secondary != null) {
+            if (swipeUpSessions.isNotEmpty()) {
+                swipeUpSessions.clear()
+                view.swipeUpKeyId = null
+            }
+            swipeUpSessions[pointerId] = SwipeUpSession(
+                keyId = key.key.id,
+                startX = x,
+                startY = y,
+                symbol = secondary,
+                keyWidthPx = key.rect.width(),
+                keyHeightPx = key.rect.height(),
+            )
+        } else if (swipeUpSessions.isNotEmpty()) {
+            // A second pointer (or a non-letter key) cancels the pending slide-up.
+            swipeUpSessions.clear()
+            view.swipeUpKeyId = null
         }
         cancelLingeringPress(key.key.id)
         view.feedback(FeedbackPolicy.eventForKey(key.key.type))
@@ -140,6 +254,7 @@ class KeyGestureCoordinator(
                 continue
             }
             if (view.languageMenu.isActive) continue
+            if (view.trackpad.isDictationGesture(pointerId)) continue
             // Once active, the spacebar trackpad owns the keyboard regardless
             // of where the finger travels (including outside the key area), and
             // other pointers must not interfere.
@@ -157,8 +272,38 @@ class KeyGestureCoordinator(
                 continue
             }
             if (pointerId == view.shift.slidePointerId) {
+                glideSessions.remove(pointerId)
                 handleShiftSlideMove(pointerId, x, y)
                 continue
+            }
+
+            val swipeUp = swipeUpSessions[pointerId]
+            if (swipeUp != null) {
+                if (view.popupController.isAccentActiveFor(pointerId)) {
+                    cancelSwipeUp(pointerId)
+                } else if (!swipeUp.active && swipeUp.shouldActivate(x, y)) {
+                    swipeUp.active = true
+                    glideSessions.remove(pointerId)
+                    if (view.popupController.ownsCallout(pointerId)) {
+                        view.popupController.dismissCallout()
+                    }
+                    view.popupController.clearPreview(pointerId)
+                    view.geometry.keyRects.firstOrNull { it.key.id == swipeUp.keyId }?.let { rect ->
+                        pressed.put(pointerId, rect)
+                    }
+                    view.swipeUpKeyId = swipeUp.keyId
+                    view.invalidate()
+                    continue
+                }
+                if (swipeUp.active) continue
+            }
+
+            glideSessions[pointerId]?.let { session ->
+                if (view.popupController.isAccentActiveFor(pointerId)) {
+                    glideSessions.remove(pointerId)
+                } else {
+                    session.move(x, y, glideLetterAt(x, y))
+                }
             }
 
             val key = pressed.get(pointerId)
@@ -197,6 +342,21 @@ class KeyGestureCoordinator(
     /** Handles the key part of ACTION_UP / ACTION_POINTER_UP. */
     fun onPointerUp(event: MotionEvent, index: Int) {
         val pointerId = event.getPointerId(index)
+
+        val swipeUp = swipeUpSessions.remove(pointerId)
+        if (swipeUp != null) {
+            if (view.swipeUpKeyId == swipeUp.keyId) view.swipeUpKeyId = null
+            if (swipeUp.active && !view.popupController.isAccentActiveFor(pointerId)) {
+                if (view.popupController.ownsCallout(pointerId)) {
+                    view.popupController.dismissCallout()
+                }
+                view.popupController.clearPreview(pointerId)
+                removePointer(pointerId)
+                view.listener?.onAccentChar(swipeUp.symbol)
+                view.invalidate()
+                return
+            }
+        }
 
         if (view.languageMenu.up(pointerId)) {
             removePointer(pointerId)
@@ -293,6 +453,31 @@ class KeyGestureCoordinator(
             return
         }
 
+        val pendingGlide = glideSessions.remove(pointerId)
+        if (pendingGlide != null &&
+            !view.popupController.isAccentActiveFor(pointerId) &&
+            pointerId != view.shift.slidePointerId &&
+            pointerId != view.shift.holdPointerId
+        ) {
+            pendingGlide.finish(event.getX(index), event.getY(index))
+            if (pendingGlide.qualifies() &&
+                view.width > 0 &&
+                pendingGlide.pathLengthPx / view.width >= MIN_GLIDE_PATH_WIDTH_FRACTION
+            ) {
+                val trace = view.buildGlideTrace(pendingGlide.toFloatArray())
+                if (trace != null) {
+                    if (view.popupController.ownsCallout(pointerId)) {
+                        view.popupController.dismissCallout()
+                    }
+                    view.popupController.clearPreview(pointerId)
+                    removePointer(pointerId)
+                    view.listener?.onGlide(trace)
+                    view.invalidate()
+                    return
+                }
+            }
+        }
+
         val key = pressed.get(pointerId)
         val downAt = pressedDownAt.get(pointerId, 0L)
         val pending = pendingText.get(pointerId)
@@ -324,13 +509,14 @@ class KeyGestureCoordinator(
             }
         } else if (pointerId == view.trackpad.activePointerId) {
             val wasTrackpad = view.trackpad.isActive
+            val wasDictation = view.trackpad.isDictationGesture(pointerId)
             view.trackpad.cancel()
             if (view.popupController.ownsCallout(pointerId)) {
                 view.popupController.dismissCallout()
             }
             if (wasTrackpad) {
                 view.onTrackpadEnded()
-            } else if (key != null) {
+            } else if (!wasDictation && key != null) {
                 view.performKey(key, pending)
             }
         } else if (key != null && !view.trackpad.isActive) {
@@ -370,6 +556,38 @@ class KeyGestureCoordinator(
         pressedDownAt.clear()
         pendingText.clear()
         slideCapablePointers.clear()
+        glideSessions.clear()
+        swipeUpSessions.clear()
+        view.swipeUpKeyId = null
+    }
+
+    private fun cancelSwipeUp(pointerId: Int) {
+        if (swipeUpSessions.remove(pointerId) != null) {
+            view.swipeUpKeyId = null
+            view.invalidate()
+        }
+    }
+
+    private fun canStartGlide(key: KeyRect): Boolean =
+        view.glideInputEnabled &&
+            !view.isT9Grid &&
+            !view.inputMode.isChinese &&
+            glideLetterOf(key) != null
+
+    private fun glideLetterOf(key: KeyRect): Char? {
+        if (key.key.type != KeyType.CHAR) return null
+        val label = view.labelOf(key.key)
+        if (label.length != 1) return null
+        val ch = label[0].lowercaseChar()
+        return if (ch in 'a'..'z') ch else null
+    }
+
+    private fun glideLetterAt(x: Float, y: Float): Char? =
+        view.findKey(x, y)?.let(::glideLetterOf)
+
+    private companion object {
+        /** Minimum trace length as a fraction of keyboard width (~2.5 letter keys). */
+        const val MIN_GLIDE_PATH_WIDTH_FRACTION = 0.22f
     }
 
     /** Clears any short post-release pressed-color timers (e.g. on plane switch). */
@@ -389,6 +607,9 @@ class KeyGestureCoordinator(
             pressedDownAt.clear()
             pendingText.clear()
             slideCapablePointers.clear()
+            glideSessions.clear()
+            swipeUpSessions.clear()
+            view.swipeUpKeyId = null
             return
         }
         val kept1Key = if (keepPointerId >= 0) pressed.get(keepPointerId) else null
@@ -408,6 +629,8 @@ class KeyGestureCoordinator(
         pressedDownAt.clear()
         pendingText.clear()
         slideCapablePointers.clear()
+        glideSessions.keys.retainAll(setOf(keepPointerId, secondKeepPointerId))
+        swipeUpSessions.keys.retainAll(setOf(keepPointerId, secondKeepPointerId))
         if (kept1Key != null) pressed.put(keepPointerId, kept1Key)
         if (kept1DownAtIndex >= 0) pressedDownAt.put(keepPointerId, kept1DownAt)
         if (kept1Text != null) pendingText.put(keepPointerId, kept1Text)

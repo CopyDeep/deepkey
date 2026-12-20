@@ -10,8 +10,8 @@ import com.copydeep.deepkey.keyboard.tuning.ResolvedCancelThresholds
 
 /**
  * Long-press state for the globe key. A press held for the standard long-press
- * delay opens a three-row menu (Clipboard, Emoji, Hide) with Hide selected by
- * default; the finger can slide between rows before lifting.
+ * delay opens a five-row menu (Emoji, Keyboard Settings, One-Handed, Keyboards, Hide) with Hide selected by default; the
+ * finger can slide between rows before lifting.
  */
 internal class LanguageMenuController(
     private val view: KeyboardView,
@@ -22,9 +22,11 @@ internal class LanguageMenuController(
 ) {
 
     companion object {
-        const val CLIPBOARD = 0
-        const val EMOJI = 1
-        const val HIDE = 2
+        const val EMOJI = 0
+        const val SETTINGS = 1
+        const val ONE_HANDED = 2
+        const val KEYBOARDS = 3
+        const val HIDE = 4
     }
 
     private var popup: LanguageMenuPopup? = null
@@ -106,7 +108,7 @@ internal class LanguageMenuController(
             return true
         }
         val index = popup?.indexAt(y) ?: -1
-        if (index in CLIPBOARD..HIDE) {
+        if (index in EMOJI..HIDE) {
             if (index != selected) {
                 selected = index
                 popup?.updateSelection(index)
@@ -124,8 +126,10 @@ internal class LanguageMenuController(
         cancel()
         if (!wasActive) return false
         when (choice) {
-            CLIPBOARD -> view.listener?.onClipboardMenuSelected()
             EMOJI -> view.listener?.onEmojiMenuSelected()
+            SETTINGS -> view.listener?.onKeyboardSettingsMenuSelected()
+            ONE_HANDED -> view.listener?.onOneHandedMenuSelected()
+            KEYBOARDS -> view.listener?.onKeyboardMenuSelected()
             HIDE -> view.listener?.onHideKeyboardMenuSelected()
         }
         return true

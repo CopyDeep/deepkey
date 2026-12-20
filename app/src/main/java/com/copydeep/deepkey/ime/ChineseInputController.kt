@@ -146,6 +146,35 @@ class ChineseInputController(
         return true
     }
 
+    /**
+     * Replaces the active pinyin composition with an English secondary word.
+     * The pinyin literal is first committed by finishComposingText, then
+     * deleted and replaced inside the same input operation so no stale Rime
+     * candidates survive.
+     */
+    fun commitEnglishReplacement(word: String): Boolean =
+        commitReplacement(word, appendSpace = true)
+
+    fun commitReplacement(word: String, appendSpace: Boolean = false): Boolean {
+        if (!isChineseMode()) return false
+        val session = sessionProvider() ?: return false
+        val literal = session.chineseLiteralText() ?: return false
+        if (literal.isEmpty() || word.isEmpty()) return false
+        if (literal != lastComposingText) {
+            editor.setComposingText(literal)
+        }
+        onComposingSpanEnded()
+        editor.finishComposing()
+        session.resetChinese()
+        lastComposingText = null
+        clearPending()
+        editor.replaceBeforeCursor(
+            literal.codePointCount(0, literal.length),
+            if (appendSpace) "$word " else word,
+        )
+        return true
+    }
+
     fun selectCandidate(index: Int): Boolean {
         if (!isChineseMode()) return false
         val session = sessionProvider() ?: return false

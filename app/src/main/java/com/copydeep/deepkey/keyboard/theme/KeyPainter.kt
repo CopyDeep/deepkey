@@ -7,6 +7,7 @@ import com.copydeep.deepkey.keyboard.KeyRect
 import com.copydeep.deepkey.keyboard.KeyType
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.Plane
+import com.copydeep.deepkey.keyboard.SecondaryKeyLabels
 import com.copydeep.deepkey.keyboard.gesture.ShiftState
 import com.copydeep.deepkey.keyboard.t9.T9Metrics
 import com.copydeep.deepkey.keyboard.tuning.KeyboardTuning
@@ -30,6 +31,10 @@ class KeyRenderState(
     var t9CrossPopupKeyId: String? = null,
     var t9BlankKeyId: String? = null,
     var t9ActivePunctKeyId: String? = null,
+    /** Letter key whose secondary (slide-up) character is currently armed. */
+    var swipeUpKeyId: String? = null,
+    /** Chinese QWERTY shows uppercase letter faces and curly-quote H/J hints. */
+    var chineseKeyboard: Boolean = false,
     val isPressed: (KeyRect) -> Boolean,
 )
 
@@ -142,14 +147,38 @@ class KeyPainter(
                 ) {
                     return
                 }
-                val label = KeyLabels.displayLabelOf(key, state.plane, state.shiftState)
+                val rawLabel = KeyLabels.displayLabelOf(key, state.plane, state.shiftState)
+                val label = if (state.chineseKeyboard &&
+                    state.plane == Plane.LETTERS &&
+                    key.chars.size > 1
+                ) {
+                    rawLabel.uppercase()
+                } else {
+                    rawLabel
+                }
+                val secondary = if (t9 == null) {
+                    SecondaryKeyLabels.forKey(state.plane, key, state.chineseKeyboard)
+                } else {
+                    null
+                }
                 val baseSize = t9?.digitFontSizePx ?: metrics.fontSizePx
+                // Letter keys carry a small superscript character, so the main
+                // glyph shrinks to the reference proportion and moves down;
+                // otherwise a 25pt letter collides with the superscript inside
+                // the 45pt-tall Android key cap.
+                val mainSize = if (secondary != null) {
+                    baseSize * SECONDARY_LETTER_FONT_SCALE
+                } else {
+                    baseSize
+                }
+                val mainCenterY = rect.centerY() +
+                    if (secondary != null) rect.height() * SECONDARY_MAIN_LABEL_SHIFT_RATIO else 0f
                 KeyboardGlyphs.drawOpticalGlyph(
                     canvas = canvas,
                     label = label,
                     centerX = rect.centerX(),
-                    centerY = rect.centerY(),
-                    baseFontSizePx = baseSize,
+                    centerY = mainCenterY,
+                    baseFontSizePx = mainSize,
                     color = theme.text,
                     alpha = contentAlpha,
                     textPaint = paints.text,
@@ -161,8 +190,25 @@ class KeyPainter(
                     fontMetrics = paints.fontMetrics,
                     verticalAlignment = KeyboardGlyphs.VerticalAlignment.INK_FOR_SCALED,
                     maxMultiCharWidth = max(0f, rect.width() - metrics.appearance.cap.labelInsetPx * 2f),
-                    sharedBaseline = rect.centerY() + charBaselineOffset,
+                    sharedBaseline = mainCenterY + charBaselineOffset,
                 )
+                if (secondary != null) {
+                    val restoreTypeface = paints.text.typeface
+                    val restoreSize = paints.text.textSize
+                    val armed = state.swipeUpKeyId == key.id
+                    paints.text.typeface = if (armed) paints.typefaceMedium else paints.typefaceRegular
+                    paints.text.textSize = baseSize * SECONDARY_FONT_SIZE_RATIO
+                    paints.text.color = if (armed) theme.accentSelected else theme.keySecondaryText
+                    paints.text.alpha = contentAlpha
+                    paints.text.getFontMetrics(paints.fontMetrics)
+                    val secondaryCenterY = rect.top + rect.height() * SECONDARY_CENTER_Y_RATIO
+                    val secondaryBaseline =
+                        secondaryCenterY - (paints.fontMetrics.ascent + paints.fontMetrics.descent) * 0.5f
+                    canvas.drawText(secondary, rect.centerX(), secondaryBaseline, paints.text)
+                    paints.text.typeface = restoreTypeface
+                    paints.text.textSize = restoreSize
+                    paints.text.alpha = 255
+                }
             }
 
             KeyType.T9_LETTER,
@@ -301,3 +347,8 @@ class KeyPainter(
         }
     }
 }
+
+private const val SECONDARY_FONT_SIZE_RATIO = 0.44f
+private const val SECONDARY_CENTER_Y_RATIO = 0.19f
+private const val SECONDARY_MAIN_LABEL_SHIFT_RATIO = 0.08f
+private const val SECONDARY_LETTER_FONT_SCALE = 0.88f

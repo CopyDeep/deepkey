@@ -1,6 +1,7 @@
 package com.copydeep.deepkey.keyboard.core
 
 import com.copydeep.deepkey.ime.emoji.EmojiCategory
+import com.copydeep.deepkey.keyboard.BottomBarButtons
 import com.copydeep.deepkey.keyboard.style.EmojiPageSpec
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.VerticalMetrics
@@ -174,18 +175,37 @@ data class EmojiPageMetrics(
                     // row to the regular keyboard's bottom row so they line up
                     // directly, and let the grid absorb the remaining height.
                     val verticalScale = targetVertical.scaleY
-                    bottomAreaTop = min(
-                        totalHeightPx.toFloat(),
-                        targetVertical.keyAreaTopPx + targetVertical.keyAreaHeightPx,
-                    )
-                    bottomAreaHeight = max(0f, totalHeightPx - bottomAreaTop)
-                    controlBarHeight = targetVertical.keyHeightPx
-                    controlBarTop = max(0f, bottomAreaTop - controlBarHeight)
-                    gridTop = spec.topPaddingPt * verticalScale
-                    gridHeight = max(0f, controlBarTop - gridTop)
-                    cellHeight = gridHeight / safeRows
-                    controlCenterY = controlBarTop + controlBarHeight / 2f
-                    contentScale = min(scale, verticalScale)
+                    val keyboardBottomTop = targetVertical.keyAreaTopPx + targetVertical.keyAreaHeightPx
+                    val bottomButtonsVisible = targetVertical.bottomAreaHeightPx >=
+                        BottomBarButtons.MIN_VISIBLE_BOTTOM_AREA_PT * verticalScale
+                    if (bottomButtonsVisible) {
+                        // Reuse the keyboard page's bottom accessory row for the
+                        // full-page controls. This lifts the grid into the old
+                        // bottom gap and aligns the icons with hide-keyboard and
+                        // clipboard buttons on the regular keyboard.
+                        bottomAreaTop = totalHeightPx.toFloat()
+                        bottomAreaHeight = 0f
+                        controlBarHeight = targetVertical.bottomAreaHeightPx
+                        controlBarTop = keyboardBottomTop
+                        gridTop = spec.topPaddingPt * verticalScale
+                        gridHeight = max(0f, controlBarTop - gridTop)
+                        cellHeight = gridHeight / safeRows
+                        controlCenterY = controlBarTop +
+                            min(
+                                BottomBarButtons.CENTER_TOP_OFFSET_PT * verticalScale,
+                                controlBarHeight / 2f,
+                            )
+                    } else {
+                        bottomAreaTop = min(totalHeightPx.toFloat(), keyboardBottomTop)
+                        bottomAreaHeight = max(0f, totalHeightPx - bottomAreaTop)
+                        controlBarHeight = targetVertical.keyHeightPx
+                        controlBarTop = max(0f, bottomAreaTop - controlBarHeight)
+                        gridTop = spec.topPaddingPt * verticalScale
+                        gridHeight = max(0f, controlBarTop - gridTop)
+                        cellHeight = gridHeight / safeRows
+                        controlCenterY = controlBarTop + controlBarHeight / 2f
+                    }
+                    contentScale = if (bottomButtonsVisible) verticalScale else min(scale, verticalScale)
                 } else {
                     // Landscape: anchor grid and control scaling to the default
                     // bar-visible height so user bottom-spacing overrides lift

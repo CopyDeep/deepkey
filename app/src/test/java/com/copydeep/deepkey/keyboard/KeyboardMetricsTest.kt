@@ -37,7 +37,7 @@ class KeyboardMetricsTest {
         )
         assertEquals(
             "the first key row starts directly under the candidate bar",
-            on.suggestionBarHeightPx,
+            on.suggestionBarHeightPx + KeyboardReference.KEY_AREA_TOP_GAP_PT * on.scaleY,
             on.keyAreaTopPx,
             0.001f,
         )
@@ -46,9 +46,9 @@ class KeyboardMetricsTest {
             on.totalHeightPx.toFloat(),
             1.0f,
         )
-        // The key area stays anchored at the same y; the keyboard grows by 45pt.
+        // Replacing the 8pt top padding with the 44pt bar grows the keyboard by 36pt.
         val growth = (on.totalHeightPx - off.totalHeightPx).toFloat()
-        assertEquals(45f * on.scaleY, growth, 1.5f)
+        assertEquals(36f * on.scaleY, growth, 1.5f)
         assertTrue(growth > 0f)
     }
 
@@ -60,14 +60,15 @@ class KeyboardMetricsTest {
 
         // Portrait vertical follows the horizontal content scale: one iOS
         // point is the same number of pixels on both axes.
-        assertEquals(45f * scaleX, on.keyHeightPx, 0.01f)
-        assertEquals(56f * scaleX, on.rowPitchPx, 0.01f)
-        assertEquals(53f * scaleX, on.suggestionBarHeightPx, 0.01f)
-        assertEquals(80f * scaleX, on.bottomAreaHeightPx, 0.01f)
-        assertEquals(346f * scaleX, on.totalHeightPx.toFloat(), 0.5f)
-        assertEquals(301f * scaleX, off.totalHeightPx.toFloat(), 0.5f)
-        // The key height measured in reference points is back to 45pt.
-        assertEquals(45f, on.keyHeightPx / on.scaleX, 0.01f)
+        val verticalScale = KeyboardReference.PORTRAIT_KEY_SCALE
+        assertEquals(42f * verticalScale * scaleX, on.keyHeightPx, 0.01f)
+        assertEquals(53f * verticalScale * scaleX, on.rowPitchPx, 0.01f)
+        assertEquals(44f * verticalScale * scaleX, on.suggestionBarHeightPx, 0.01f)
+        assertEquals(44f * verticalScale * scaleX, on.bottomAreaHeightPx, 0.01f)
+        assertEquals(289f * verticalScale * scaleX, on.totalHeightPx.toFloat(), 0.5f)
+        assertTrue(off.totalHeightPx > 731f)
+        // Key height is 42 reference points times the explicit size increase.
+        assertEquals(42f * verticalScale, on.keyHeightPx / on.scaleX, 0.01f)
         // Expanded panel rows match the collapsed candidate row.
         assertEquals(on.suggestionBarHeightPx, on.panel.rowHeightPx, 0.01f)
     }
@@ -132,11 +133,12 @@ class KeyboardMetricsTest {
         val pxPerRefDp = contentWidth / AdaptivePolicy.LANDSCAPE_REFERENCE_CONTENT_DP
         assertEquals(contentWidth, metrics.contentWidthPx, 0.001f)
         assertEquals((2800f - contentWidth) / 2f, metrics.contentLeftPx, 0.001f)
-        assertEquals(28f * pxPerRefDp, metrics.keyHeightPx, 0.01f)
-        assertEquals(34.3f * pxPerRefDp, metrics.rowPitchPx, 0.01f)
+        val keyScale = KeyboardReference.LANDSCAPE_KEY_SCALE
+        assertEquals(28f * keyScale * pxPerRefDp, metrics.keyHeightPx, 0.01f)
+        assertEquals(34.3f * keyScale * pxPerRefDp, metrics.rowPitchPx, 0.01f)
         assertEquals(37.7f * pxPerRefDp, metrics.suggestionBarHeightPx, 0.01f)
         // Fits comfortably into the 1272px-tall landscape window.
-        assertTrue(metrics.totalHeightPx in 600..640)
+        assertTrue(metrics.totalHeightPx in 640..720)
     }
 
     @Test

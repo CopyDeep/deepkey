@@ -44,8 +44,8 @@ class ChineseAssetLexicon private constructor(
         private const val PREDICT_ASSET = "prediction/zh_predict.tsv"
         private const val START_KEY = "@START"
         private const val COMMA_KEY = "@COMMA"
-        private const val EXPECTED_HEADS = 18_000
-        private const val EXPECTED_UNIQUE_WORDS = 32_768
+        private const val EXPECTED_HEADS = 96_000
+        private const val EXPECTED_UNIQUE_WORDS = 65_536
 
         internal fun fromData(
             starters: List<String> = emptyList(),

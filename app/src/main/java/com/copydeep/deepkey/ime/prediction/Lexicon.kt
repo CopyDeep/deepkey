@@ -31,6 +31,9 @@ interface Lexicon {
     /** True when [word] (case-insensitive) is already a known exact lexicon word. */
     fun containsWord(word: String): Boolean = false
 
+    /** Exact entry for [word] (case-insensitive), when the lexicon can provide one. */
+    fun lookup(word: String): WordEntry? = null
+
     /**
      * Exact-word 1-edit spelling corrections for [token] (case-insensitive),
      * used only as fallback suggestions when exact prefix completions do not
@@ -40,6 +43,13 @@ interface Lexicon {
 
     /** Suggestions shown at the start of an empty field. */
     fun starters(limit: Int): List<String> = DEFAULT_STARTERS.take(limit)
+
+    /**
+     * Visits every lexicon entry once. Used by the offline Slide to Type
+     * decoder; the default implementation exposes no words for lightweight
+     * test lexicons that do not need glide typing.
+     */
+    fun forEachWord(block: (WordEntry) -> Unit) {}
 
     companion object {
         val DEFAULT_STARTERS = listOf("I", "The", "I'm")

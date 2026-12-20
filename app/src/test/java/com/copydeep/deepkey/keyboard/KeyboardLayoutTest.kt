@@ -20,10 +20,13 @@ class KeyboardLayoutTest {
         )
         assertEquals(listOf(".", ",", "?", "!", "'"), chars(numbers[2]))
         val bottom = KeyboardLayout.rows(Plane.LETTERS, InputMode.ENGLISH)[3]
+        assertEquals(6, bottom.size)
         assertEquals("123", bottom[0].label)
         assertEquals(KeyType.LANGUAGE, bottom[1].type)
-        assertEquals("space", bottom[2].label)
-        assertEquals("return", bottom[3].label)
+        assertEquals(",", bottom[2].chars.first())
+        assertEquals("space", bottom[3].label)
+        assertEquals(".", bottom[4].chars.first())
+        assertEquals("return", bottom[5].label)
     }
 
     @Test
@@ -44,7 +47,8 @@ class KeyboardLayoutTest {
         for (mode in InputMode.entries) {
             for (plane in Plane.entries) {
                 val bottom = KeyboardLayout.rows(plane, mode)[3]
-                assertEquals("bottom row size for $plane/$mode", 4, bottom.size)
+                val expectedSize = if (plane == Plane.LETTERS) 6 else 4
+                assertEquals("bottom row size for $plane/$mode", expectedSize, bottom.size)
                 assertEquals(KeyType.LANGUAGE, bottom[1].type)
                 assertEquals("language", bottom[1].id)
             }
@@ -61,10 +65,13 @@ class KeyboardLayoutTest {
         assertEquals("Ē", e.accentRows["E"]!!.anchor)
 
         val bottom = rows[3]
+        assertEquals(6, bottom.size)
         assertEquals("123", bottom[0].label)
         assertEquals(KeyType.LANGUAGE, bottom[1].type)
-        assertEquals("空格", bottom[2].label)
-        assertEquals("换行", bottom[3].label)
+        assertEquals("，", bottom[2].chars.first())
+        assertEquals("空格", bottom[3].label)
+        assertEquals("。", bottom[4].chars.first())
+        assertEquals("换行", bottom[5].label)
     }
 
     @Test
@@ -135,8 +142,8 @@ class KeyboardLayoutTest {
         val rows = KeyboardLayout.rows(Plane.NUMBERS, InputMode.CHINESE_PINYIN)
         val middle = rows[2].filter { it.type == KeyType.CHAR }
         assertEquals(6, middle.size)
-        assertEquals(62.8f, middle.first().xRef, 0.01f)
-        assertEquals(47.4f, middle.first().widthRef, 0.01f)
+        assertEquals(62.4f, middle.first().xRef, 0.01f)
+        assertEquals(50.4f, middle.first().widthRef, 0.01f)
         assertEquals(53.4f, middle[1].xRef - middle[0].xRef, 0.01f)
 
         val left = rows[2].first()
@@ -158,32 +165,35 @@ class KeyboardLayoutTest {
         val top = letters[0]
         assertEquals(10, top.size)
         assertEquals(0f, top.first().xRef, 0.001f)
-        assertEquals(41.04f, top.first().widthRef, 0.001f)
-        assertEquals(44.328f, top[1].xRef - top[0].xRef, 0.001f)
+        assertEquals(43.0f, top.first().widthRef, 0.001f)
+        assertEquals(44.0f, top[1].xRef - top[0].xRef, 0.001f)
         assertTrue(top.last().xRef + top.last().widthRef <= 440f)
 
         val shift = letters[2].first { it.type == KeyType.SHIFT }
         val delete = letters[2].first { it.type == KeyType.DELETE }
-        assertEquals(53.97f, shift.widthRef, 0.001f)
+        assertEquals(56.0f, shift.widthRef, 0.001f)
         assertEquals(54.58f, delete.widthRef, 0.001f)
 
         val englishNumbers = KeyboardLayout.rows(Plane.NUMBERS, InputMode.ENGLISH, landscape = true)
         val englishMiddle = englishNumbers[2].filter { it.type == KeyType.CHAR }
         assertEquals(5, englishMiddle.size)
         assertEquals(66.46f, englishMiddle.first().xRef, 0.001f)
-        assertEquals(58.58f, englishMiddle.first().widthRef, 0.001f)
+        assertEquals(61.0f, englishMiddle.first().widthRef, 0.001f)
 
         val chineseNumbers = KeyboardLayout.rows(Plane.NUMBERS, InputMode.CHINESE_PINYIN, landscape = true)
         val chineseMiddle = chineseNumbers[2].filter { it.type == KeyType.CHAR }
         assertEquals(6, chineseMiddle.size)
-        assertEquals(61.78f, chineseMiddle.first().xRef, 0.001f)
-        assertEquals(49.91f, chineseMiddle.first().widthRef, 0.001f)
+        assertEquals(60.76f, chineseMiddle.first().xRef, 0.001f)
+        assertEquals(53.5f, chineseMiddle.first().widthRef, 0.001f)
 
         val bottom = letters[3]
-        assertEquals(39.81f, bottom[0].widthRef, 0.001f)
-        assertEquals(39.81f, bottom[1].widthRef, 0.001f)
-        assertEquals(262.77f, bottom[2].widthRef, 0.001f)
-        assertEquals(84.3f, bottom[3].widthRef, 0.001f)
+        assertEquals(6, bottom.size)
+        assertEquals(42.0f, bottom[0].widthRef, 0.001f)
+        assertEquals(42.0f, bottom[1].widthRef, 0.001f)
+        assertEquals(38.0f, bottom[2].widthRef, 0.001f)
+        assertEquals(190.0f, bottom[3].widthRef, 0.001f)
+        assertEquals(38.0f, bottom[4].widthRef, 0.001f)
+        assertEquals(84.0f, bottom[5].widthRef, 0.001f)
         assertTrue(bottom.last().xRef + bottom.last().widthRef <= 440f)
     }
 }

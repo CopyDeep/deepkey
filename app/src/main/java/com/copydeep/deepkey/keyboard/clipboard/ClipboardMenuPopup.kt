@@ -71,7 +71,12 @@ data class ClipboardMenuPlacement(
             val height = menu.heightPx
             val gap = menu.gapPx
 
-            val maxWidth = max(1f, areaRightPx - areaLeftPx)
+            val areaWidth = max(1f, areaRightPx - areaLeftPx)
+            val maxWidth = if (row == 0 && count <= 3) {
+                min(areaWidth, max(1f, (cardBounds.right - cardBounds.left) * 0.85f))
+            } else {
+                areaWidth
+            }
             val width = min(count * desiredItemW, maxWidth)
             val itemWidth = width / count
 

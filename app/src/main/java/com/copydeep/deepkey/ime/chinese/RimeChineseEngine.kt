@@ -214,6 +214,8 @@ class RimeChineseEngine internal constructor(
         learningEnabled = enabled
     }
 
+    override fun currentTapHints(): List<PinyinTapHint> = snapshotTapHints()
+
     override fun input(letter: Char): ComposingState? = input(letter, tapHint = null)
 
     override fun input(letter: Char, tapHint: PinyinTapHint?): ComposingState? {

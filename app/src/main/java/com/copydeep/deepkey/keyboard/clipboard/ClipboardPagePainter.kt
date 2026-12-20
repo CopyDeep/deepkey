@@ -4,8 +4,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.content.Context
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextUtils
 import android.text.TextPaint
 import com.copydeep.deepkey.ime.clipboard.ClipboardTab
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
@@ -17,6 +19,7 @@ import com.copydeep.deepkey.keyboard.theme.KeyIcons
 import com.copydeep.deepkey.keyboard.theme.KeyboardPaints
 import com.copydeep.deepkey.keyboard.theme.KeyboardText
 import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
+import com.copydeep.deepkey.keyboard.theme.SfSymbols
 import kotlin.math.max
 import kotlin.math.min
 
@@ -38,6 +41,10 @@ class ClipboardRenderState(
     var confirmPressedButton: Int = -1,
     var confirmTargetIndex: Int = -1,
     var confirmHighlightAll: Boolean = false,
+    var nowMs: Long = 0L,
+    var chinese: Boolean = false,
+    var favoritesLabel: String = "",
+    var recentLabel: String = "",
 )
 
 /**
@@ -46,6 +53,9 @@ class ClipboardRenderState(
  * plus the read-only full-text viewer card.
  */
 class ClipboardPagePainter(private val paints: KeyboardPaints) {
+    private companion object {
+        const val PREVIEW_MAX_LINES = 2
+    }
 
     private val card = RectF()
     private val clip = RectF()
@@ -58,8 +68,11 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
 
     private var cachedPreviewLayout: ClipboardPageLayout? = null
     private var cachedPreviewTextSize = -1f
-    private val recentPreviews = arrayOfNulls<String>(ClipboardPageLayout.MAX_ENTRIES)
-    private val favoritePreviews = arrayOfNulls<String>(ClipboardPageLayout.MAX_FAVORITES)
+    private val previewTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val recentLayouts = arrayOfNulls<StaticLayout>(ClipboardPageLayout.MAX_ENTRIES)
+    private val favoriteLayouts = arrayOfNulls<StaticLayout>(ClipboardPageLayout.MAX_FAVORITES)
+    private var stateNowMs: Long = 0L
+    private var stateChinese: Boolean = false
 
     /** Releases cached plaintext previews and full-text viewer layouts on delete/clear/close. */
     fun clearCaches() {
@@ -70,12 +83,13 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
         cachedViewerLayout = null
         cachedPreviewLayout = null
         cachedPreviewTextSize = -1f
-        recentPreviews.fill(null)
-        favoritePreviews.fill(null)
+        recentLayouts.fill(null)
+        favoriteLayouts.fill(null)
     }
 
     fun draw(
         canvas: Canvas,
+        context: Context,
         keyboardMetrics: KeyboardMetrics,
         theme: KeyboardTheme,
         layout: ClipboardPageLayout,
@@ -89,19 +103,27 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
         val viewingText = state.viewingText
         if (viewingText != null) {
             drawViewer(canvas, metrics, cap, theme, layout, spec, viewingText, state.viewerScrollPx)
-            FullPageBottomBar.drawReturnIcon(canvas, paints, metrics, theme, pressed = state.returnPressed)
-            KeyIcons.drawSendUp(
+            drawSymbol(
                 canvas = canvas,
+                context = context,
+                name = "chevron.left",
+                centerX = metrics.returnCenterXPx,
+                centerY = metrics.controlCenterYPx,
+                maxWidthPx = metrics.returnIconWidthPx,
+                maxHeightPx = metrics.returnIconHeightPx,
+                color = if (state.returnPressed) theme.text else theme.emojiIcon,
+                alpha = 255,
+            )
+            drawSymbol(
+                canvas = canvas,
+                context = context,
+                name = "arrow.up",
                 centerX = metrics.rightControlCenterXPx,
                 centerY = metrics.controlCenterYPx,
-                widthPx = metrics.sendUpIconWidthPx,
-                heightPx = metrics.sendUpIconHeightPx,
-                strokePx = metrics.sendUpIconStrokePx,
-                pressed = state.viewerPastePressed,
-                color = theme.emojiIcon,
+                maxWidthPx = metrics.sendUpIconWidthPx,
+                maxHeightPx = metrics.sendUpIconHeightPx,
+                color = if (state.viewerPastePressed) theme.text else theme.emojiIcon,
                 alpha = 255,
-                path = paints.iconPath,
-                paint = paints.icon,
             )
             return
         }
@@ -115,6 +137,8 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
         val save = canvas.save()
         canvas.clipRect(clip)
         val activeTab = state.activeTab
+        stateNowMs = state.nowMs
+        stateChinese = state.chinese
         val activeIndex = layout.tabs.indexOf(activeTab).coerceAtLeast(0)
         val pageWidth = metrics.contentWidthPx
         for (pageIndex in layout.tabs.indices) {
@@ -128,6 +152,7 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             val isActive = tab == activeTab
             drawGridPage(
                 canvas = canvas,
+                context = context,
                 metrics = metrics,
                 cap = cap,
                 theme = theme,
@@ -162,20 +187,53 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             return
         }
 
-        FullPageBottomBar.drawReturnIcon(canvas, paints, metrics, theme, pressed = state.returnPressed)
-        drawTabs(canvas, metrics, theme, layout, activeTab)
-        val clearEnabled = layout.hasItems(activeTab)
-        KeyIcons.drawTrash(
+        drawSymbol(
             canvas = canvas,
+            context = context,
+            name = "chevron.left",
+            centerX = metrics.returnCenterXPx,
+            centerY = metrics.controlCenterYPx,
+            maxWidthPx = metrics.returnIconWidthPx,
+            maxHeightPx = metrics.returnIconHeightPx,
+            color = if (state.returnPressed) theme.text else theme.emojiIcon,
+            alpha = 255,
+        )
+        drawTabs(canvas, context, metrics, theme, layout, activeTab, state)
+        val clearEnabled = layout.hasItems(activeTab)
+        drawSymbol(
+            canvas = canvas,
+            context = context,
+            name = "trash",
             centerX = metrics.rightControlCenterXPx,
             centerY = metrics.controlCenterYPx,
-            widthPx = metrics.trashIconWidthPx,
-            heightPx = metrics.trashIconHeightPx,
-            strokePx = metrics.trashIconStrokePx,
-            pressed = clearEnabled && state.clearPressed,
+            maxWidthPx = metrics.trashIconWidthPx,
+            maxHeightPx = metrics.trashIconHeightPx,
             color = if (clearEnabled) theme.emojiIcon else theme.disabledText,
             alpha = 255,
-            path = paints.iconPath,
+        )
+    }
+
+    private fun drawSymbol(
+        canvas: Canvas,
+        context: Context,
+        name: String,
+        centerX: Float,
+        centerY: Float,
+        maxWidthPx: Float,
+        maxHeightPx: Float,
+        color: Int,
+        alpha: Int,
+    ) {
+        SfSymbols.draw(
+            canvas = canvas,
+            context = context,
+            name = name,
+            centerX = centerX,
+            centerY = centerY,
+            maxWidthPx = maxWidthPx,
+            maxHeightPx = maxHeightPx,
+            color = color,
+            alpha = alpha,
             paint = paints.icon,
         )
     }
@@ -298,6 +356,7 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
 
     private fun drawGridPage(
         canvas: Canvas,
+        context: Context,
         metrics: EmojiPageMetrics,
         cap: KeyCapMetrics,
         theme: KeyboardTheme,
@@ -312,12 +371,26 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
     ) {
         val items = layout.itemsFor(tab)
         if (items.isEmpty()) {
+            val centerX = offsetX + metrics.gridLeftPx + metrics.gridWidthPx / 2f
+            val centerY = metrics.gridTopPx + metrics.gridHeightPx / 2f
+            val iconHeight = spec.starSizePt * 3.2f * metrics.scale
+            drawSymbol(
+                canvas = canvas,
+                context = context,
+                name = "list.clipboard",
+                centerX = centerX,
+                centerY = centerY - metrics.labelFontSizePx * 1.35f,
+                maxWidthPx = iconHeight * 0.62f,
+                maxHeightPx = iconHeight,
+                color = theme.disabledText,
+                alpha = 130,
+            )
             FullPageBottomBar.drawControlLabel(
                 canvas = canvas,
                 paints = paints,
                 label = emptyLabel,
-                centerX = offsetX + metrics.gridLeftPx + metrics.gridWidthPx / 2f,
-                centerY = metrics.gridTopPx + metrics.gridHeightPx / 2f,
+                centerX = centerX,
+                centerY = centerY + metrics.labelFontSizePx * 1.35f,
                 textSizePx = metrics.labelFontSizePx,
                 color = theme.disabledText,
             )
@@ -351,8 +424,7 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             if (highlightDelete) {
                 paints.icon.alpha = 255
             }
-            drawEntryText(canvas, tab, index, layout, card, metrics, spec, theme, isFavorites)
-            if (isFavorites) drawFavoriteStar(canvas, card, metrics, spec, theme)
+            drawEntryText(canvas, tab, index, layout, card, metrics, spec, theme)
         }
     }
 
@@ -453,8 +525,34 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
         if (cachedPreviewLayout === layout && cachedPreviewTextSize == textSizePx) return
         cachedPreviewLayout = layout
         cachedPreviewTextSize = textSizePx
-        recentPreviews.fill(null)
-        favoritePreviews.fill(null)
+        recentLayouts.fill(null)
+        favoriteLayouts.fill(null)
+    }
+
+    private fun previewLayout(
+        tab: ClipboardTab,
+        index: Int,
+        text: String,
+        widthPx: Int,
+        textSizePx: Float,
+    ): StaticLayout {
+        val cache = if (tab == ClipboardTab.FAVORITES) favoriteLayouts else recentLayouts
+        cache.getOrNull(index)?.let { cached ->
+            if (cached.width == widthPx) return cached
+        }
+        previewTextPaint.typeface = paints.typefaceCandidate
+        previewTextPaint.textSize = textSizePx
+        previewTextPaint.color = Color.BLACK
+        val built = StaticLayout.Builder
+            .obtain(text, 0, text.length, previewTextPaint, widthPx)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.12f)
+            .setMaxLines(PREVIEW_MAX_LINES)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .setIncludePad(false)
+            .build()
+        if (cache != null && index in cache.indices) cache[index] = built
+        return built
     }
 
     private fun drawEntryText(
@@ -466,73 +564,93 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
         metrics: EmojiPageMetrics,
         spec: ClipboardPageSpec,
         theme: KeyboardTheme,
-        hasStarBadge: Boolean,
     ) {
         val text = layout.displayText(tab, index)
         if (text.isEmpty()) return
         val padding = spec.cardTextPaddingPt * metrics.scale
-        val badgeReserve = if (hasStarBadge) spec.starReservePt * metrics.scale else 0f
-        val available = bounds.width() - padding * 2f - badgeReserve
+        val badgeReserve = 0f
+        val available = bounds.width() - padding * 2f
         if (available <= 0f) return
 
-        paints.text.typeface = paints.typefaceCandidate
-        paints.text.textSize = metrics.labelFontSizePx
-        paints.text.color = theme.text
-        paints.text.alpha = 255
-
-        val cache = if (hasStarBadge) favoritePreviews else recentPreviews
-        val shown = if (index in cache.indices) {
-            cache[index] ?: KeyboardText.ellipsize(paints.text, text, available).also { cache[index] = it }
-        } else {
-            KeyboardText.ellipsize(paints.text, text, available)
-        }
-        if (shown.isEmpty()) return
-
-        val fm = paints.fontMetrics
-        paints.text.getFontMetrics(fm)
-        val baseline = bounds.centerY() - (fm.ascent + fm.descent) / 2f
-        paints.text.textAlign = Paint.Align.LEFT
-        canvas.save()
-        canvas.clipRect(
-            bounds.left + padding,
-            bounds.top,
-            bounds.right - padding - badgeReserve,
-            bounds.bottom,
+        val textSize = metrics.labelFontSizePx
+        previewTextPaint.color = theme.text
+        val textLayout = previewLayout(tab, index, text, available.toInt().coerceAtLeast(1) + 1, textSize)
+        val metadata = metadataText(
+            timestampMs = layout.timestampFor(tab, index),
+            nowMs = stateNowMs,
+            chinese = stateChinese,
+            charCount = text.codePointCount(0, text.length),
         )
-        canvas.drawText(shown, bounds.left + padding, baseline, paints.text)
+        val metaSize = textSize * 0.62f
+        val metaGap = textSize * 0.30f
+        val metaHeight = if (metadata.isEmpty()) 0f else metaSize + metaGap
+        val totalHeight = textLayout.height + metaHeight
+        val contentTop = bounds.centerY() - totalHeight / 2f
+        val contentLeft = bounds.left + padding
+        val contentRight = bounds.right - padding - badgeReserve
+
+        canvas.save()
+        canvas.clipRect(contentLeft, bounds.top, contentRight, bounds.bottom)
+        canvas.translate(contentLeft, contentTop)
+        textLayout.draw(canvas)
         canvas.restore()
-        paints.text.textAlign = Paint.Align.CENTER
+
+        if (metadata.isNotEmpty()) {
+            paints.text.typeface = paints.typefaceFunction
+            paints.text.textSize = metaSize
+            paints.text.color = theme.disabledText
+            paints.text.alpha = 255
+            paints.text.textAlign = Paint.Align.LEFT
+            val fm = paints.fontMetrics
+            paints.text.getFontMetrics(fm)
+            val baseline = contentTop + textLayout.height + metaGap - fm.ascent
+            canvas.save()
+            canvas.clipRect(contentLeft, bounds.top, contentRight, bounds.bottom)
+            canvas.drawText(metadata, contentLeft, baseline, paints.text)
+            canvas.restore()
+            paints.text.textAlign = Paint.Align.CENTER
+        }
     }
 
-    private fun drawFavoriteStar(
-        canvas: Canvas,
-        bounds: RectF,
-        metrics: EmojiPageMetrics,
-        spec: ClipboardPageSpec,
-        theme: KeyboardTheme,
-    ) {
-        val scale = metrics.scale
-        val inset = spec.starInsetPt * scale
-        KeyIcons.drawStar(
-            canvas = canvas,
-            centerX = bounds.right - inset,
-            centerY = bounds.top + inset,
-            sizePx = spec.starSizePt * scale,
-            strokePx = spec.starStrokePt * scale,
-            filled = true,
-            color = theme.emojiIcon,
-            alpha = spec.favoriteStarAlpha,
-            path = paints.iconPath,
-            paint = paints.icon,
-        )
+    private fun metadataText(
+        timestampMs: Long,
+        nowMs: Long,
+        chinese: Boolean,
+        charCount: Int,
+    ): String {
+        val time = relativeTime(timestampMs, nowMs, chinese)
+        val count = if (chinese) "$charCount 字" else "$charCount chars"
+        return if (time.isEmpty()) count else "$time · $count"
+    }
+
+    private fun relativeTime(timestampMs: Long, nowMs: Long, chinese: Boolean): String {
+        if (timestampMs <= 0L) return ""
+        val diff = (nowMs - timestampMs).coerceAtLeast(0L)
+        return when {
+            diff < 60_000L -> if (chinese) "刚刚" else "just now"
+            diff < 3_600_000L -> {
+                val minutes = (diff / 60_000L).coerceAtLeast(1L)
+                if (chinese) "$minutes 分钟前" else "${minutes}m ago"
+            }
+            diff < 86_400_000L -> {
+                val hours = (diff / 3_600_000L).coerceAtLeast(1L)
+                if (chinese) "$hours 小时前" else "${hours}h ago"
+            }
+            else -> {
+                val days = (diff / 86_400_000L).coerceAtLeast(1L)
+                if (chinese) "$days 天前" else "${days}d ago"
+            }
+        }
     }
 
     private fun drawTabs(
         canvas: Canvas,
+        context: Context,
         metrics: EmojiPageMetrics,
         theme: KeyboardTheme,
         layout: ClipboardPageLayout,
         activeTab: ClipboardTab,
+        state: ClipboardRenderState,
     ) {
         val cy = metrics.controlCenterYPx
         for (index in layout.tabs.indices) {
@@ -544,28 +662,41 @@ class ClipboardPagePainter(private val paints: KeyboardPaints) {
             }
             val color = if (selected) theme.text else theme.emojiIcon
             when (tab) {
-                ClipboardTab.FAVORITES -> KeyIcons.drawStar(
+                ClipboardTab.FAVORITES -> drawSymbol(
                     canvas = canvas,
+                    context = context,
+                    name = "star",
                     centerX = cx,
                     centerY = cy,
-                    sizePx = metrics.categoryIconSizePx,
-                    strokePx = metrics.categoryIconStrokePx,
-                    filled = false,
+                    maxWidthPx = metrics.categoryIconSizePx,
+                    maxHeightPx = metrics.categoryIconSizePx,
                     color = color,
                     alpha = 255,
-                    path = paints.iconPath,
-                    paint = paints.icon,
                 )
-                ClipboardTab.RECENT -> KeyIcons.drawClipboard(
+                ClipboardTab.RECENT -> drawSymbol(
                     canvas = canvas,
+                    context = context,
+                    name = "list.clipboard",
                     centerX = cx,
                     centerY = cy,
-                    sizePx = metrics.categoryIconSizePx,
-                    strokePx = metrics.categoryIconStrokePx,
+                    maxWidthPx = metrics.categoryIconSizePx,
+                    maxHeightPx = metrics.categoryIconSizePx,
                     color = color,
                     alpha = 255,
-                    rect = paints.iconRect,
-                    paint = paints.icon,
+                )
+            }
+            val baseLabel = if (tab == ClipboardTab.FAVORITES) state.favoritesLabel else state.recentLabel
+            if (baseLabel.isNotEmpty()) {
+                val count = layout.itemsFor(tab).size
+                val label = if (count > 0) "$baseLabel $count" else baseLabel
+                FullPageBottomBar.drawControlLabel(
+                    canvas = canvas,
+                    paints = paints,
+                    label = label,
+                    centerX = cx,
+                    centerY = cy + metrics.categoryIconSizePx * 0.55f,
+                    textSizePx = metrics.labelFontSizePx * 0.55f,
+                    color = if (selected) theme.text else theme.emojiIcon,
                 )
             }
         }

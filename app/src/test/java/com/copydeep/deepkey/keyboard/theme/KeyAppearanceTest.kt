@@ -2,6 +2,7 @@ package com.copydeep.deepkey.keyboard.theme
 
 import com.copydeep.deepkey.keyboard.KeyboardMetrics
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
+import com.copydeep.deepkey.keyboard.style.KeyboardReference
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,14 +16,14 @@ class KeyAppearanceTest {
         val appearance = metrics.appearance
         val pt = appearance.visualPtPx
 
-        assertEquals(1272f / 440f, pt, 0.001f)
-        assertEquals(6.33f * pt, appearance.cap.cornerExtentPx, 0.01f)
-        assertEquals(1.0f * pt, appearance.cap.shadowOffsetPx, 0.01f)
+        assertEquals(1272f / 440f * KeyboardReference.PORTRAIT_KEY_SCALE, pt, 0.001f)
+        assertEquals(6.0f * pt, appearance.cap.cornerExtentPx, 0.01f)
+        assertEquals(0.0f * pt, appearance.cap.shadowOffsetPx, 0.01f)
         assertEquals(62.0f * pt, appearance.callout.aboveKeyPx, 0.01f)
         assertEquals(13.0f * pt, appearance.callout.overhangPx, 0.01f)
         assertTrue(appearance.callout.flatEdge)
-        // Callout total height (aboveKey + keyHeight) stays 107pt.
-        assertEquals(107.0f * pt, appearance.callout.aboveKeyPx + metrics.keyHeightPx, 0.05f)
+        // Callout total height: 62pt above the 42pt key.
+        assertEquals(104.0f * pt, appearance.callout.aboveKeyPx + metrics.keyHeightPx, 0.05f)
         // Wide keys expand by the exact same 26pt total overhang as regular keys.
         assertEquals(110f + 26.0f * pt, appearance.callout.bubbleWidthFor(110f), 0.01f)
         assertEquals(160f + 26.0f * pt, appearance.callout.bubbleWidthFor(160f), 0.01f)
@@ -56,8 +57,8 @@ class KeyAppearanceTest {
         val expectedPt = (1272f * 1.686f) / 715f
 
         assertEquals(expectedPt, appearance.visualPtPx, 0.001f)
-        assertEquals(6.33f * expectedPt, appearance.cap.cornerExtentPx, 0.01f)
-        assertEquals(1.0f * expectedPt, appearance.cap.shadowOffsetPx, 0.01f)
+        assertEquals(6.0f * expectedPt, appearance.cap.cornerExtentPx, 0.01f)
+        assertEquals(0.0f * expectedPt, appearance.cap.shadowOffsetPx, 0.01f)
         assertEquals(75.0f * expectedPt, appearance.callout.aboveKeyPx, 0.01f)
         assertEquals(13.0f * expectedPt, appearance.callout.overhangPx, 0.01f)
         assertTrue(appearance.callout.flatEdge)

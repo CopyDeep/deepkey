@@ -28,6 +28,9 @@ internal class KeyboardTouchHost(
     private val view: KeyboardView,
 ) {
     private val t9LongPressRunnables = SparseArray<Runnable>()
+    /** Pointer currently holding a bottom-bar button, or -1. */
+    private var bottomBarPointerId = -1
+    private var bottomBarButton = BottomBarButtons.NONE
     private val onT9LandscapeCandidateSelected: (Int) -> Unit = { index ->
         view.strip.dispatchT9LandscapeCandidate(index)
     }
@@ -85,9 +88,10 @@ internal class KeyboardTouchHost(
         }
 
     fun hasExclusiveModalGesture(): Boolean =
-        view.languageMenu.isActive ||
+            view.languageMenu.isActive ||
             view.popupController.accentActive ||
             view.trackpad.isActive ||
+            view.trackpad.isDictationGestureActive ||
             view.t9Gesture.isCrossPopupActive ||
             view.deleteRepeat.isRepeating
 
@@ -207,6 +211,7 @@ internal class KeyboardTouchHost(
         view.t9PinyinBar.cancel()
         view.emojiPage.cancel(notifyDeleteEnded = !detaching)
         view.clipboardPage.cancel()
+        clearBottomBarPress()
         view.t9Gesture.clear()
         view.gesture.clear()
         view.planeSwitch.cancel(revert = revertPlane)
@@ -277,6 +282,10 @@ internal class KeyboardTouchHost(
     }
 
     fun onTouchEvent(event: MotionEvent): Boolean {
+        if (view.isChoicePopupShowing()) {
+            view.dismissChoicePopup()
+            return true
+        }
         when (view.activePage) {
             KeyboardPage.EMOJI -> {
                 if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
@@ -287,6 +296,9 @@ internal class KeyboardTouchHost(
                 return view.clipboardPage.onTouchEvent(event)
             }
             null -> Unit
+        }
+        if (bottomBarPointerId >= 0) {
+            return handleBottomBarEvent(event)
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN,
@@ -301,6 +313,13 @@ internal class KeyboardTouchHost(
                         resetTrackpadFade = true,
                     )
                 }
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN &&
+                    view.trackpad.isActive &&
+                    view.trackpad.activePointerId != event.getPointerId(event.actionIndex)
+                ) {
+                    view.trackpad.beginSelection(event.getPointerId(event.actionIndex))
+                    return true
+                }
                 // While a modal gesture owns the keyboard, other fingers must
                 // not press keys, touch the candidate strip, or replace popups.
                 if (hasExclusiveModalGesture()) {
@@ -311,7 +330,22 @@ internal class KeyboardTouchHost(
                 ) {
                     return true
                 }
-                if (view.isLandscapeT9Grid) {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    val hit = BottomBarButtons.buttonAt(
+                        view.metrics,
+                        event.getX(0),
+                        event.getY(0),
+                    )
+                    if (hit != BottomBarButtons.NONE) {
+                        bottomBarPointerId = event.getPointerId(0)
+                        bottomBarButton = hit
+                        view.pressedBottomBarButton = hit
+                        view.feedback(FeedbackEvent.KEY_MODIFIER)
+                        view.invalidate()
+                        return true
+                    }
+                }
+        if (view.isLandscapeT9Grid) {
                     val panel = view.t9Metrics?.landscapePanel
                     val downPointerId = event.getPointerId(event.actionIndex)
                     if (panel != null && view.t9LandscapePanel.onDown(
@@ -399,6 +433,14 @@ internal class KeyboardTouchHost(
             MotionEvent.ACTION_POINTER_UP,
             -> {
                 if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
+                val selectionPointerId = view.trackpad.selectionPointer
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    selectionPointerId >= 0 &&
+                    event.getPointerId(event.actionIndex) == selectionPointerId
+                ) {
+                    view.trackpad.endSelection(selectionPointerId)
+                    return true
+                }
                 if (view.t9LandscapePanel.onUp(
                         event = event,
                         panel = view.t9Metrics?.landscapePanel,
@@ -437,6 +479,56 @@ internal class KeyboardTouchHost(
             }
         }
         return true
+    }
+
+    private fun handleBottomBarEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val index = event.findPointerIndex(bottomBarPointerId)
+                if (index >= 0) {
+                    val hit = BottomBarButtons.buttonAt(
+                        view.metrics,
+                        event.getX(index),
+                        event.getY(index),
+                    )
+                    val pressed = if (hit == bottomBarButton) bottomBarButton else BottomBarButtons.NONE
+                    if (pressed != view.pressedBottomBarButton) {
+                        view.pressedBottomBarButton = pressed
+                        view.invalidate()
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_POINTER_UP,
+            -> {
+                val id = event.getPointerId(event.actionIndex)
+                if (id == bottomBarPointerId) {
+                    val wasPressed = view.pressedBottomBarButton == bottomBarButton
+                    val button = bottomBarButton
+                    clearBottomBarPress()
+                    if (wasPressed && event.actionMasked == MotionEvent.ACTION_UP) {
+                        when (button) {
+                            BottomBarButtons.HIDE_KEYBOARD -> view.listener?.onHideKeyboardMenuSelected()
+                            BottomBarButtons.CLIPBOARD -> view.listener?.onClipboardMenuSelected()
+                        }
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> clearBottomBarPress()
+            else -> Unit
+        }
+        return true
+    }
+
+    private fun clearBottomBarPress() {
+        bottomBarPointerId = -1
+        bottomBarButton = BottomBarButtons.NONE
+        if (view.pressedBottomBarButton != BottomBarButtons.NONE) {
+            view.pressedBottomBarButton = BottomBarButtons.NONE
+            view.invalidate()
+        }
     }
 
     fun performKey(
@@ -758,6 +850,26 @@ internal class KeyboardTouchHost(
 
         override fun moveCursor(direction: Int) {
             view.listener?.onMoveCursor(direction)
+        }
+
+        override fun beginSelection() {
+            view.listener?.onTrackpadSelectionBegan()
+        }
+
+        override fun moveSelection(direction: Int) {
+            view.listener?.onTrackpadSelectionMoved(direction)
+        }
+
+        override fun endSelection() {
+            view.listener?.onTrackpadSelectionEnded()
+        }
+
+        override fun onLongPressDictation() {
+            view.listener?.onDictationMenuSelected()
+        }
+
+        override fun onDictationReleased() {
+            view.listener?.onSpaceDictationReleased()
         }
 
         override fun feedback() {

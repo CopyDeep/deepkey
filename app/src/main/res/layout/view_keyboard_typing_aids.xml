@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        style="@style/IosSectionHeader"
+        android:text="@string/settings_section_typing_aids" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_ios_card"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/setting_autocorrect_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_top_ripple">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingEnd="10dp">
+
+                <TextView
+                    android:id="@+id/setting_autocorrect_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setting_autocorrect_title"
+                    android:textColor="@color/ios_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/setting_autocorrect_sub"
+                    android:textColor="@color/ios_text_tertiary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/setting_autocorrect_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"
+                android:text="✓"
+                android:textColor="@color/ios_accent"
+                android:textSize="16sp"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_smart_punctuation_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_middle_ripple">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingEnd="10dp">
+
+                <TextView
+                    android:id="@+id/setting_smart_punctuation_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setting_smart_punctuation_title"
+                    android:textColor="@color/ios_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/setting_smart_punctuation_sub"
+                    android:textColor="@color/ios_text_tertiary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/setting_smart_punctuation_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"
+                android:text="✓"
+                android:textColor="@color/ios_accent"
+                android:textSize="16sp"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_period_shortcut_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_middle_ripple">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingEnd="10dp">
+
+                <TextView
+                    android:id="@+id/setting_period_shortcut_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setting_period_shortcut_title"
+                    android:textColor="@color/ios_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/setting_period_shortcut_sub"
+                    android:textColor="@color/ios_text_tertiary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/setting_period_shortcut_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"
+                android:text="✓"
+                android:textColor="@color/ios_accent"
+                android:textSize="16sp"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_slide_to_type_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_middle_ripple">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingEnd="10dp">
+
+                <TextView
+                    android:id="@+id/setting_slide_to_type_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setting_slide_to_type_title"
+                    android:textColor="@color/ios_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/setting_slide_to_type_sub"
+                    android:textColor="@color/ios_text_tertiary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/setting_slide_to_type_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"
+                android:text="✓"
+                android:textColor="@color/ios_accent"
+                android:textSize="16sp"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_text_replacement_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_middle_ripple">
+
+            <TextView
+                style="@style/IosNavRowTitle"
+                android:text="@string/setting_text_replacement_title" />
+
+            <TextView
+                android:id="@+id/setting_text_replacement_value"
+                style="@style/IosNavRowValue" />
+
+            <TextView
+                style="@style/IosNavChevron" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_english_aids_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_middle_ripple">
+
+            <TextView
+                style="@style/IosNavRowTitle"
+                android:text="@string/setting_english_aids_title" />
+
+            <TextView
+                android:id="@+id/setting_english_aids_value"
+                style="@style/IosNavRowValue" />
+
+            <TextView
+                style="@style/IosNavChevron" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_one_handed_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_middle_ripple">
+
+            <TextView
+                style="@style/IosNavRowTitle"
+                android:text="@string/setting_one_handed_title" />
+
+            <TextView
+                android:id="@+id/setting_one_handed_value"
+                style="@style/IosNavRowValue" />
+
+            <TextView
+                style="@style/IosNavChevron" />
+        </LinearLayout>
+
+        <View style="@style/IosDivider" />
+
+        <LinearLayout
+            android:id="@+id/setting_mixed_prediction_row"
+            style="@style/IosNavRow"
+            android:background="@drawable/bg_ios_card_bottom_ripple">
+
+            <TextView
+                style="@style/IosNavRowTitle"
+                android:text="@string/setting_mixed_prediction_title" />
+
+            <TextView
+                android:id="@+id/setting_mixed_prediction_value"
+                style="@style/IosNavRowValue" />
+
+            <TextView
+                style="@style/IosNavChevron" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

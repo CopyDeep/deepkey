@@ -205,7 +205,7 @@ class KeyboardEnvironmentTest {
         for (m in results) {
             assertEquals(baseline.keyHeightPx, m.keyHeightPx, 0.01f)
             assertEquals(baseline.totalHeightPx, m.totalHeightPx)
-            assertEquals(m.scaleX, m.scaleY, 0.0001f)
+            assertEquals(m.scaleX * KeyboardReference.PORTRAIT_KEY_SCALE, m.scaleY, 0.0001f)
             assertTrue(m.totalHeightPx <= 2400f * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f)
         }
     }
@@ -520,7 +520,7 @@ class KeyboardEnvironmentTest {
 
         // Explicitly storing default values still counts as default.
         val explicitDefaultsGesture = KeyboardSettings(
-            portraitBottomAreaPt = 80f,
+            portraitBottomAreaPt = 44f,
             landscapeBottomAreaPt = 14f,
             keyFontScale = 1.0f,
             englishCandidateFontScale = 1.0f,

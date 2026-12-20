@@ -91,7 +91,7 @@ object AdaptivePolicy {
      * height so compact 16:9 phones or enlarged Display Size settings still
      * leave room for the app's input field. The target phone uses 49.69%.
      */
-    const val MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO = 0.50f
+    const val MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO = 0.56f
 
     /**
      * Largest portrait key height (in physical px) for [displayHeightPx].
@@ -101,6 +101,7 @@ object AdaptivePolicy {
     fun maxPortraitKeyHeightPx(displayHeightPx: Float): Float {
         val units = (
             KeyboardReference.SUGGESTION_BAR_HEIGHT_PT +
+                KeyboardReference.KEY_AREA_TOP_GAP_PT +
                 KeyboardReference.KEY_AREA_HEIGHT_PT +
                 KeyboardReference.BOTTOM_AREA_HEIGHT_PT
             ) / KeyboardReference.KEY_HEIGHT_PT

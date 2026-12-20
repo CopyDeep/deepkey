@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import com.copydeep.deepkey.keyboard.style.ChineseLayout
 import com.copydeep.deepkey.keyboard.style.FeedbackSettings
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
+import com.copydeep.deepkey.keyboard.style.MixedLanguage
+import com.copydeep.deepkey.keyboard.style.OneHandedMode
 
 /**
  * Local-only persistence for [KeyboardSettings]. Shares the `keyboard`
@@ -39,6 +41,62 @@ class KeyboardSettingsStore(context: Context) {
             KEY_PINYIN_CORRECTION_ENABLED,
             KeyboardSettings.DEFAULT_PINYIN_CORRECTION_ENABLED,
         ),
+        autoCorrectionEnabled = loadBoolean(
+            KEY_AUTO_CORRECTION_ENABLED,
+            KeyboardSettings.DEFAULT_AUTO_CORRECTION_ENABLED,
+        ),
+        smartPunctuationEnabled = loadBoolean(
+            KEY_SMART_PUNCTUATION_ENABLED,
+            KeyboardSettings.DEFAULT_SMART_PUNCTUATION_ENABLED,
+        ),
+        periodShortcutEnabled = loadBoolean(
+            KEY_PERIOD_SHORTCUT_ENABLED,
+            KeyboardSettings.DEFAULT_PERIOD_SHORTCUT_ENABLED,
+        ),
+        slideToTypeEnabled = loadBoolean(
+            KEY_SLIDE_TO_TYPE_ENABLED,
+            KeyboardSettings.DEFAULT_SLIDE_TO_TYPE_ENABLED,
+        ),
+        textReplacementEnabled = loadBoolean(
+            KEY_TEXT_REPLACEMENT_ENABLED,
+            KeyboardSettings.DEFAULT_TEXT_REPLACEMENT_ENABLED,
+        ),
+        predictiveTextEnabled = loadBoolean(
+            KEY_PREDICTIVE_TEXT_ENABLED,
+            KeyboardSettings.DEFAULT_PREDICTIVE_TEXT_ENABLED,
+        ),
+        inlinePredictionsEnabled = loadBoolean(
+            KEY_INLINE_PREDICTIONS_ENABLED,
+            KeyboardSettings.DEFAULT_INLINE_PREDICTIONS_ENABLED,
+        ),
+        spellCheckEnabled = loadBoolean(
+            KEY_SPELL_CHECK_ENABLED,
+            KeyboardSettings.DEFAULT_SPELL_CHECK_ENABLED,
+        ),
+        autoCapitalizationEnabled = loadBoolean(
+            KEY_AUTO_CAPITALIZATION_ENABLED,
+            KeyboardSettings.DEFAULT_AUTO_CAPITALIZATION_ENABLED,
+        ),
+        characterPreviewEnabled = loadBoolean(
+            KEY_CHARACTER_PREVIEW_ENABLED,
+            KeyboardSettings.DEFAULT_CHARACTER_PREVIEW_ENABLED,
+        ),
+        capsLockEnabled = loadBoolean(
+            KEY_CAPS_LOCK_ENABLED,
+            KeyboardSettings.DEFAULT_CAPS_LOCK_ENABLED,
+        ),
+        deleteSlideToTypeByWordEnabled = loadBoolean(
+            KEY_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED,
+            KeyboardSettings.DEFAULT_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED,
+        ),
+        pinyinEnglishSecondaryEnabled = loadBoolean(
+            KEY_PINYIN_ENGLISH_SECONDARY_ENABLED,
+            KeyboardSettings.DEFAULT_PINYIN_ENGLISH_SECONDARY_ENABLED,
+        ),
+        oneHandedMode = parseOneHandedMode(
+            runCatching { preferences.getString(KEY_ONE_HANDED_MODE, null) }.getOrNull(),
+        ),
+        mixedPredictionLanguages = loadMixedPredictionLanguages(),
     ).sanitized()
 
     fun saveChineseLayout(layout: ChineseLayout?) {
@@ -120,6 +178,89 @@ class KeyboardSettingsStore(context: Context) {
         saveBoolean(KEY_PINYIN_CORRECTION_ENABLED, enabled)
     }
 
+    fun saveAutoCorrectionEnabled(enabled: Boolean) {
+        saveBoolean(KEY_AUTO_CORRECTION_ENABLED, enabled)
+    }
+
+    fun saveSmartPunctuationEnabled(enabled: Boolean) {
+        saveBoolean(KEY_SMART_PUNCTUATION_ENABLED, enabled)
+    }
+
+    fun savePeriodShortcutEnabled(enabled: Boolean) {
+        saveBoolean(KEY_PERIOD_SHORTCUT_ENABLED, enabled)
+    }
+
+    fun saveSlideToTypeEnabled(enabled: Boolean) {
+        saveBoolean(KEY_SLIDE_TO_TYPE_ENABLED, enabled)
+    }
+
+    fun saveTextReplacementEnabled(enabled: Boolean) {
+        saveBoolean(KEY_TEXT_REPLACEMENT_ENABLED, enabled)
+    }
+
+    fun savePredictiveTextEnabled(enabled: Boolean) {
+        saveBoolean(KEY_PREDICTIVE_TEXT_ENABLED, enabled)
+    }
+
+    fun saveInlinePredictionsEnabled(enabled: Boolean) {
+        saveBoolean(KEY_INLINE_PREDICTIONS_ENABLED, enabled)
+    }
+
+    fun saveSpellCheckEnabled(enabled: Boolean) {
+        saveBoolean(KEY_SPELL_CHECK_ENABLED, enabled)
+    }
+
+    fun saveAutoCapitalizationEnabled(enabled: Boolean) {
+        saveBoolean(KEY_AUTO_CAPITALIZATION_ENABLED, enabled)
+    }
+
+    fun saveCharacterPreviewEnabled(enabled: Boolean) {
+        saveBoolean(KEY_CHARACTER_PREVIEW_ENABLED, enabled)
+    }
+
+    fun saveCapsLockEnabled(enabled: Boolean) {
+        saveBoolean(KEY_CAPS_LOCK_ENABLED, enabled)
+    }
+
+    fun saveDeleteSlideToTypeByWordEnabled(enabled: Boolean) {
+        saveBoolean(KEY_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED, enabled)
+    }
+
+    fun savePinyinEnglishSecondaryEnabled(enabled: Boolean) {
+        saveBoolean(KEY_PINYIN_ENGLISH_SECONDARY_ENABLED, enabled)
+    }
+
+    fun saveOneHandedMode(mode: OneHandedMode) {
+        preferences.edit().putString(KEY_ONE_HANDED_MODE, mode.name).apply()
+    }
+
+    fun saveMixedPredictionLanguages(languages: Set<MixedLanguage>) {
+        preferences.edit()
+            .putStringSet(
+                KEY_MIXED_PREDICTION_LANGUAGES,
+                MixedLanguage.entries.filter { it in languages }.take(2).map { it.name }.toSet(),
+            )
+            .apply()
+    }
+
+    private fun loadMixedPredictionLanguages(): Set<MixedLanguage> {
+        val stored = runCatching {
+            preferences.getStringSet(KEY_MIXED_PREDICTION_LANGUAGES, emptySet())
+        }.getOrNull().orEmpty()
+        return MixedLanguage.entries.filter { it.name in stored }.take(2).toSet()
+    }
+
+    fun loadTextReplacements(): List<TextReplacement> =
+        TextReplacementEngine.decode(
+            runCatching { preferences.getString(KEY_TEXT_REPLACEMENTS, null) }.getOrNull(),
+        )
+
+    fun saveTextReplacements(entries: List<TextReplacement>) {
+        preferences.edit()
+            .putString(KEY_TEXT_REPLACEMENTS, TextReplacementEngine.encode(entries))
+            .apply()
+    }
+
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         preferences.registerOnSharedPreferenceChangeListener(listener)
     }
@@ -176,6 +317,28 @@ class KeyboardSettingsStore(context: Context) {
         const val KEY_CLIPBOARD_CAPSULE_ENABLED = "clipboard_capsule_enabled"
         const val KEY_FUZZY_PINYIN_ENABLED = "fuzzy_pinyin_enabled"
         const val KEY_PINYIN_CORRECTION_ENABLED = "pinyin_correction_enabled"
+        const val KEY_AUTO_CORRECTION_ENABLED = "auto_correction_enabled"
+        const val KEY_SMART_PUNCTUATION_ENABLED = "smart_punctuation_enabled"
+        const val KEY_PERIOD_SHORTCUT_ENABLED = "period_shortcut_enabled"
+        const val KEY_SLIDE_TO_TYPE_ENABLED = "slide_to_type_enabled"
+        const val KEY_TEXT_REPLACEMENT_ENABLED = "text_replacement_enabled"
+        const val KEY_PREDICTIVE_TEXT_ENABLED = "predictive_text_enabled"
+        const val KEY_INLINE_PREDICTIONS_ENABLED = "inline_predictions_enabled"
+        const val KEY_SPELL_CHECK_ENABLED = "spell_check_enabled"
+        const val KEY_AUTO_CAPITALIZATION_ENABLED = "auto_capitalization_enabled"
+        const val KEY_CHARACTER_PREVIEW_ENABLED = "character_preview_enabled"
+        const val KEY_CAPS_LOCK_ENABLED = "caps_lock_enabled"
+        const val KEY_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED = "delete_slide_to_type_by_word_enabled"
+        const val KEY_PINYIN_ENGLISH_SECONDARY_ENABLED = "pinyin_english_secondary_enabled"
+        const val KEY_ONE_HANDED_MODE = "one_handed_mode"
+        const val KEY_MIXED_PREDICTION_LANGUAGES = "mixed_prediction_languages"
+        const val KEY_TEXT_REPLACEMENTS = "text_replacements"
+
+        internal fun parseOneHandedMode(stored: String?): OneHandedMode = when (stored) {
+            OneHandedMode.LEFT.name -> OneHandedMode.LEFT
+            OneHandedMode.RIGHT.name -> OneHandedMode.RIGHT
+            else -> OneHandedMode.OFF
+        }
 
         internal fun parseChineseLayout(stored: String?): ChineseLayout? = when (stored) {
             VALUE_CHINESE_NONE -> null
@@ -212,9 +375,28 @@ class KeyboardSettingsStore(context: Context) {
             KEY_CLIPBOARD_CAPSULE_ENABLED,
             KEY_FUZZY_PINYIN_ENABLED,
             KEY_PINYIN_CORRECTION_ENABLED,
+            KEY_AUTO_CORRECTION_ENABLED,
+            KEY_SMART_PUNCTUATION_ENABLED,
+            KEY_PERIOD_SHORTCUT_ENABLED,
+            KEY_SLIDE_TO_TYPE_ENABLED,
+            KEY_TEXT_REPLACEMENT_ENABLED,
+            KEY_PREDICTIVE_TEXT_ENABLED,
+            KEY_INLINE_PREDICTIONS_ENABLED,
+            KEY_SPELL_CHECK_ENABLED,
+            KEY_AUTO_CAPITALIZATION_ENABLED,
+            KEY_CHARACTER_PREVIEW_ENABLED,
+            KEY_CAPS_LOCK_ENABLED,
+            KEY_DELETE_SLIDE_TO_TYPE_BY_WORD_ENABLED,
+            KEY_PINYIN_ENGLISH_SECONDARY_ENABLED,
+            KEY_ONE_HANDED_MODE,
+            KEY_MIXED_PREDICTION_LANGUAGES,
         )
 
-        private val ALL_KEYS = LANGUAGE_KEYS + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS
+        /** User data (not reset with preferences) that still refreshes the running IME. */
+        private val DATA_KEYS = setOf(KEY_TEXT_REPLACEMENTS)
+
+        private val ALL_KEYS =
+            LANGUAGE_KEYS + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS + DATA_KEYS
 
         /** True when [key] belongs to this store (or prefs were cleared). */
         fun isSettingsKey(key: String?): Boolean = key == null || key in ALL_KEYS

@@ -47,6 +47,18 @@ data class LayoutSpec(
     val bottomSpaceWidth: Float,
     val bottomReturnX: Float,
     val bottomReturnWidth: Float,
+    /** Letters-plane comma key (`,` / `，`) left of the space bar. */
+    val bottomCommaX: Float,
+    val bottomCommaWidth: Float,
+    /** Letters-plane period key (`.` / `。`) right of the space bar. */
+    val bottomPeriodX: Float,
+    val bottomPeriodWidth: Float,
+    /** Letters-plane space bar narrowed to make room for the punctuation keys. */
+    val bottomPunctSpaceX: Float,
+    val bottomPunctSpaceWidth: Float,
+    /** Letters-plane Return key after the period key. */
+    val bottomPunctReturnX: Float,
+    val bottomPunctReturnWidth: Float,
 )
 
 /** Pixel values produced by one orientation's vertical rules. */

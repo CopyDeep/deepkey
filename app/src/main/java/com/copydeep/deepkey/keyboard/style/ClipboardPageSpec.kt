@@ -25,6 +25,8 @@ data class ClipboardPageSpec(
     val starInsetPt: Float = 12f,
     /** Star badge outer size. */
     val starSizePt: Float = 10.5f,
+    /** Radial hit target around the top-right star badge. */
+    val starHitRadiusPt: Float = 18f,
     /** Star badge stroke width. */
     val starStrokePt: Float = 1.1f,
     /** Star badge alpha on favorite cards (0..255). */

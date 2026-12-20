@@ -12,6 +12,9 @@ enum class SuggestionKind {
 
     /** Predicts the next word from the previous one. */
     PREDICTION,
+
+    /** A contextual emoji offered beside the word suggestions. */
+    EMOJI,
 }
 
 /**

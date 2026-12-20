@@ -9,7 +9,8 @@ import kotlin.math.min
 
 /**
  * Geometry for the globe long-press menu. The menu sits above the language key
- * with equal rows (Clipboard, Emoji, Hide from top to bottom).
+ * with equal rows (Emoji, Keyboard Settings, One-Handed, Keyboards, Hide). Clipboard access moved to
+ * the dedicated bottom-right keyboard button.
  */
 data class LanguageMenuPlacement(
     val left: Float,
@@ -30,7 +31,7 @@ data class LanguageMenuPlacement(
 
 object LanguageMenuGeometry {
 
-    const val ROW_COUNT = 3
+    const val ROW_COUNT = 5
 
     fun compute(
         keyRect: RectF,

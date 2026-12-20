@@ -22,27 +22,36 @@ object LandscapeStyle : KeyboardStyle {
     override val layout = LayoutSpec(
         referenceWidth = KeyboardReference.WIDTH_PT,
         outerMargin = 0f,
-        keyWidth = 41.04f,
-        keyPitch = 44.328f,
-        wideModifier = 53.97f,
+        keyWidth = 43f,
+        keyPitch = 44f,
+        wideModifier = 56f,
         row2Side = 22f,
         row3LetterX = 66.46f,
         row3LetterPitch = 44.45f,
         row3DeleteX = 385.66f,
         row3DeleteWidth = 54.58f,
         middleFiveX = 66.46f,
-        middleFiveWidth = 58.58f,
+        middleFiveWidth = 61f,
         middleFivePitch = 62.21f,
-        middleSixX = 61.78f,
-        middleSixWidth = 49.91f,
+        middleSixX = 60.76f,
+        middleSixWidth = 53.5f,
         middleSixPitch = 53.33f,
-        bottomLeftWidth = 39.81f,
+        bottomLeftWidth = 42f,
         bottomLanguageX = 44.55f,
-        bottomLanguageWidth = 39.81f,
+        bottomLanguageWidth = 42f,
         bottomSpaceX = 88.25f,
-        bottomSpaceWidth = 262.77f,
+        bottomSpaceWidth = 266f,
         bottomReturnX = 355.7f,
         bottomReturnWidth = 84.3f,
+        // Letters row scaled to the same 440-wide reference space.
+        bottomCommaX = 88.56f,
+        bottomCommaWidth = 38f,
+        bottomPeriodX = 317.8f,
+        bottomPeriodWidth = 38f,
+        bottomPunctSpaceX = 126.76f,
+        bottomPunctSpaceWidth = 190f,
+        bottomPunctReturnX = 356.0f,
+        bottomPunctReturnWidth = 84.0f,
     )
 
     override val appearance: KeyAppearanceSpec = KeyAppearanceSpec.Landscape
@@ -107,7 +116,7 @@ object LandscapeStyle : KeyboardStyle {
         controlBarHeightPt = 56f,
         bottomAreaHeightPt = 0f,
         controlCenterOffsetPt = 21f,
-        sideControlInsetPt = 36f,
+        sideControlInsetPt = 46f,
         categoryBarInsetPt = 160f,
         returnHitRadiusPt = 34f,
         deleteHitRadiusPt = 34f,
@@ -146,10 +155,14 @@ object LandscapeStyle : KeyboardStyle {
         // aspect ratios or enlarged Display Size never bury the input field.
         val pxPerRefDp = contentWidthPx / AdaptivePolicy.LANDSCAPE_REFERENCE_CONTENT_DP
         val rawBottomPx = AdaptivePolicy.LANDSCAPE_AUTO_BOTTOM_AREA_PT * iosPtToPx(contentWidthPx)
+        val keyHeightRefDp =
+            KeyboardReference.LANDSCAPE_KEY_HEIGHT_DP * KeyboardReference.LANDSCAPE_KEY_SCALE
+        val rowPitchRefDp =
+            KeyboardReference.LANDSCAPE_ROW_PITCH_DP * KeyboardReference.LANDSCAPE_KEY_SCALE
         val rawBarOnHeightPx = (
             KeyboardReference.LANDSCAPE_SUGGESTION_BAR_HEIGHT_DP +
-                3f * KeyboardReference.LANDSCAPE_ROW_PITCH_DP +
-                KeyboardReference.LANDSCAPE_KEY_HEIGHT_DP
+                3f * rowPitchRefDp +
+                keyHeightRefDp
             ) * pxPerRefDp + rawBottomPx
         val maxHeightPx = environment.displayHeightPx *
             AdaptivePolicy.MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO
@@ -159,7 +172,7 @@ object LandscapeStyle : KeyboardStyle {
             pxPerRefDp
         }
 
-        val keyHeightPx = KeyboardReference.LANDSCAPE_KEY_HEIGHT_DP * cappedPxPerRefDp
+        val keyHeightPx = keyHeightRefDp * cappedPxPerRefDp
         val scaleY = keyHeightPx / KeyboardReference.KEY_HEIGHT_PT
         val visualPtPx = visualPtPx(scaleX, scaleY, contentWidthPx)
 
@@ -174,10 +187,7 @@ object LandscapeStyle : KeyboardStyle {
             0f
         }
         val keyAreaTop = if (barVisible) barHeight + topGap else topPadding
-        val keyArea = (
-            3f * KeyboardReference.LANDSCAPE_ROW_PITCH_DP +
-                KeyboardReference.LANDSCAPE_KEY_HEIGHT_DP
-            ) * cappedPxPerRefDp
+        val keyArea = (3f * rowPitchRefDp + keyHeightRefDp) * cappedPxPerRefDp
         val defaultBottom = AdaptivePolicy.LANDSCAPE_AUTO_BOTTOM_AREA_PT * visualPtPx
         val bottom = AdaptivePolicy.resolveBottomAreaPx(
             overridePt = environment.landscapeBottomAreaPt,
@@ -185,7 +195,7 @@ object LandscapeStyle : KeyboardStyle {
             visualPtPx = visualPtPx,
             maxPt = AdaptivePolicy.MAX_LANDSCAPE_BOTTOM_AREA_PT,
         )
-        val rowPitch = KeyboardReference.LANDSCAPE_ROW_PITCH_DP * cappedPxPerRefDp
+        val rowPitch = rowPitchRefDp * cappedPxPerRefDp
         return VerticalMetrics(
             keyHeightPx = keyHeightPx,
             scaleY = scaleY,

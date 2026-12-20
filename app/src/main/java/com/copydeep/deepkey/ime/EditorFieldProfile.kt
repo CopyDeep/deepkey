@@ -40,6 +40,8 @@ data class EditorFieldProfile(
     val hasMultiLineFlag: Boolean,
     val hasCapFlags: Boolean,
     val hasCapCharactersFlag: Boolean,
+    /** True when the editor declares `TYPE_TEXT_FLAG_NO_SUGGESTIONS`. */
+    val hasNoSuggestionsFlag: Boolean = false,
 ) {
     enum class FieldKind {
         /** Standard `TYPE_CLASS_TEXT` editor. */
@@ -107,12 +109,22 @@ data class EditorFieldProfile(
 
     /**
      * True when English QuickType suggestions are shown. Stays out of
-     * passwords, non-text/raw fields, URI, email, and phonetic fields;
+     * passwords, non-text/raw fields, URI, email, and phonetic fields.
      * `TYPE_TEXT_FLAG_NO_SUGGESTIONS` and `TYPE_TEXT_VARIATION_FILTER` remain
-     * eligible because DeepKey never performs automatic text replacement.
+     * eligible for the suggestion strip itself, while [allowsTypingAids]
+     * separately disables every automatic rewrite for `NO_SUGGESTIONS`.
      */
     val showsEnglishSuggestions: Boolean
         get() = isTextLike && !isPassword && !isEmail && !isUri && !isPhonetic
+
+    /**
+     * True when DeepKey may rewrite text the user just typed: Auto-Correction,
+     * Smart Punctuation, double-space period, Text Replacement and Slide to
+     * Type. Mirrors Android's `TYPE_TEXT_FLAG_NO_SUGGESTIONS` contract and
+     * stays out of passwords, URLs, email addresses and phonetic fields.
+     */
+    val allowsTypingAids: Boolean
+        get() = showsEnglishSuggestions && !hasNoSuggestionsFlag
 
     /** True when English word/bigram history may learn from this field. */
     val allowsEnglishLearning: Boolean
@@ -257,6 +269,7 @@ data class EditorFieldProfile(
                 hasMultiLineFlag = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0,
                 hasCapFlags = (inputType and CAP_FLAGS) != 0,
                 hasCapCharactersFlag = (inputType and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0,
+                hasNoSuggestionsFlag = (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0,
             )
         }
     }

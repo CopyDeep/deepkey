@@ -31,7 +31,7 @@ class LanguageMenuGeometryTest {
     }
 
     @Test
-    fun rowsMapToClipboardEmojiAndHide() {
+    fun rowsMapToEmojiSettingsOneHandedKeyboardsAndHide() {
         val placement = LanguageMenuGeometry.compute(
             keyCenterX = keyCenterX,
             keyTop = keyTop,
@@ -39,7 +39,7 @@ class LanguageMenuGeometryTest {
             contentWidthPx = 1272f,
             landscape = false,
         )
-        assertEquals(3, placement.rowCount)
+        assertEquals(5, placement.rowCount)
         assertEquals(0, placement.indexAt(placement.top + 1f))
         assertEquals(
             1,
@@ -49,6 +49,14 @@ class LanguageMenuGeometryTest {
             2,
             placement.indexAt(placement.top + placement.rowHeight * 2f + 1f),
         )
+        assertEquals(
+            3,
+            placement.indexAt(placement.top + placement.rowHeight * 3f + 1f),
+        )
+        assertEquals(
+            4,
+            placement.indexAt(placement.top + placement.rowHeight * 4f + 1f),
+        )
         assertEquals(-1, placement.indexAt(placement.top - 1f))
         assertEquals(
             -1,
@@ -57,7 +65,7 @@ class LanguageMenuGeometryTest {
     }
 
     @Test
-    fun landscapeBarOffExtendsAboveWindowTopInsteadOfOverlappingGlobeKey() {
+    fun landscapeBarOffMenuStaysAboveGlobeKey() {
         val landscapeBarOff = KeyboardMetrics.compute(
             widthPx = 2800,
             density = density,
@@ -72,7 +80,6 @@ class LanguageMenuGeometryTest {
             contentWidthPx = landscapeBarOff.contentWidthPx,
             menu = landscapeBarOff.appearance.languageMenu,
         )
-        assertTrue("three-row landscape bar-off menu should extend above y=0", placement.top < 0f)
         assertTrue(
             "menu must stay above the globe key without overlapping it",
             placement.top + placement.totalHeight < bottomRowTop,

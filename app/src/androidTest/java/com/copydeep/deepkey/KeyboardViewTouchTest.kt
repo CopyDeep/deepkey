@@ -2172,39 +2172,18 @@ class KeyboardViewTouchTest {
         val language = keyCenter("language")
         val key = onMain { view.findKeyForTest(language.x, language.y)!! }
         val placement = LanguageMenuGeometry.compute(key.rect, metrics)
-        val middleRow = Point(
+        val emojiRow = Point(
             language.x,
-            placement.top + placement.rowHeight * 1.5f,
+            placement.top + placement.rowHeight * 0.5f,
         )
 
         send(0, language, MotionEvent.ACTION_DOWN)
         SystemClock.sleep(450)
-        send(0, middleRow, MotionEvent.ACTION_MOVE)
-        send(0, middleRow, MotionEvent.ACTION_UP)
+        send(0, emojiRow, MotionEvent.ACTION_MOVE)
+        send(0, emojiRow, MotionEvent.ACTION_UP)
 
         assertEquals(1, emojiSelections)
         assertEquals(0, clipboardSelections)
-        assertEquals(0, hideSelections)
-        assertEquals(0, languageSwitches)
-    }
-
-    @Test
-    fun languageLongPressSlideUpSelectsClipboard() {
-        val language = keyCenter("language")
-        val key = onMain { view.findKeyForTest(language.x, language.y)!! }
-        val placement = LanguageMenuGeometry.compute(key.rect, metrics)
-        val topRow = Point(
-            language.x,
-            placement.top + placement.rowHeight / 2f,
-        )
-
-        send(0, language, MotionEvent.ACTION_DOWN)
-        SystemClock.sleep(450)
-        send(0, topRow, MotionEvent.ACTION_MOVE)
-        send(0, topRow, MotionEvent.ACTION_UP)
-
-        assertEquals(1, clipboardSelections)
-        assertEquals(0, emojiSelections)
         assertEquals(0, hideSelections)
         assertEquals(0, languageSwitches)
     }

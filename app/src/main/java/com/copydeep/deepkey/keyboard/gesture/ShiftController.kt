@@ -30,6 +30,9 @@ class ShiftController(
     /** True after the user manually tapped Shift OFF, preventing stale AutoCaps from flipping it back on. */
     private var autoCapsSuppressed: Boolean = false
 
+    /** Whether a double tap on Shift may lock Caps Lock. */
+    var capsLockEnabled: Boolean = true
+
     private var holdPointer = -1
     private var holdPrevious = ShiftState.OFF
     private var holdPreviousManual = false
@@ -101,7 +104,7 @@ class ShiftController(
             lastTapAt = NO_TAP
         } else {
             val now = clock()
-            val doubleTap = lastTapAt != NO_TAP && now - lastTapAt < doubleTapMs
+            val doubleTap = capsLockEnabled && lastTapAt != NO_TAP && now - lastTapAt < doubleTapMs
             val next = when (holdPrevious) {
                 ShiftState.CAPS -> ShiftState.OFF
                 ShiftState.SHIFT -> if (doubleTap) ShiftState.CAPS else ShiftState.OFF

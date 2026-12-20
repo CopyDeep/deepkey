@@ -218,6 +218,11 @@ data class GestureTuning(
     val shiftDoubleTapMs: Long = 320L,
     /** Long-press delay for accents, globe menu, clipboard menu, and space trackpad. */
     val longPressMs: Long = 400L,
+    /**
+     * Extra hold after the space trackpad opens before it becomes dictation.
+     * Moving the finger during this window keeps the trackpad and cancels voice.
+     */
+    val spaceDictationExtraMs: Long = 800L,
     /** Auto-confirm timeout for T9 punctuation tap cycling (`,。?!` and `.,:`). */
     val t9PunctCycleTimeoutMs: Long = 850L,
     /** Built-in cursor step in iOS reference pt used by the portrait space trackpad. */

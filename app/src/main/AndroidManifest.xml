@@ -3,6 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -39,6 +46,18 @@
             android:name=".PersonalDataActivity"
             android:exported="false"
             android:parentActivityName=".SetupActivity" />
+
+        <activity
+            android:name=".TextReplacementActivity"
+            android:exported="false"
+            android:parentActivityName=".SetupActivity" />
+
+        <activity
+            android:name=".DictationPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".ime.DeepKeyService"

@@ -51,6 +51,10 @@ data class EmojiSection(
 /** Categorized emoji catalog shown by the emoji page. */
 data class EmojiData(
     val sections: List<EmojiSection>,
+    /** Packaged search keys (English keywords plus pinyin of Chinese names). */
+    val search: List<EmojiSearchEntry> = emptyList(),
+    /** Packaged Fitzpatrick skin-tone variants keyed by their base emoji. */
+    val tones: Map<String, List<String>> = emptyMap(),
 ) {
     val emoji: List<String> by lazy(LazyThreadSafetyMode.NONE) { sections.flatMap { it.emoji } }
     val size: Int get() = sections.sumOf { it.emoji.size }
@@ -77,6 +81,8 @@ object EmojiRepository {
 
     private const val TAG = "EmojiRepository"
     private const val ASSET = "emoji/emoji.tsv"
+    private const val SEARCH_ASSET = "emoji/emoji_search.tsv"
+    private const val TONES_ASSET = "emoji/emoji_tones.tsv"
 
     fun load(context: Context): EmojiData {
         val all = try {
@@ -128,6 +134,72 @@ object EmojiRepository {
             TAG,
             "loaded ${all.size} emoji, whole=${wholeSequence.size}, using=${usable.size}, sections=${sections.size}",
         )
-        return EmojiData(sections)
+        val usableGlyphs = usable.map { it.second }.toHashSet()
+        val search = loadSearch(context, usableGlyphs)
+        val usableByWholeSequence = wholeSequence.size >= all.size * 0.25f
+        val supportsGlyph: (String) -> Boolean = if (usableByWholeSequence) {
+            { glyph -> paint.hasGlyph(glyph) }
+        } else {
+            { glyph -> paint.hasGlyph(String(Character.toChars(glyph.codePointAt(0)))) }
+        }
+        val tones = loadTones(context, usableGlyphs, supportsGlyph)
+        return EmojiData(sections, search, tones)
+    }
+
+    private fun loadSearch(
+        context: Context,
+        usableGlyphs: Set<String>,
+    ): List<EmojiSearchEntry> {
+        if (usableGlyphs.isEmpty()) return emptyList()
+        return try {
+            context.assets.open(SEARCH_ASSET).bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.mapNotNull { line ->
+                    if (line.isBlank() || line.startsWith("# ")) return@mapNotNull null
+                    val tab = line.indexOf('\t')
+                    if (tab <= 0 || tab >= line.length - 1) return@mapNotNull null
+                    val glyph = line.substring(0, tab)
+                    if (glyph !in usableGlyphs) return@mapNotNull null
+                    val keys = line.substring(tab + 1)
+                        .split(' ')
+                        .map { it.trim().lowercase() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                    if (keys.isEmpty()) null else EmojiSearchEntry(glyph, keys)
+                }.toList()
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "could not load $SEARCH_ASSET", error)
+            emptyList()
+        }
+    }
+
+    private fun loadTones(
+        context: Context,
+        usableGlyphs: Set<String>,
+        supportsGlyph: (String) -> Boolean,
+    ): Map<String, List<String>> {
+        if (usableGlyphs.isEmpty()) return emptyMap()
+        return try {
+            val result = LinkedHashMap<String, List<String>>()
+            context.assets.open(TONES_ASSET).bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (line in lines) {
+                    if (line.isBlank() || line.startsWith("#")) continue
+                    val tab = line.indexOf('\t')
+                    if (tab <= 0 || tab >= line.length - 1) continue
+                    val base = line.substring(0, tab)
+                    if (base !in usableGlyphs) continue
+                    val variants = line.substring(tab + 1)
+                        .split(' ')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && supportsGlyph(it) }
+                        .distinct()
+                    if (variants.isNotEmpty()) result[base] = variants
+                }
+            }
+            result
+        } catch (error: Exception) {
+            Log.w(TAG, "could not load $TONES_ASSET", error)
+            emptyMap()
+        }
     }
 }

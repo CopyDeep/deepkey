@@ -91,9 +91,13 @@ internal class ClipboardCoordinator(
     /** Pushes stored recent and favorite lists to the clipboard page. */
     fun syncEntriesToView() {
         val view = viewProvider() ?: return
+        val recent = store.recentEntries()
+        val favorites = store.favoriteEntries()
         view.setClipboardEntries(
-            recent = store.recentEntries().map { it.text },
-            favorites = store.favoriteEntries().map { it.text },
+            recent = recent.map { it.text },
+            favorites = favorites.map { it.text },
+            recentTimestamps = recent.map { it.timestamp },
+            favoriteTimestamps = favorites.map { it.timestamp },
         )
     }
 
@@ -233,6 +237,13 @@ internal class ClipboardCoordinator(
             }
             syncEntriesToView()
             showToast { KeyboardStrings.clipboardToastDeleted(it) }
+        }
+    }
+
+    fun removeFavorite(text: String) {
+        if (store.deleteFavorite(text)) {
+            syncEntriesToView()
+            showToast { KeyboardStrings.clipboardToastRemovedFavorite(it) }
         }
     }
 

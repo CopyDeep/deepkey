@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the compact Simplified Chinese next-word prediction asset shipped with DeepKey.
+"""Build the complete Simplified Chinese next-word prediction asset shipped with DeepKey.
 
 Sources (all GPL-3.0 compatible):
   1. kenspc/rime-predict-zh (`src/predict-zhs.tsv`, GPL-3.0; association pairs from
@@ -14,7 +14,7 @@ Run from the repository root:
 
     python tools/prediction/build_chinese_data.py
 
-The generated file `app/src/main/assets/prediction/zh_predict.tsv` is committed
+The complete (uncapped) generated file `app/src/main/assets/prediction/zh_predict.tsv` is committed
 so Android builds stay 100% offline.
 """
 
@@ -151,9 +151,11 @@ NOISY_CONTINUATIONS = frozenset({
     "本帖", "帖子", "楼主", "沙发", "灌水", "发帖", "回帖",
 })
 
-MAX_HEADS = 16_000
-MAX_PER_HEAD = 12
-MAX_PER_TOP_HEAD = 16
+# Complete table: no artificial head/continuation caps. All cleaned source
+# associations are retained; Android loads this larger asset asynchronously.
+MAX_HEADS = None
+MAX_PER_HEAD = None
+MAX_PER_TOP_HEAD = None
 
 
 def fetch_text(url: str) -> str:

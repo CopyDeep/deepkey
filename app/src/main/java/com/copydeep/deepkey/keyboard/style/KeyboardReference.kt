@@ -15,19 +15,27 @@ object KeyboardReference {
     // Shared portrait reference.
     const val WIDTH_PT = 440f
     const val TOP_PADDING_PT = 8f
-    const val SUGGESTION_BAR_HEIGHT_PT = 53f
+    /** iOS 26/27 suggestion/candidate strip height. */
+    const val SUGGESTION_BAR_HEIGHT_PT = 44f
+    /** No extra band between the strip and row 1: the strip and bottom band are equal. */
+    const val KEY_AREA_TOP_GAP_PT = 0f
     const val SUGGESTION_FONT_SIZE_PT = 17f
-    /** QuickType divider ink height inside the 53pt portrait bar. */
-    const val SUGGESTION_DIVIDER_HEIGHT_PT = 25f
-    const val KEY_AREA_HEIGHT_PT = 213f
-    const val BOTTOM_AREA_HEIGHT_PT = 80f
-    const val KEY_HEIGHT_PT = 45f
-    const val ROW_PITCH_PT = 56f
+    /** QuickType divider ink height inside the 44pt portrait bar (iOS 26/27: 24pt). */
+    const val SUGGESTION_DIVIDER_HEIGHT_PT = 24f
+    /** Four 42pt key rows with three 11pt gaps (iOS 26/27). */
+    const val KEY_AREA_HEIGHT_PT = 201f
+    /** Bottom band matches the 44pt candidate strip and hosts the two corner buttons. */
+    const val BOTTOM_AREA_HEIGHT_PT = 44f
+    const val KEY_HEIGHT_PT = 42f
+    const val ROW_PITCH_PT = 53f
+    /** Global key-size increase used by the QWERTY portrait/landscape layouts. */
+    const val PORTRAIT_KEY_SCALE = 1.10f
+    const val LANDSCAPE_KEY_SCALE = 1.10f
     const val FONT_SIZE_PT = 25f
     const val SPECIAL_FONT_SIZE_PT = 16f
     /**
      * Portrait Chinese candidate size in reference points (scaled by scaleY so
-     * its ratio to the 53pt candidate bar stays constant across every DPI,
+     * its ratio to the 44pt candidate bar stays constant across every DPI,
      * matching 57.336px on the 1272px reference phone).
      */
     const val CHINESE_CANDIDATE_FONT_SIZE_PT = 17f * (3.5f / 3f)

@@ -36,6 +36,16 @@ class SpaceTrackpadControllerTest {
             cursorMoves += direction
         }
 
+        var dictations = 0
+        override fun onLongPressDictation() {
+            dictations++
+        }
+
+        var dictationReleases = 0
+        override fun onDictationReleased() {
+            dictationReleases++
+        }
+
         override fun feedback() {
             feedbacks++
         }
@@ -72,6 +82,47 @@ class SpaceTrackpadControllerTest {
         assertTrue(controller.isActive)
         assertEquals(listOf(true), host.activeChanges)
         assertEquals(1, host.feedbacks)
+    }
+
+    @Test
+    fun longHoldAfterTrackpadStartsDictation() {
+        val host = FakeHost()
+        val controller = SpaceTrackpadController(host)
+        controller.start(1, 0f)
+        host.advance(GestureTuning().longPressMs)
+        assertTrue(controller.isActive)
+        assertEquals(0, host.dictations)
+
+        host.advance(GestureTuning().spaceDictationExtraMs - 1)
+        assertEquals(0, host.dictations)
+        host.advance(1)
+        assertTrue(controller.isDictationGestureActive)
+        assertFalse(controller.isActive)
+        assertEquals(1, host.dictations)
+    }
+
+    @Test
+    fun movingTheTrackpadCancelsTheDictationTimer() {
+        val host = FakeHost()
+        val controller = SpaceTrackpadController(host)
+        controller.start(1, 0f)
+        host.advance(GestureTuning().longPressMs)
+        controller.move(25f)
+        host.advance(GestureTuning().spaceDictationExtraMs)
+        assertEquals(0, host.dictations)
+        assertFalse(controller.isDictationGestureActive)
+    }
+
+    @Test
+    fun releasingAfterDictationNotifiesTheHost() {
+        val host = FakeHost()
+        val controller = SpaceTrackpadController(host)
+        controller.start(1, 0f)
+        host.advance(GestureTuning().longPressMs)
+        host.advance(GestureTuning().spaceDictationExtraMs)
+        assertEquals(1, host.dictations)
+        controller.cancel()
+        assertEquals(1, host.dictationReleases)
     }
 
     @Test

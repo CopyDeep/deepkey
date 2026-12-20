@@ -44,6 +44,7 @@ class EmojiPageLayout(
     catalogSections: List<EmojiSection>,
     val metrics: EmojiPageMetrics,
     history: List<String> = emptyList(),
+    includeHistory: Boolean = true,
 ) {
     val rows: Int = max(1, metrics.rows)
 
@@ -66,16 +67,18 @@ class EmojiPageLayout(
         val historyItems = history.take(StoragePaths.EMOJI_HISTORY_MAX_ENTRIES)
         val historyCols = max(1, metrics.columns)
         val historyWidth = max(metrics.gridWidthPx, historyCols * cellW)
-        built += EmojiLayoutSection(
-            category = EmojiCategory.HISTORY,
-            emoji = historyItems,
-            startXPx = 0f,
-            endXPx = historyWidth,
-            columnCount = historyCols,
-            rowMajor = true,
-        )
+        if (includeHistory) {
+            built += EmojiLayoutSection(
+                category = EmojiCategory.HISTORY,
+                emoji = historyItems,
+                startXPx = 0f,
+                endXPx = historyWidth,
+                columnCount = historyCols,
+                rowMajor = true,
+            )
+        }
 
-        var cursorX = historyWidth
+        var cursorX = if (includeHistory) historyWidth else 0f
         var catalogCount = 0
         for (section in catalogSections) {
             if (section.category == EmojiCategory.HISTORY || section.emoji.isEmpty()) continue
@@ -136,7 +139,7 @@ class EmojiPageLayout(
     fun visibleAnchor(scrollPx: Float): Pair<EmojiCategory, Int> {
         val clamped = scrollPx.coerceIn(0f, maxScrollPx)
         val probeX = clamped + minCellProbe()
-        val section = sectionAtContentX(probeX) ?: sections.first()
+        val section = sectionAtContentX(probeX) ?: sections.firstOrNull() ?: return EmojiCategory.HISTORY to 0
         if (section.emoji.isEmpty() || section.rowMajor || metrics.cellWidthPx <= 0f) {
             return section.category to 0
         }

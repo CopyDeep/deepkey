@@ -8,7 +8,7 @@ import com.copydeep.deepkey.keyboard.theme.KeyboardTheme
 import kotlin.math.max
 
 /**
- * View container for the globe long-press menu (Clipboard, Emoji, Hide),
+ * View container for the globe long-press menu (Emoji, Keyboard Settings, One-Handed, Keyboards, Hide),
  * delegating all drawing to [FloatingMenuPainter].
  */
 internal class LanguageMenuView(context: Context) : View(context) {

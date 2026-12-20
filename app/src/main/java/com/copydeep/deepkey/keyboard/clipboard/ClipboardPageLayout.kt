@@ -19,6 +19,8 @@ import kotlin.math.min
 class ClipboardPageLayout(
     recentEntries: List<String>,
     favoriteEntries: List<String> = emptyList(),
+    recentTimestamps: List<Long> = emptyList(),
+    favoriteTimestamps: List<Long> = emptyList(),
     private val metrics: EmojiPageMetrics,
     columns: Int = DEFAULT_COLUMNS,
     maxEntries: Int = MAX_ENTRIES,
@@ -39,6 +41,9 @@ class ClipboardPageLayout(
 
     private val favoriteDisplay: List<String> = favoriteItems.map(::formatSingleLine)
 
+    private val recentTimes: List<Long> = timestampsFor(recentEntries, recentTimestamps, recentItems)
+    private val favoriteTimes: List<Long> = timestampsFor(favoriteEntries, favoriteTimestamps, favoriteItems)
+
     fun itemsFor(tab: ClipboardTab): List<String> = when (tab) {
         ClipboardTab.FAVORITES -> favoriteItems
         ClipboardTab.RECENT -> recentItems
@@ -50,6 +55,12 @@ class ClipboardPageLayout(
     }
 
     fun hasItems(tab: ClipboardTab): Boolean = itemsFor(tab).isNotEmpty()
+
+    /** Timestamp for a visible card, or 0 when the persisted metadata was unavailable. */
+    fun timestampFor(tab: ClipboardTab, index: Int): Long = when (tab) {
+        ClipboardTab.FAVORITES -> favoriteTimes.getOrElse(index) { 0L }
+        ClipboardTab.RECENT -> recentTimes.getOrElse(index) { 0L }
+    }
 
     fun indexOfItem(tab: ClipboardTab, text: String): Int = itemsFor(tab).indexOf(text)
 
@@ -104,6 +115,24 @@ class ClipboardPageLayout(
             right = left + cardWidthPx,
             bottom = top + cardHeightPx,
         )
+    }
+
+    /** Favorite-star hit target on the top-right corner of a card, or -1. */
+    fun starIndexAt(tab: ClipboardTab, x: Float, y: Float): Int {
+        // Card stars were removed in favor of long-press hold-and-slide menus.
+        return -1
+        @Suppress("UNREACHABLE_CODE")
+        val radius = spec.starHitRadiusPt * metrics.scale
+        if (radius <= 0f) return -1
+        for (index in itemsFor(tab).indices) {
+            val bounds = cellBounds(tab, index) ?: continue
+            val cx = bounds.right - spec.starInsetPt * metrics.scale
+            val cy = bounds.top + spec.starInsetPt * metrics.scale
+            val dx = x - cx
+            val dy = y - cy
+            if (dx * dx + dy * dy <= radius * radius) return index
+        }
+        return -1
     }
 
     /** Full-grid card bounds used by the read-only full-text viewer. */
@@ -214,6 +243,18 @@ class ClipboardPageLayout(
         private const val MAX_DISPLAY_CHARS = StoragePaths.CLIPBOARD_MAX_DISPLAY_CHARS
         /** Extra characters buffered past [MAX_DISPLAY_CHARS] so cluster boundaries stay intact. */
         private const val CLUSTER_LOOKAHEAD = 32
+
+        private fun timestampsFor(
+            rawEntries: List<String>,
+            rawTimestamps: List<Long>,
+            sanitized: List<String>,
+        ): List<Long> {
+            if (rawTimestamps.isEmpty()) return List(sanitized.size) { 0L }
+            val byText = rawEntries.indices.associate { index ->
+                rawEntries[index] to rawTimestamps.getOrElse(index) { 0L }
+            }
+            return sanitized.map { byText[it] ?: 0L }
+        }
 
         private fun sanitize(entries: List<String>, limit: Int): List<String> = entries
             .asSequence()

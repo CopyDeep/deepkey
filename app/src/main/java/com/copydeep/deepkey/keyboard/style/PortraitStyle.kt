@@ -13,31 +13,40 @@ object PortraitStyle : KeyboardStyle {
     override val layout = LayoutSpec(
         referenceWidth = KeyboardReference.WIDTH_PT,
         outerMargin = 4f,
-        keyWidth = 37.8f,
+        keyWidth = 41.2f,
         keyPitch = 43.8f,
-        wideModifier = 48.3f,
+        wideModifier = 50.5f,
         row2Side = 25.9f,
         row3LetterX = 71f,
         row3LetterPitch = 43.7f,
         row3DeleteX = 387.7f,
         row3DeleteWidth = 48.3f,
         middleFiveX = 73.3f,
-        middleFiveWidth = 53.3f,
+        middleFiveWidth = 56.4f,
         middleFivePitch = 59.4f,
         // Chinese rows: six keys centered between Shift and Delete, with the
         // regular 6pt gap. Measured from the portrait reference (x=188..1131px
         // at @3x, width 142px, pitch 160px); 62.8pt also centers the block
         // exactly between the 48.3pt Shift/Delete keys.
-        middleSixX = 62.8f,
-        middleSixWidth = 47.4f,
+        middleSixX = 62.4f,
+        middleSixWidth = 50.4f,
         middleSixPitch = 53.4f,
-        bottomLeftWidth = 50f,
+        bottomLeftWidth = 52.5f,
         bottomLanguageX = 59.7f,
-        bottomLanguageWidth = 49.7f,
+        bottomLanguageWidth = 52f,
         bottomSpaceX = 114.3f,
-        bottomSpaceWidth = 212.7f,
+        bottomSpaceWidth = 216f,
         bottomReturnX = 332.7f,
-        bottomReturnWidth = 103.3f,
+        bottomReturnWidth = 104.5f,
+        // Reference letters row: 123, globe, comma, space, period, Return.
+        bottomCommaX = 115.4f,
+        bottomCommaWidth = 43.5f,
+        bottomPeriodX = 304.2f,
+        bottomPeriodWidth = 43.5f,
+        bottomPunctSpaceX = 162.2f,
+        bottomPunctSpaceWidth = 138.5f,
+        bottomPunctReturnX = 351.0f,
+        bottomPunctReturnWidth = 86.5f,
     )
 
     override val appearance: KeyAppearanceSpec = KeyAppearanceSpec.Portrait
@@ -104,8 +113,8 @@ object PortraitStyle : KeyboardStyle {
         controlBarHeightPt = KeyboardReference.KEY_HEIGHT_PT,
         bottomAreaHeightPt = KeyboardReference.BOTTOM_AREA_HEIGHT_PT,
         controlCenterOffsetPt = 0f,
-        sideControlInsetPt = 32f,
-        categoryBarInsetPt = 76f,
+        sideControlInsetPt = 46f,
+        categoryBarInsetPt = 86f,
     )
 
     override fun contentWidthPx(environment: KeyboardEnvironment): Float =
@@ -127,7 +136,8 @@ object PortraitStyle : KeyboardStyle {
     private fun portraitKeyHeightPx(environment: KeyboardEnvironment): Float {
         val widthPx = max(environment.windowWidthPx, 1).toFloat()
         val widthBasedKeyHeightPx =
-            KeyboardReference.KEY_HEIGHT_PT * widthPx / KeyboardReference.WIDTH_PT
+            KeyboardReference.KEY_HEIGHT_PT * widthPx / KeyboardReference.WIDTH_PT *
+                KeyboardReference.PORTRAIT_KEY_SCALE
         // Compute in physical pixels so portrait stays DPI-immune across system
         // Display Size changes and strictly honors the 38% display-height cap.
         val maxKeyHeightPx = AdaptivePolicy.maxPortraitKeyHeightPx(
@@ -150,10 +160,13 @@ object PortraitStyle : KeyboardStyle {
         } else {
             0f
         }
-        // The iOS reference places the first key row directly under the bar
-        // (or under the 8pt top padding when predictions are off); there is no
-        // extra background gap.
-        val keyAreaTop = if (barVisible) barHeight else topPadding
+        // The 44pt candidate strip starts row 1 directly, matching the 44pt
+        // bottom band so the top and bottom whitespace read as equal.
+        val keyAreaTop = if (barVisible) {
+            barHeight + KeyboardReference.KEY_AREA_TOP_GAP_PT * scaleY
+        } else {
+            topPadding
+        }
         val keyArea = KeyboardReference.KEY_AREA_HEIGHT_PT * scaleY
         val autoBottom = autoBottomAreaPt(environment.isButtonNavigation) * scaleY
         val bottom = AdaptivePolicy.resolveBottomAreaPx(

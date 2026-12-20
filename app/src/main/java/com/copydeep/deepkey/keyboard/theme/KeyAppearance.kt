@@ -15,11 +15,11 @@ package com.copydeep.deepkey.keyboard.theme
  */
 data class KeyCapSpec(
     /** Continuous squircle corner transition length along each straight edge (19 px @3x). */
-    val cornerExtentPt: Float = 6.33f,
+    val cornerExtentPt: Float = 6.0f,
     /** Symmetric cubic-Bezier handle factor fitted to iOS 18 continuous corners (RMSE 0.097 px). */
     val cornerControl: Float = 0.27f,
-    /** Hard bottom shadow drop beneath every key cap (3 px @3x). */
-    val shadowOffsetPt: Float = 1.0f,
+    /** Hard bottom shadow drop beneath every key cap; flat reference style uses none. */
+    val shadowOffsetPt: Float = 0f,
     /** Horizontal inset padding when shrinking overflowing function-key labels. */
     val labelInsetPt: Float,
 )

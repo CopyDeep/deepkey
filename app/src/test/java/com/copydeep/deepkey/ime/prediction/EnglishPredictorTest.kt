@@ -24,6 +24,9 @@ class EnglishPredictorTest {
         override fun completions(prefix: String, limit: Int): List<WordEntry> =
             words.filter { it.word.startsWith(prefix.lowercase()) }.take(limit)
 
+        override fun lookup(word: String): WordEntry? =
+            words.firstOrNull { it.word.equals(word, ignoreCase = true) }
+
         override fun nextWords(word: String, limit: Int): List<WordEntry> = when (word.lowercase()) {
             "i" -> listOf(
                 WordEntry("am", 1000),
@@ -43,6 +46,15 @@ class EnglishPredictorTest {
 
     private fun predictor(history: UserHistory? = null) =
         EnglishPredictor(FakeLexicon(), history, prior = { 1.0 })
+
+    @Test
+    fun spellingErrorSkipsKnownWordsAndPrefixCompletions() {
+        val predictor = predictor()
+        assertFalse(predictor.hasSpellingError("hel"))
+        assertFalse(predictor.hasSpellingError("hello"))
+        assertTrue(predictor.hasSpellingError("helo"))
+        assertFalse(predictor.hasSpellingError("helo2"))
+    }
 
     private fun recordingHistory(recorded: MutableList<Pair<String?, String>>) =
         object : UserHistory {
@@ -99,6 +111,15 @@ class EnglishPredictorTest {
         val upper = predictor().suggest("HEL")
         assertEquals("“HEL”", upper.first().label)
         assertEquals("HELLO", upper[1].label)
+    }
+
+    @Test
+    fun secondaryCandidatesPreferExactWordAndIgnoreShortPinyinPrefixes() {
+        val predictor = predictor()
+        assertEquals(listOf("hello"), predictor.secondaryCandidates("hello"))
+        assertEquals(listOf("hello", "help"), predictor.secondaryCandidates("hel"))
+        assertEquals(emptyList<String>(), predictor.secondaryCandidates("ni"))
+        assertEquals(emptyList<String>(), predictor.secondaryCandidates("你好"))
     }
 
     @Test

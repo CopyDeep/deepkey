@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/subpage_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <include layout="@layout/view_ios_subpage_topbar" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/text_replacement_content"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="32dp">
+
+            <TextView
+                style="@style/IosIntroCard"
+                android:text="@string/text_replacement_intro" />
+
+            <LinearLayout
+                android:id="@+id/text_replacement_add_row"
+                style="@style/IosNavRow"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_ios_card_single_ripple">
+
+                <TextView
+                    style="@style/IosNavRowTitle"
+                    android:text="@string/text_replacement_add"
+                    android:textColor="@color/ios_accent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="＋"
+                    android:textColor="@color/ios_accent"
+                    android:textSize="20sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/text_replacement_export_row"
+                style="@style/IosNavRow"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_ios_card_single_ripple">
+
+                <TextView
+                    style="@style/IosNavRowTitle"
+                    android:text="@string/text_replacement_export"
+                    android:textColor="@color/ios_accent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="⇩"
+                    android:textColor="@color/ios_accent"
+                    android:textSize="18sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/text_replacement_import_row"
+                style="@style/IosNavRow"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_ios_card_single_ripple">
+
+                <TextView
+                    style="@style/IosNavRowTitle"
+                    android:text="@string/text_replacement_import"
+                    android:textColor="@color/ios_accent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="⇧"
+                    android:textColor="@color/ios_accent"
+                    android:textSize="18sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/text_replacement_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_ios_card"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/text_replacement_empty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:gravity="center"
+                android:text="@string/text_replacement_empty"
+                android:textColor="@color/ios_text_tertiary"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

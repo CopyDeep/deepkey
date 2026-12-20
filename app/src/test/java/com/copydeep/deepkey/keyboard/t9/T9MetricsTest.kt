@@ -24,13 +24,14 @@ class T9MetricsTest {
         val m = T9Metrics.computePortrait(env, suggestionBarVisible = true)
         val expectedScale = 1272f / T9Metrics.REFERENCE_WIDTH_PT
 
+        val expectedScaleY = expectedScale * T9Metrics.PORTRAIT_KEY_SCALE
         assertEquals(expectedScale, m.scaleX, 0.001f)
-        assertEquals(expectedScale, m.scaleY, 0.001f)
-        assertEquals(32f * expectedScale, m.pinyinBarHeightPx, 0.01f)
-        assertEquals(51f * expectedScale, m.candidateBarHeightPx, 0.01f)
-        assertEquals(217f * expectedScale, m.keyAreaHeightPx, 0.01f)
-        assertEquals(78f * expectedScale, m.bottomAreaHeightPx, 0.01f)
-        assertEquals(378f * expectedScale, m.totalHeightPx.toFloat(), 1.0f)
+        assertEquals(expectedScaleY, m.scaleY, 0.001f)
+        assertEquals(32f * expectedScaleY, m.pinyinBarHeightPx, 0.01f)
+        assertEquals(51f * expectedScaleY, m.candidateBarHeightPx, 0.01f)
+        assertEquals(217f * expectedScaleY, m.keyAreaHeightPx, 0.01f)
+        assertEquals(78f * expectedScaleY, m.bottomAreaHeightPx, 0.01f)
+        assertEquals(378f * expectedScaleY, m.totalHeightPx.toFloat(), 1.0f)
         assertEquals(m.pinyinBarHeightPx, m.candidateBarTopPx, 0.001f)
         assertEquals(m.pinyinBarHeightPx + m.candidateBarHeightPx, m.keyAreaTopPx, 0.001f)
         assertEquals(m.keyAreaHeightPx / T9Metrics.EXPANDED_PANEL_ROWS, m.expandedPanelRowHeightPx, 0.01f)
@@ -227,7 +228,7 @@ class T9MetricsTest {
         )
         val qwerty = KeyboardMetrics.compute(narrowEnv, suggestionBarVisible = true)
         val t9 = T9Metrics.computePortrait(narrowEnv, suggestionBarVisible = true)
-        assertEquals(t9.scaleX, t9.scaleY, 0.0001f)
+        assertEquals(t9.scaleX * T9Metrics.PORTRAIT_KEY_SCALE, t9.scaleY, 0.0001f)
         assertTrue(
             "QWERTY symbol block (${qwerty.keyAreaHeightPx}) must fit inside T9 key area (${t9.keyAreaHeightPx})",
             qwerty.keyAreaHeightPx <= t9.keyAreaHeightPx,

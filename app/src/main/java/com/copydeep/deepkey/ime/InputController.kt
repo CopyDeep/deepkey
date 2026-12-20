@@ -24,6 +24,10 @@ class InputController internal constructor(
 
     private var trackedSelectionStart = -1
     private var trackedSelectionEnd = -1
+    private var selectionAnchor = -1
+    private var selectionFocus = -1
+
+    val selectionStart: Int get() = trackedSelectionStart
 
     fun onSelectionChanged(start: Int, end: Int) {
         if (start >= 0 && end >= 0) {
@@ -140,6 +144,34 @@ class InputController internal constructor(
         try {
             deleteBeforeCursor(connection, suggestion.replacePrefix)
             connection.commitText(text, 1)
+        } finally {
+            connection.endBatchEdit()
+        }
+    }
+
+    /**
+     * Replaces [codePoints] code points before the cursor with [text] in one
+     * batch edit. Used by Smart Punctuation and Text Replacement, which run
+     * after the characters being replaced were already committed.
+     */
+    fun replaceBeforeCursor(codePoints: Int, text: String) {
+        val connection = ic ?: return
+        connection.beginBatchEdit()
+        try {
+            deleteBeforeCursor(connection, codePoints)
+            connection.commitText(text, 1)
+        } finally {
+            connection.endBatchEdit()
+        }
+    }
+
+    /** Deletes [codePoints] code points before the cursor (e.g. undoing a glide word). */
+    fun deleteCodePointsBeforeCursor(codePoints: Int) {
+        val connection = ic ?: return
+        if (codePoints <= 0) return
+        connection.beginBatchEdit()
+        try {
+            deleteBeforeCursor(connection, codePoints)
         } finally {
             connection.endBatchEdit()
         }
@@ -262,6 +294,65 @@ class InputController internal constructor(
      * touch-mode-preserving DPAD key events only for raw-key editors
      * (`TYPE_NULL`) or connections that reject `setSelection`.
      */
+    /** Starts a two-finger trackpad selection at the current caret. */
+    fun beginSelection() {
+        selectionAnchor = if (trackedSelectionEnd >= 0) trackedSelectionEnd else trackedSelectionStart
+        selectionFocus = selectionAnchor
+    }
+
+    /** Extends the active trackpad selection one code point left or right. */
+    fun moveSelection(direction: Int) {
+        if (direction == 0) return
+        val connection = ic ?: return
+        if (selectionAnchor < 0 || selectionFocus < 0) beginSelection()
+        if (selectionAnchor < 0 || selectionFocus < 0) return
+        val target = selectionFocusAt(connection, selectionFocus, direction) ?: return
+        val start = minOf(selectionAnchor, target)
+        val end = maxOf(selectionAnchor, target)
+        if (connection.setSelection(start, end)) {
+            trackedSelectionStart = start
+            trackedSelectionEnd = end
+            selectionFocus = target
+        }
+    }
+
+    /** Starts a two-finger trackpad selection at the current caret. */
+    fun endSelection() {
+        selectionAnchor = -1
+        selectionFocus = -1
+    }
+
+    private fun selectionFocusAt(
+        connection: InputConnection,
+        absolute: Int,
+        direction: Int,
+    ): Int? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val surrounding = connection.getSurroundingText(CURSOR_CONTEXT, CURSOR_CONTEXT, 0)
+            if (surrounding != null) {
+                val text = surrounding.text
+                val offset = surrounding.offset
+                val rel = (absolute - offset).coerceIn(0, text.length)
+                val next = if (direction < 0) {
+                    if (rel <= 0) return null
+                    Character.offsetByCodePoints(text, rel, -1)
+                } else {
+                    if (rel >= text.length) return null
+                    Character.offsetByCodePoints(text, rel, 1)
+                }
+                return offset + next
+            }
+        }
+        // Fallback for older editors: step using the tracked selection end.
+        val before = connection.getTextBeforeCursor(1, 0)
+        val after = connection.getTextAfterCursor(1, 0)
+        return when {
+            direction < 0 && before?.isNotEmpty() == true -> absolute - 1
+            direction > 0 && after?.isNotEmpty() == true -> absolute + 1
+            else -> null
+        }
+    }
+
     fun moveCursor(direction: Int, editorInfo: EditorInfo? = null): Boolean {
         if (direction == 0) return false
         val connection = ic ?: return false

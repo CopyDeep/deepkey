@@ -6,6 +6,7 @@ import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.keyboard.clipboard.ClipboardPageLayout
 import kotlin.math.sqrt
 import com.copydeep.deepkey.keyboard.emoji.EmojiPageLayout
+import com.copydeep.deepkey.keyboard.emoji.EmojiSearchLayout
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import com.copydeep.deepkey.keyboard.t9.T9Layout
@@ -177,13 +178,16 @@ internal class KeyboardGeometryStore(
     }
 
     fun rebuildEmojiLayout() {
-        emojiPageLayout = EmojiPageLayout(view.emojiSections, metrics.emojiPage, view.emojiHistory)
+        val geometry = EmojiSearchLayout.compute(metrics.emojiPage)
+        emojiPageLayout = EmojiPageLayout(view.emojiSections, geometry.contentMetrics, view.emojiHistory)
     }
 
     fun rebuildClipboardLayout() {
         clipboardPageLayout = ClipboardPageLayout(
             recentEntries = view.clipboardRecentEntries,
             favoriteEntries = view.clipboardFavoriteEntries,
+            recentTimestamps = view.clipboardRecentTimestamps,
+            favoriteTimestamps = view.clipboardFavoriteTimestamps,
             metrics = metrics.emojiPage,
             columns = ClipboardPageLayout.DEFAULT_COLUMNS,
         )
