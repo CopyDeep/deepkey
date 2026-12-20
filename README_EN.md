@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.18.0-007AFF" alt="v1.3.2">
+  <img src="https://img.shields.io/badge/version-v1.18.0-007AFF" alt="v1.18.0">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -46,14 +46,14 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 ### Bilingual English & Chinese Input
 - **English QWERTY**: letters / numbers / symbols planes with offline QuickType predictions, local learning, raw-token cell, apostrophe-free contraction suggestions (`dont → don't`, `im → I'm`), fallback 1-edit spelling suggestions, smart auto-capitalization, and undoable iOS-style Auto-Correction (can be disabled in Settings).
-- **Chinese Full Pinyin (QWERTY)**: powered by `librime 1.18.0` and precompiled `rime-ice` (ready out of the box with no on-device compile); supports bidirectional `zh/z`, `ch/c`, `sh/s` and `en/eng`, `in/ing` fuzzy pinyin, touch-aware 26-key pinyin correction (transposition, adjacent-key, and double-tap typos — both toggleable independently in settings), expandable candidate grid, prefix commits, and offline next-word prediction.
+- **Chinese Full Pinyin (QWERTY)**: powered by `librime 1.18.0` and precompiled `rime-ice` (ready out of the box with no on-device compile); supports bidirectional `zh/z`, `ch/c`, `sh/s` and `en/eng`, `in/ing` fuzzy pinyin, touch-aware 26-key pinyin correction (transposition, adjacent-key, and double-tap typos — both toggleable independently in settings), expandable candidate grid, prefix commits, and offline next-word prediction. 1.18.0 adds a complete Chinese next-word table, complete mixed-prediction tables, and word-level pinyin correction (e.g. `woziang` / `eoziang` → `woxiang` → 我想), with 1–2 edit candidates, Top-N ranking, and tap-hint weighting.
 - **Chinese 9-Key (T9)**: mutually exclusive with Chinese QWERTY in **Keyboards**; supports portrait and split-pane landscape layouts, cascading pinyin locking and syllable cycling, 4-way flicks and cross long-press popups, punctuation tap cycling, and a numeric More page.
 - **Field-aware adaptation**: adapts keyboard layout, capitalization, predictions, and Return actions cleanly across password, email, URL, numeric/phone, multiline, and terminal fields.
 
 ### Gestures & Built-in Tools
 - **Spacebar trackpad**: long-press Space on both QWERTY and T9 to glide the cursor smoothly by grapheme cluster without losing editor focus at text boundaries.
 - **Full gesture suite**: tap Globe to switch languages or long-press for Clipboard / Emoji / Hide; Shift tap/Caps/chord/slide, temporary page slides and 2-finger chords, accelerating grapheme-safe Backspace, and seamless rotation state continuity.
-- **Emoji, Kaomoji & Local Clipboard**: full-page Unicode 17.0 emoji picker (filtered by system glyph support) and kaomoji strip; two-tab Favorites / Recent clipboard with full-text reader, inline delete confirmation, and a floating quick-paste capsule above the keyboard (automatically hidden in password fields).
+- **Emoji, Kaomoji & Local Clipboard**: full-page Unicode 17.0 emoji picker (filtered by system glyph support) and kaomoji strip; two-tab Favorites / Recent clipboard with two-line previews, relative time and character counts, long-press hold-and-slide menus, full-text reader, inline delete confirmation, bottom controls aligned with the keyboard accessory buttons, and a floating quick-paste capsule above the keyboard (automatically hidden in password fields).
 - **Dedicated Settings**: independent EN/ZH app UI language, keyboard layout selector, sound/haptic/quick-paste/fuzzy-pinyin/pinyin-correction/auto-correction/smart-punctuation/period-shortcut/slide-to-type/text-replacement toggles and one-handed placement, live portrait/landscape bottom-margin and font-size sliders, and offline open-source licenses.
 
 ---
