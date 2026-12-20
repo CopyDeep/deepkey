@@ -4,7 +4,7 @@ import android.util.Log
 
 /**
  * librime 1.18.0 and its dependencies behind the JNI bridge in
- * `native/rime/`. The library is built by `tools/rime/build-android.sh` and
+ * `native/rime/`. The library is built by `tools/rime/build_android.py` and
  * packaged from `app/src/main/jniLibs/`.
  *
  * Byte offsets from [nativeMenu] are in the UTF-8 of the input, as librime

@@ -39,8 +39,8 @@ class PrebuiltManifestTest {
         "tools/rime/t9.custom.yaml",
     )
     private val buildScript = findFile(
-        "../tools/rime/build-android.sh",
-        "tools/rime/build-android.sh",
+        "../tools/rime/build_android.py",
+        "tools/rime/build_android.py",
     )
 
     @Test
@@ -69,11 +69,11 @@ class PrebuiltManifestTest {
             properties.getProperty("t9PatchSha256"),
         )
 
-        val rimeTag = Regex("^RIME_TAG=(\\S+)\\s*$", RegexOption.MULTILINE)
+        val rimeTag = Regex("""^RIME_TAG\s*=\s*"([^"]+)"\s*$""", RegexOption.MULTILINE)
             .find(buildScript.readText())?.groupValues?.get(1)
             ?: error("RIME_TAG not found in ${buildScript.path}")
         assertEquals(
-            "rimeVersion does not match tools/rime/build-android.sh",
+            "rimeVersion does not match tools/rime/build_android.py",
             rimeTag,
             properties.getProperty("rimeVersion"),
         )
