@@ -153,7 +153,34 @@ object LandscapeStyle : KeyboardStyle {
             ) * pxPerRefDp + rawBottomPx
         val maxHeightPx = max(environment.displayHeightPx, 1) *
             AdaptivePolicy.MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO
-        val capFactor = if (rawBarOnHeightPx > maxHeightPx && rawBarOnHeightPx > 0f) {
+        // The 50% budget always bounds the whole window, strip included.
+        //
+        // 3-button navigation appends the bar as a strip below the keyboard,
+        // so the strip is taken out of the budget (the capped body must fit
+        // in `maxHeight - strip`).
+        //
+        // Gesture navigation absorbs the inset into its 14pt bottom blank
+        // area: a strip no taller than that blank area leaves the regular
+        // 49.69% landscape baseline pixel-identical (no compression), while a
+        // taller strip consumes the budget so the capped window still fits
+        // half the display instead of overflowing it.
+        val insetPx = environment.navigationBarBottomInsetPx.coerceAtLeast(0)
+        val bottomExtensionPx = AdaptivePolicy.navigationBarExtensionPx(
+            insetPx = insetPx,
+            isButtonNavigation = environment.isButtonNavigation,
+        )
+        val capFactor = if (bottomExtensionPx > 0) {
+            val keyboardBudgetPx = (maxHeightPx - bottomExtensionPx).coerceAtLeast(0f)
+            if (rawBarOnHeightPx > keyboardBudgetPx && rawBarOnHeightPx > 0f) {
+                keyboardBudgetPx / rawBarOnHeightPx
+            } else {
+                1f
+            }
+        } else if (insetPx > rawBottomPx && rawBarOnHeightPx > rawBottomPx) {
+            val bodyPx = rawBarOnHeightPx - rawBottomPx
+            val keyboardBudgetPx = (maxHeightPx - insetPx).coerceAtLeast(0f)
+            (keyboardBudgetPx / bodyPx).coerceIn(0f, 1f)
+        } else if (rawBarOnHeightPx > maxHeightPx && rawBarOnHeightPx > 0f) {
             maxHeightPx / rawBarOnHeightPx
         } else {
             1f
@@ -186,6 +213,11 @@ object LandscapeStyle : KeyboardStyle {
             visualPtPx = visualPtPx,
             maxPt = AdaptivePolicy.MAX_LANDSCAPE_BOTTOM_AREA_PT,
         )
+        val resolvedBottom = AdaptivePolicy.resolvedBottomAreaHeightPx(
+            bottomAreaHeightPx = bottom,
+            insetPx = insetPx,
+            isButtonNavigation = environment.isButtonNavigation,
+        )
         val rowPitch = KeyboardReference.LANDSCAPE_ROW_PITCH_DP * cappedPxPerRefDp
         return VerticalMetrics(
             keyHeightPx = keyHeightPx,
@@ -194,12 +226,13 @@ object LandscapeStyle : KeyboardStyle {
             suggestionBarHeightPx = barHeight,
             keyAreaTopPx = keyAreaTop,
             keyAreaHeightPx = keyArea,
-            bottomAreaHeightPx = bottom,
+            bottomAreaHeightPx = resolvedBottom,
             defaultBottomAreaHeightPx = defaultBottom,
             rowPitchPx = rowPitch,
-            totalHeightPx = (keyAreaTop + keyArea + bottom).toInt(),
+            totalHeightPx = (keyAreaTop + keyArea + resolvedBottom).toInt(),
             visualPtPx = visualPtPx,
             heightCapFactor = capFactor,
+            bottomExtensionPx = bottomExtensionPx,
         )
     }
 

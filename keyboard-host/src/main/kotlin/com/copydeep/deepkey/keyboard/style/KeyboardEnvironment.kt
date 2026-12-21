@@ -30,6 +30,22 @@ data class KeyboardEnvironment(
      * where Android already places the IME above the ~48dp navigation bar.
      */
     val isButtonNavigation: Boolean = false,
+    /**
+     * Height of the system navigation bar / gesture area along the bottom
+     * edge, in pixels, when the keyboard window draws edge-to-edge behind it.
+     * Zero when the window still ends above the system bar.
+     *
+     * How styles consume it depends on [isButtonNavigation]:
+     * - 3-button / 2-button navigation appends it as a background-only strip
+     *   below the regular keyboard (the compact bottom blank area stays the
+     *   net gap above the bar).
+     * - Gesture navigation absorbs it into its regular bottom blank area
+     *   (`max(bottom, inset)`), so the gesture strip is not counted twice.
+     *
+     * See `AdaptivePolicy.navigationBarExtensionPx` and
+     * `AdaptivePolicy.resolvedBottomAreaHeightPx`.
+     */
+    val navigationBarBottomInsetPx: Int = 0,
     /** User-adjustable language, bottom-spacing, and typography preferences. */
     val settings: KeyboardSettings = KeyboardSettings.Default,
 ) {
@@ -60,6 +76,7 @@ data class KeyboardEnvironment(
             windowWidthPx: Int = 0,
             windowLeftPx: Float = 0f,
             settings: KeyboardSettings = KeyboardSettings.Default,
+            navigationBarBottomInsetPx: Int = 0,
         ): KeyboardEnvironment {
             val resources = context.resources
             val metrics = resources.displayMetrics
@@ -74,6 +91,7 @@ data class KeyboardEnvironment(
                 windowLeftPx = windowLeftPx,
                 orientation = orientationOf(configuration, displayWidth, displayHeight),
                 isButtonNavigation = isButtonNavigation(context),
+                navigationBarBottomInsetPx = navigationBarBottomInsetPx.coerceAtLeast(0),
                 settings = settings,
             )
         }
@@ -91,6 +109,7 @@ data class KeyboardEnvironment(
             landscape: Boolean = false,
             isButtonNavigation: Boolean = false,
             settings: KeyboardSettings = KeyboardSettings.Default,
+            navigationBarBottomInsetPx: Int = 0,
         ): KeyboardEnvironment {
             val width = max(windowWidthPx, 1)
             val displayWidth = max(displayWidthPx, width)
@@ -115,6 +134,7 @@ data class KeyboardEnvironment(
                     KeyboardOrientation.PORTRAIT
                 },
                 isButtonNavigation = isButtonNavigation,
+                navigationBarBottomInsetPx = navigationBarBottomInsetPx.coerceAtLeast(0),
                 settings = settings,
             )
         }
