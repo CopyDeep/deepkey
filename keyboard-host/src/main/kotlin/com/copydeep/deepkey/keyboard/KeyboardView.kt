@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -643,6 +644,13 @@ class KeyboardView @JvmOverloads constructor(
         } else {
             MeasureSpec.getSize(widthMeasureSpec)
         }
+        // Pull the freshest system bar inset from the view's window insets before
+        // deciding whether the cached environment still holds; the system does
+        // not always re-dispatch insets after a navigation-mode change.
+        val latestInset = currentBottomSystemBarInsetPx()
+        if (latestInset != geometry.navigationBarBottomInsetPx) {
+            geometry.syncNavigationBarBottomInset(latestInset)
+        }
         if (!geometry.matchesCachedEnvironment(width)) {
             geometry.applyEnvironment(
                 windowWidthPx = width,
@@ -654,8 +662,45 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         val result = super.onApplyWindowInsets(insets)
+        applyBottomSystemBarInset(bottomSystemBarInsetPx(insets))
         post(syncWindowPositionRunnable)
         return result
+    }
+
+    private fun applyBottomSystemBarInset(insetPx: Int) {
+        if (!geometry.updateNavigationBarBottomInset(insetPx)) return
+        requestLayout()
+        invalidate()
+        // An inset change can rescale the keys while the window keeps the same
+        // total height, so onSizeChanged never fires; notify floating overlays
+        // (the top paste capsule) directly so they stay in step with metrics.
+        onMetricsUpdated?.invoke()
+    }
+
+    /**
+     * Bottom system bar inset currently reported to this view's window, in
+     * pixels. Falls back to the last value delivered to geometry when the view
+     * is not attached yet.
+     */
+    internal fun currentBottomSystemBarInsetPx(): Int =
+        rootWindowInsets?.let { bottomSystemBarInsetPx(it) } ?: geometry.navigationBarBottomInsetPx
+
+    /**
+     * Height of the system navigation bar / gesture strip that overlaps the
+     * bottom of the edge-to-edge IME window. On Android 15+ IMEs may receive
+     * this strip as captionBar insets when the system lets the IME render its
+     * own navigation bar, so both sources are considered.
+     */
+    private fun bottomSystemBarInsetPx(insets: WindowInsets): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            return insets.systemWindowInsetBottom.coerceAtLeast(0)
+        }
+        var bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            bottom = maxOf(bottom, insets.getInsets(WindowInsets.Type.captionBar()).bottom)
+        }
+        return bottom.coerceAtLeast(0)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {

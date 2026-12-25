@@ -183,6 +183,19 @@ object PortraitStyle : KeyboardStyle {
             visualPtPx = visualPt,
             maxPt = AdaptivePolicy.MAX_PORTRAIT_BOTTOM_AREA_PT,
         )
+        // Gesture navigation absorbs the edge-to-edge navigation bar inset
+        // into its 80pt bottom blank area; only 3-button navigation (12pt net
+        // gap above the bar) appends the bar as a background-only strip.
+        val insetPx = environment.navigationBarBottomInsetPx
+        val resolvedBottom = AdaptivePolicy.resolvedBottomAreaHeightPx(
+            bottomAreaHeightPx = bottom,
+            insetPx = insetPx,
+            isButtonNavigation = environment.isButtonNavigation,
+        )
+        val bottomExtensionPx = AdaptivePolicy.navigationBarExtensionPx(
+            insetPx = insetPx,
+            isButtonNavigation = environment.isButtonNavigation,
+        )
         val rowPitch = KeyboardReference.ROW_PITCH_PT * keyScaleY
         return VerticalMetrics(
             keyHeightPx = keyHeightPx,
@@ -191,12 +204,13 @@ object PortraitStyle : KeyboardStyle {
             suggestionBarHeightPx = barHeight,
             keyAreaTopPx = keyAreaTop,
             keyAreaHeightPx = keyArea,
-            bottomAreaHeightPx = bottom,
+            bottomAreaHeightPx = resolvedBottom,
             defaultBottomAreaHeightPx = autoBottom,
             rowPitchPx = rowPitch,
-            totalHeightPx = (keyAreaTop + keyArea + bottom).toInt(),
+            totalHeightPx = (keyAreaTop + keyArea + resolvedBottom).toInt(),
             visualPtPx = visualPt,
             heightCapFactor = capFactor,
+            bottomExtensionPx = bottomExtensionPx,
         )
     }
 
