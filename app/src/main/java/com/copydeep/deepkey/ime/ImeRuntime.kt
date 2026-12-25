@@ -63,6 +63,7 @@ internal class ImeRuntime(
     private var inputSession: InputSession? = null
     private var appliedFuzzyPinyin: Boolean? = null
     private var appliedPinyinCorrection: Boolean? = null
+    private var appliedMixedEnglish: Boolean? = null
 
     val lifecycle: ImeLifecycleCoordinator = ImeLifecycleCoordinator(
         host = createLifecycleHost(),
@@ -211,6 +212,7 @@ internal class ImeRuntime(
                 targetSchema,
                 currentSettings.fuzzyPinyinEnabled,
                 currentSettings.pinyinCorrectionEnabled,
+                currentSettings.mixedEnglishEnabled,
             )
             inputSession?.replaceChineseEngine(engine)
             if (schemaOk) {
@@ -580,7 +582,11 @@ internal class ImeRuntime(
             val correctionChanged = appliedPinyinCorrection != null &&
                 appliedPinyinCorrection != settings.pinyinCorrectionEnabled
             appliedPinyinCorrection = settings.pinyinCorrectionEnabled
-            val activeSchemaAffected = fuzzyChanged || (correctionChanged && !activeCapabilities.usesT9Grid)
+            val mixedEnglishChanged = appliedMixedEnglish != null &&
+                appliedMixedEnglish != settings.mixedEnglishEnabled
+            appliedMixedEnglish = settings.mixedEnglishEnabled
+            val activeSchemaAffected = fuzzyChanged ||
+                ((correctionChanged || mixedEnglishChanged) && !activeCapabilities.usesT9Grid)
             if (activeSchemaAffected && chineseInput.isComposing) {
                 eventRouter.finishTransientInput(chineseCommit = ImeEventRouter.ChineseCommit.TYPED_LETTERS)
             }
@@ -594,6 +600,7 @@ internal class ImeRuntime(
                     targetSchema,
                     settings.fuzzyPinyinEnabled,
                     settings.pinyinCorrectionEnabled,
+                    settings.mixedEnglishEnabled,
                 )
             }
             if (activeSchemaAffected && keyboardShown && activeCapabilities.usesComposingEngine) {
@@ -632,6 +639,7 @@ internal class ImeRuntime(
                     caps.chineseSchema,
                     currentSettings.fuzzyPinyinEnabled,
                     currentSettings.pinyinCorrectionEnabled,
+                    currentSettings.mixedEnglishEnabled,
                 )
                 rime.clearError()
                 resources.prepareChineseResources()
@@ -648,6 +656,7 @@ internal class ImeRuntime(
         override val activeCapabilities: KeyboardCapabilities get() = this@ImeRuntime.activeCapabilities
         override val fuzzyPinyinEnabled: Boolean get() = currentSettings.fuzzyPinyinEnabled
         override val pinyinCorrectionEnabled: Boolean get() = currentSettings.pinyinCorrectionEnabled
+        override val mixedEnglishEnabled: Boolean get() = currentSettings.mixedEnglishEnabled
 
         override fun prepareChineseEngineReset() {
             chineseInput.commitTypedLetters()

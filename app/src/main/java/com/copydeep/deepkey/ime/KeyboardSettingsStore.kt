@@ -17,6 +17,7 @@ class KeyboardSettingsStore(context: Context) {
 
     fun load(): KeyboardSettings = KeyboardSettings(
         chineseLayout = loadChineseLayout(),
+        portraitKeyHeightScale = loadOptionalFloat(KEY_PORTRAIT_KEY_HEIGHT_SCALE),
         portraitBottomAreaPt = loadOptionalFloat(KEY_PORTRAIT_BOTTOM_PT),
         landscapeBottomAreaPt = loadOptionalFloat(KEY_LANDSCAPE_BOTTOM_PT),
         keyFontScale = loadOptionalFloat(KEY_FONT_SCALE),
@@ -39,6 +40,10 @@ class KeyboardSettingsStore(context: Context) {
             KEY_PINYIN_CORRECTION_ENABLED,
             KeyboardSettings.DEFAULT_PINYIN_CORRECTION_ENABLED,
         ),
+        mixedEnglishEnabled = loadBoolean(
+            KEY_MIXED_ENGLISH_ENABLED,
+            KeyboardSettings.DEFAULT_MIXED_ENGLISH_ENABLED,
+        ),
     ).sanitized()
 
     fun saveChineseLayout(layout: ChineseLayout?) {
@@ -55,6 +60,16 @@ class KeyboardSettingsStore(context: Context) {
             for (key in FEATURE_KEYS) remove(key)
         }.apply()
     }
+
+    fun savePortraitKeyHeightScale(scale: Float) {
+        if (!scale.isFinite()) return
+        saveFloat(
+            KEY_PORTRAIT_KEY_HEIGHT_SCALE,
+            KeyboardSettings.clampPortraitKeyHeightScale(scale),
+        )
+    }
+
+    fun resetPortraitKeyHeightScale() = removeKey(KEY_PORTRAIT_KEY_HEIGHT_SCALE)
 
     fun savePortraitBottomAreaPt(pt: Float) {
         if (!pt.isFinite()) return
@@ -111,6 +126,10 @@ class KeyboardSettingsStore(context: Context) {
         saveBoolean(KEY_PINYIN_CORRECTION_ENABLED, enabled)
     }
 
+    fun saveMixedEnglishEnabled(enabled: Boolean) {
+        saveBoolean(KEY_MIXED_ENGLISH_ENABLED, enabled)
+    }
+
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         preferences.registerOnSharedPreferenceChangeListener(listener)
     }
@@ -148,6 +167,7 @@ class KeyboardSettingsStore(context: Context) {
     companion object {
         const val KEY_CHINESE_LAYOUT = "chinese_layout"
         const val VALUE_CHINESE_NONE = "NONE"
+        const val KEY_PORTRAIT_KEY_HEIGHT_SCALE = "portrait_key_height_scale"
         const val KEY_PORTRAIT_BOTTOM_PT = "portrait_bottom_area_pt"
         const val KEY_LANDSCAPE_BOTTOM_PT = "landscape_bottom_area_pt"
         const val KEY_FONT_SCALE = "key_font_scale"
@@ -158,6 +178,7 @@ class KeyboardSettingsStore(context: Context) {
         const val KEY_CLIPBOARD_CAPSULE_ENABLED = "clipboard_capsule_enabled"
         const val KEY_FUZZY_PINYIN_ENABLED = "fuzzy_pinyin_enabled"
         const val KEY_PINYIN_CORRECTION_ENABLED = "pinyin_correction_enabled"
+        const val KEY_MIXED_ENGLISH_ENABLED = "mixed_english_enabled"
 
         internal fun parseChineseLayout(stored: String?): ChineseLayout? = when (stored) {
             VALUE_CHINESE_NONE -> null
@@ -167,6 +188,7 @@ class KeyboardSettingsStore(context: Context) {
         }
 
         private val APPEARANCE_KEYS = setOf(
+            KEY_PORTRAIT_KEY_HEIGHT_SCALE,
             KEY_PORTRAIT_BOTTOM_PT,
             KEY_LANDSCAPE_BOTTOM_PT,
             KEY_FONT_SCALE,
@@ -183,6 +205,7 @@ class KeyboardSettingsStore(context: Context) {
             KEY_CLIPBOARD_CAPSULE_ENABLED,
             KEY_FUZZY_PINYIN_ENABLED,
             KEY_PINYIN_CORRECTION_ENABLED,
+            KEY_MIXED_ENGLISH_ENABLED,
         )
 
         private val ALL_KEYS = setOf(KEY_CHINESE_LAYOUT) + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS

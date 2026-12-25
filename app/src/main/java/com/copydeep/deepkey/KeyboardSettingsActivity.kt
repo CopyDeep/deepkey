@@ -14,14 +14,15 @@ import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import com.copydeep.deepkey.keyboard.style.LandscapeStyle
+import com.copydeep.deepkey.keyboard.style.PercentScaleSpec
 import com.copydeep.deepkey.keyboard.style.PortraitStyle
 import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
 import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 import kotlin.math.roundToInt
 
 /**
- * Secondary screen for keyboard settings (interaction toggles, portrait and
- * landscape bottom spacing, and key/candidate font sizes).
+ * Secondary screen for keyboard settings (interaction toggles, portrait key
+ * height, portrait and landscape bottom spacing, and key/candidate font sizes).
  */
 class KeyboardSettingsActivity : AppLocaleActivity() {
 
@@ -110,6 +111,13 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
             read = { it.pinyinCorrectionEnabled },
             save = { settingsStore.savePinyinCorrectionEnabled(it) },
         )
+        bindToggleRow(
+            rowId = R.id.setting_mixed_english_row,
+            titleId = R.id.setting_mixed_english_title,
+            checkId = R.id.setting_mixed_english_check,
+            read = { it.mixedEnglishEnabled },
+            save = { settingsStore.saveMixedEnglishEnabled(it) },
+        )
     }
 
     private fun bindToggleRow(
@@ -165,8 +173,21 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
     }
 
     private fun bindAllSettingsSliders() {
+        bindPercentScaleSlider(
+            titleRes = R.string.portrait_key_height_title,
+            subtitleRes = R.string.portrait_key_height_sub,
+            valueId = R.id.portrait_key_height_value,
+            seekBarId = R.id.portrait_key_height_seekbar,
+            resetId = R.id.portrait_key_height_reset,
+            spec = KeyboardSettings.PORTRAIT_KEY_HEIGHT_SCALE_SPEC,
+            readOverride = { it.portraitKeyHeightScale },
+            saveScale = { settingsStore.savePortraitKeyHeightScale(it) },
+            reset = { settingsStore.resetPortraitKeyHeightScale() },
+        )
+
         bindBottomSpacingSlider(
             titleRes = R.string.bottom_spacing_title,
+            subtitleRes = R.string.bottom_spacing_portrait_sub,
             valueId = R.id.bottom_spacing_value,
             seekBarId = R.id.bottom_spacing_seekbar,
             resetId = R.id.bottom_spacing_reset,
@@ -180,7 +201,8 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         )
 
         bindBottomSpacingSlider(
-            titleRes = R.string.landscape_bottom_spacing_title,
+            titleRes = R.string.bottom_spacing_title,
+            subtitleRes = R.string.bottom_spacing_landscape_sub,
             valueId = R.id.landscape_bottom_spacing_value,
             seekBarId = R.id.landscape_bottom_spacing_seekbar,
             resetId = R.id.landscape_bottom_spacing_reset,
@@ -193,31 +215,34 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
             reset = { settingsStore.resetLandscapeBottomAreaPt() },
         )
 
-        bindFontScaleSlider(
+        bindPercentScaleSlider(
             titleRes = R.string.key_font_scale_title,
             valueId = R.id.key_font_scale_value,
             seekBarId = R.id.key_font_scale_seekbar,
             resetId = R.id.key_font_scale_reset,
+            spec = KeyboardSettings.FONT_SCALE_SPEC,
             readOverride = { it.keyFontScale },
             saveScale = { settingsStore.saveKeyFontScale(it) },
             reset = { settingsStore.resetKeyFontScale() },
         )
 
-        bindFontScaleSlider(
+        bindPercentScaleSlider(
             titleRes = R.string.en_candidate_font_scale_title,
             valueId = R.id.en_candidate_font_scale_value,
             seekBarId = R.id.en_candidate_font_scale_seekbar,
             resetId = R.id.en_candidate_font_scale_reset,
+            spec = KeyboardSettings.FONT_SCALE_SPEC,
             readOverride = { it.englishCandidateFontScale },
             saveScale = { settingsStore.saveEnglishCandidateFontScale(it) },
             reset = { settingsStore.resetEnglishCandidateFontScale() },
         )
 
-        bindFontScaleSlider(
+        bindPercentScaleSlider(
             titleRes = R.string.zh_candidate_font_scale_title,
             valueId = R.id.zh_candidate_font_scale_value,
             seekBarId = R.id.zh_candidate_font_scale_seekbar,
             resetId = R.id.zh_candidate_font_scale_reset,
+            spec = KeyboardSettings.FONT_SCALE_SPEC,
             readOverride = { it.chineseCandidateFontScale },
             saveScale = { settingsStore.saveChineseCandidateFontScale(it) },
             reset = { settingsStore.resetChineseCandidateFontScale() },
@@ -226,6 +251,7 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
 
     private fun bindBottomSpacingSlider(
         titleRes: Int,
+        subtitleRes: Int? = null,
         valueId: Int,
         seekBarId: Int,
         resetId: Int,
@@ -239,6 +265,7 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
     ) {
         bindSlider(
             titleRes = titleRes,
+            subtitleRes = subtitleRes,
             valueId = valueId,
             seekBarId = seekBarId,
             resetId = resetId,
@@ -264,42 +291,37 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         )
     }
 
-    private fun bindFontScaleSlider(
+    private fun bindPercentScaleSlider(
         titleRes: Int,
+        subtitleRes: Int? = null,
         valueId: Int,
         seekBarId: Int,
         resetId: Int,
+        spec: PercentScaleSpec,
         readOverride: (KeyboardSettings) -> Float?,
         saveScale: (Float) -> Unit,
         reset: () -> Unit,
     ) {
         bindSlider(
             titleRes = titleRes,
+            subtitleRes = subtitleRes,
             valueId = valueId,
             seekBarId = seekBarId,
             resetId = resetId,
-            maxProgress = KeyboardSettings.FONT_PROGRESS_MAX,
+            maxProgress = spec.progressMax,
             readOverride = readOverride,
-            isDefault = {
-                KeyboardSettings.fontScaleToPercent(it) == KeyboardSettings.DEFAULT_FONT_PERCENT
-            },
-            toProgress = { override ->
-                KeyboardSettings.fontScaleToProgress(override ?: KeyboardSettings.DEFAULT_FONT_SCALE)
-            },
+            isDefault = { spec.scaleToPercent(it) == spec.defaultPercent },
+            toProgress = { override -> spec.scaleToProgress(override ?: spec.defaultScale) },
             formatLabel = { override ->
                 if (override == null) {
-                    getString(R.string.font_scale_default, KeyboardSettings.DEFAULT_FONT_PERCENT)
+                    getString(R.string.font_scale_default, spec.defaultPercent)
                 } else {
-                    getString(R.string.font_scale_custom, KeyboardSettings.fontScaleToPercent(override))
+                    getString(R.string.font_scale_custom, spec.scaleToPercent(override))
                 }
             },
             progressToOverride = { progress ->
-                val percent = KeyboardSettings.fontProgressToPercent(progress)
-                if (percent == KeyboardSettings.DEFAULT_FONT_PERCENT) {
-                    null
-                } else {
-                    KeyboardSettings.fontProgressToScale(progress)
-                }
+                val percent = spec.progressToPercent(progress)
+                if (percent == spec.defaultPercent) null else spec.progressToScale(progress)
             },
             saveOverride = { override ->
                 if (override == null) reset() else saveScale(override)
@@ -310,6 +332,7 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
 
     private fun bindSlider(
         titleRes: Int,
+        subtitleRes: Int? = null,
         valueId: Int,
         seekBarId: Int,
         resetId: Int,
@@ -325,10 +348,15 @@ class KeyboardSettingsActivity : AppLocaleActivity() {
         val valueView = findViewById<TextView>(valueId)
         val seekBar = findViewById<SeekBar>(seekBarId)
         val resetAction = findViewById<View>(resetId)
-        val titleText = getString(titleRes)
+        val baseTitle = getString(titleRes)
+        val a11yLabel = if (subtitleRes != null) {
+            "$baseTitle · ${getString(subtitleRes)}"
+        } else {
+            baseTitle
+        }
         seekBar.max = maxProgress
-        seekBar.contentDescription = titleText
-        resetAction.contentDescription = getString(R.string.settings_reset_item_a11y, titleText)
+        seekBar.contentDescription = a11yLabel
+        resetAction.contentDescription = getString(R.string.settings_reset_item_a11y, a11yLabel)
 
         fun updateLabel(override: Float?) {
             val effective = override?.takeUnless(isDefault)

@@ -109,7 +109,7 @@ data class KeyboardMetrics(
             val rawTypography = style.typography(
                 environment = environment,
                 scaleX = scaleX,
-                scaleY = vertical.scaleY,
+                vertical = vertical,
                 contentWidthPx = contentWidth,
             )
             val keyScale = environment.settings.effectiveKeyFontScale
@@ -122,7 +122,7 @@ data class KeyboardMetrics(
                 chineseCandidateFontSizePx =
                     rawTypography.chineseCandidateFontSizePx * chineseCandidateScale,
             )
-            val visualPtPx = style.visualPtPx(scaleX, vertical.scaleY, contentWidth)
+            val visualPtPx = vertical.visualPtPx
             val appearance = style.appearance.resolve(
                 visualPtPx = visualPtPx,
                 keyFontScale = keyScale,

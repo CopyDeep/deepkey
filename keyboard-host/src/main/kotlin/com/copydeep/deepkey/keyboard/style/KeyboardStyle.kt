@@ -180,7 +180,7 @@ interface KeyboardStyle {
     fun typography(
         environment: KeyboardEnvironment,
         scaleX: Float,
-        scaleY: Float,
+        vertical: VerticalMetrics,
         contentWidthPx: Float,
     ): TypographyMetrics
 

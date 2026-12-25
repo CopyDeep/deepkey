@@ -257,6 +257,7 @@ class SetupUiScreensTest {
                         activity.getString(R.string.keyboard_settings_title),
                         activity.findViewById<TextView>(R.id.subpage_title).text.toString(),
                     )
+                    assertNotNull(activity.findViewById<SeekBar>(R.id.portrait_key_height_seekbar))
                     assertNotNull(activity.findViewById<SeekBar>(R.id.bottom_spacing_seekbar))
                     assertNotNull(activity.findViewById<SeekBar>(R.id.landscape_bottom_spacing_seekbar))
 
@@ -270,6 +271,7 @@ class SetupUiScreensTest {
                     val quickPasteRow = activity.findViewById<View>(R.id.setting_quick_paste_row)
                     val fuzzyPinyinRow = activity.findViewById<View>(R.id.setting_fuzzy_pinyin_row)
                     val pinyinCorrectionRow = activity.findViewById<View>(R.id.setting_pinyin_correction_row)
+                    val mixedEnglishRow = activity.findViewById<View>(R.id.setting_mixed_english_row)
                     val resetAllRow = activity.findViewById<View>(R.id.settings_reset_all_row)
 
                     soundRow.performClick()
@@ -283,6 +285,8 @@ class SetupUiScreensTest {
                     assertFalse(store.load().fuzzyPinyinEnabled)
                     pinyinCorrectionRow.performClick()
                     assertFalse(store.load().pinyinCorrectionEnabled)
+                    mixedEnglishRow.performClick()
+                    assertFalse(store.load().mixedEnglishEnabled)
 
                     // Restore feedback/feature toggles back to default before verifying slider reset clears resetAllRow.
                     soundRow.performClick()
@@ -290,20 +294,30 @@ class SetupUiScreensTest {
                     quickPasteRow.performClick()
                     fuzzyPinyinRow.performClick()
                     pinyinCorrectionRow.performClick()
+                    mixedEnglishRow.performClick()
                     assertFalse(resetAllRow.isEnabled)
 
+                    store.savePortraitKeyHeightScale(1.10f)
                     store.saveKeyFontScale(1.15f)
                 }
                 scenario.moveToState(Lifecycle.State.STARTED)
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 scenario.onActivity { activity ->
+                    val keyHeightBar = activity.findViewById<SeekBar>(R.id.portrait_key_height_seekbar)
+                    val keyHeightReset = activity.findViewById<View>(R.id.portrait_key_height_reset)
                     val keyScaleBar = activity.findViewById<SeekBar>(R.id.key_font_scale_seekbar)
                     val keyScaleReset = activity.findViewById<View>(R.id.key_font_scale_reset)
                     val resetAllRow = activity.findViewById<View>(R.id.settings_reset_all_row)
 
+                    assertTrue(keyHeightReset.isEnabled)
+                    assertEquals(4, keyHeightBar.progress)
                     assertTrue(keyScaleReset.isEnabled)
                     assertTrue(resetAllRow.isEnabled)
                     assertEquals(7, keyScaleBar.progress)
+
+                    keyHeightReset.performClick()
+                    assertFalse(keyHeightReset.isEnabled)
+                    assertTrue(resetAllRow.isEnabled)
 
                     keyScaleReset.performClick()
                     assertFalse(keyScaleReset.isEnabled)
@@ -528,6 +542,8 @@ class SetupUiScreensTest {
         snapshot: com.copydeep.deepkey.keyboard.style.KeyboardSettings,
     ) {
         store.saveChineseLayout(snapshot.chineseLayout)
+        snapshot.portraitKeyHeightScale?.let(store::savePortraitKeyHeightScale)
+            ?: store.resetPortraitKeyHeightScale()
         snapshot.portraitBottomAreaPt?.let(store::savePortraitBottomAreaPt)
             ?: store.resetPortraitBottomAreaPt()
         snapshot.landscapeBottomAreaPt?.let(store::saveLandscapeBottomAreaPt)
@@ -542,5 +558,6 @@ class SetupUiScreensTest {
         store.saveClipboardCapsuleEnabled(snapshot.clipboardCapsuleEnabled)
         store.saveFuzzyPinyinEnabled(snapshot.fuzzyPinyinEnabled)
         store.savePinyinCorrectionEnabled(snapshot.pinyinCorrectionEnabled)
+        store.saveMixedEnglishEnabled(snapshot.mixedEnglishEnabled)
     }
 }
