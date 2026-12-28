@@ -32,6 +32,8 @@ data class FullPageMetrics(
     val controlBarHeightPx: Float,
     val bottomAreaTopPx: Float,
     val bottomAreaHeightPx: Float,
+    /** Background-only strip below the keyboard behind the system navigation bar. */
+    val bottomExtensionPx: Int = 0,
     val totalHeightPx: Int,
     val returnCenterXPx: Float,
     val returnIconWidthPx: Float,
@@ -262,6 +264,11 @@ data class FullPageMetrics(
                 .coerceIn(returnCenterX, deleteCenterX)
             val categoryRight = (anchorRight - spec.categoryBarInsetPt * scale)
                 .coerceIn(categoryLeft, deleteCenterX)
+            // Keep bottomAreaHeightPx aligned with KeyboardMetrics/T9Metrics
+            // (regular bottom blank area above the navigation-bar strip), while
+            // extending totalHeightPx so the full-page background fills the strip.
+            val extensionPx = targetVertical?.bottomExtensionPx?.coerceAtLeast(0) ?: 0
+            val fullTotalHeightPx = totalHeightPx + extensionPx
             val maxSelectedRadius = min(
                 controlBarHeight * 0.46f,
                 max(1f, (categoryRight - categoryLeft) / (EmojiCategory.entries.size * 2f)),
@@ -288,7 +295,8 @@ data class FullPageMetrics(
                 controlBarHeightPx = controlBarHeight,
                 bottomAreaTopPx = bottomAreaTop,
                 bottomAreaHeightPx = bottomAreaHeight,
-                totalHeightPx = totalHeightPx,
+                bottomExtensionPx = extensionPx,
+                totalHeightPx = fullTotalHeightPx,
                 returnCenterXPx = returnCenterX,
                 returnIconWidthPx = spec.returnIconWidthPt * contentScale,
                 returnIconHeightPx = spec.returnIconHeightPt * contentScale,

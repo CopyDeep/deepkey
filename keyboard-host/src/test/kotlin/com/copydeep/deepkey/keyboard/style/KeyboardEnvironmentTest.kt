@@ -220,6 +220,36 @@ class KeyboardEnvironmentTest {
         assertEquals(false, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = 2, resourceMode = 0))
         assertEquals(true, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = -1, resourceMode = 0))
         assertEquals(false, KeyboardEnvironment.resolveButtonNavigation(sdkInt = 29, secureMode = -1, resourceMode = -1))
+        // OEM gesture fallback wins over a stale static resourceMode=0 when
+        // navigation_mode is absent (-1) or proprietary (e.g. Huawei/Honor 105),
+        // without overriding explicit standard AOSP navigation_mode=0/1.
+        assertEquals(
+            false,
+            KeyboardEnvironment.resolveButtonNavigation(
+                sdkInt = 30,
+                secureMode = 105,
+                resourceMode = 0,
+                oemGestureEnabled = true,
+            ),
+        )
+        assertEquals(
+            false,
+            KeyboardEnvironment.resolveButtonNavigation(
+                sdkInt = 30,
+                secureMode = -1,
+                resourceMode = 0,
+                oemGestureEnabled = true,
+            ),
+        )
+        assertEquals(
+            true,
+            KeyboardEnvironment.resolveButtonNavigation(
+                sdkInt = 35,
+                secureMode = 0,
+                resourceMode = 0,
+                oemGestureEnabled = true,
+            ),
+        )
     }
 
     @Test
@@ -543,5 +573,21 @@ class KeyboardEnvironmentTest {
 
         val keyHeightChanged = defaults.copy(portraitKeyHeightScale = 1.10f)
         assertEquals(false, defaults.hasSameAppearance(keyHeightChanged))
+    }
+
+    @Test
+    fun syntheticEnvironmentCarriesTheNavigationBarInsetAndClampsNegatives() {
+        val inset = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            navigationBarBottomInsetPx = 96,
+        )
+        assertEquals(96, inset.navigationBarBottomInsetPx)
+        val negative = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            navigationBarBottomInsetPx = -8,
+        )
+        assertEquals(0, negative.navigationBarBottomInsetPx)
     }
 }

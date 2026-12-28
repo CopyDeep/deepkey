@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +13,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.annotation.VisibleForTesting
 import com.copydeep.deepkey.core.model.ClipboardTab
 import com.copydeep.deepkey.core.model.EmojiCategory
@@ -593,6 +595,7 @@ class KeyboardView @JvmOverloads constructor(
         super.onAttachedToWindow()
         geometry.environmentDirty = true
         feedbackController.attach()
+        requestApplyInsets()
     }
 
     override fun onDetachedFromWindow() {
@@ -605,6 +608,7 @@ class KeyboardView @JvmOverloads constructor(
         )
         feedbackController.detach()
         removeCallbacks(syncWindowPositionRunnable)
+        removeCallbacks(relayoutAfterInsetsRunnable)
         handler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
     }
@@ -643,10 +647,16 @@ class KeyboardView @JvmOverloads constructor(
         } else {
             MeasureSpec.getSize(widthMeasureSpec)
         }
-        if (!geometry.matchesCachedEnvironment(width)) {
+        // Pull navigation mode and bottom system-bar inset once per measure
+        // pass; the system does not always re-dispatch insets after a mode switch.
+        val isButtonNav = KeyboardEnvironment.isButtonNavigation(context)
+        val latestInset = currentBottomSystemBarInsetPx(isButtonNav)
+        geometry.syncNavigationBarBottomInset(latestInset, isButtonNav)
+        if (!geometry.matchesCachedEnvironment(width, isButtonNav, latestInset)) {
             geometry.applyEnvironment(
                 windowWidthPx = width,
                 windowLeftPx = geometry.environment.windowLeftPx,
+                isButtonNav = isButtonNav,
             )
         }
         setMeasuredDimension(width, geometry.measuredHeightPx())
@@ -654,8 +664,82 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         val result = super.onApplyWindowInsets(insets)
+        val isButtonNav = KeyboardEnvironment.isButtonNavigation(context)
+        applyBottomSystemBarInset(bottomSystemBarInsetPx(insets, isButtonNav), isButtonNav)
         post(syncWindowPositionRunnable)
         return result
+    }
+
+    private fun applyBottomSystemBarInset(insetPx: Int, isButtonNav: Boolean) {
+        val previousMeasuredHeight = geometry.measuredHeightPx()
+        if (!geometry.updateNavigationBarBottomInset(insetPx, isButtonNav)) return
+        val newMeasuredHeight = geometry.measuredHeightPx()
+        requestLayout()
+        // When onApplyWindowInsets fires after relayoutWindow() in the same
+        // traversal, a synchronous requestLayout() gets measured against the
+        // old window height (AT_MOST mHeight) and cleared by performLayout().
+        // Post a next-frame relayout only when target height actually differs
+        // so WRAP_CONTENT IME windows re-expand cleanly without adding an extra
+        // layout pass on no-op gesture absorptions.
+        if (newMeasuredHeight != previousMeasuredHeight || (height > 0 && newMeasuredHeight != height)) {
+            removeCallbacks(relayoutAfterInsetsRunnable)
+            post(relayoutAfterInsetsRunnable)
+        }
+        invalidate()
+        // An inset change can rescale keys while the window keeps the same
+        // total height (so onSizeChanged never fires); notify top floating
+        // overlays directly so they stay aligned with the updated metrics.
+        onMetricsUpdated?.invoke()
+    }
+
+    private val relayoutAfterInsetsRunnable = Runnable {
+        if (isAttachedToWindow) requestLayout()
+    }
+
+    /**
+     * Bottom system-bar inset currently reported to this view's window, in
+     * pixels. Falls back to the last value recorded in [geometry] while the
+     * view is detached.
+     */
+    internal fun currentBottomSystemBarInsetPx(
+        isButtonNav: Boolean = KeyboardEnvironment.isButtonNavigation(context),
+    ): Int =
+        rootWindowInsets?.let { bottomSystemBarInsetPx(it, isButtonNav) }
+            ?: geometry.navigationBarBottomInsetPx
+
+    /**
+     * Height of the system navigation bar / IME navigation strip overlapping
+     * the bottom edge of the edge-to-edge IME window. Queries both
+     * `navigationBars()` and `captionBar()` on API 30+ so the Android 13+/15+
+     * IME-drawn navigation bar (`mImeDrawsImeNavBar`) is deduplicated cleanly
+     * via `WindowInsets.getInsets(a | b)` component-wise max.
+     *
+     * In 3-button navigation on API 30+, some OEMs briefly deliver the prior
+     * gesture-bar height (`> 0`) in `rootWindowInsets` right after switching
+     * navigation modes while `WindowManager.currentWindowMetrics` already
+     * exposes the real navigation-bar height; merging both only when
+     * `bottom > 0` eliminates that stale first-frame overlap without
+     * fabricating a duplicate strip on non-edge-to-edge or multi-window IMEs.
+     */
+    private fun bottomSystemBarInsetPx(insets: WindowInsets, isButtonNav: Boolean): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            return insets.systemWindowInsetBottom.coerceAtLeast(0)
+        }
+        val barTypes = WindowInsets.Type.navigationBars() or WindowInsets.Type.captionBar()
+        var bottom = insets.getInsets(barTypes).bottom.coerceAtLeast(0)
+        if (bottom > 0 && isAttachedToWindow && isButtonNav) {
+            val wmNavBottom = runCatching {
+                context.getSystemService(WindowManager::class.java)
+                    ?.currentWindowMetrics
+                    ?.windowInsets
+                    ?.getInsets(WindowInsets.Type.navigationBars())
+                    ?.bottom
+                    ?: 0
+            }.getOrDefault(0).coerceAtLeast(0)
+            bottom = maxOf(bottom, wmNavBottom)
+        }
+        return bottom
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
