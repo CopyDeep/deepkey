@@ -160,10 +160,9 @@ object LandscapeStyle : KeyboardStyle {
         // in `maxHeight - strip`).
         //
         // Gesture navigation absorbs the inset into its 14pt bottom blank
-        // area: a strip no taller than that blank area leaves the regular
-        // 49.69% landscape baseline pixel-identical (no compression), while a
-        // taller strip consumes the budget so the capped window still fits
-        // half the display instead of overflowing it.
+        // area (`max(defaultBottom * capFactor, insetPx)`), so the tighter of
+        // the standard ratio and the inset-adjusted body ratio governs
+        // `capFactor` (guaranteeing total height never exceeds 50%).
         val insetPx = environment.navigationBarBottomInsetPx.coerceAtLeast(0)
         val bottomExtensionPx = AdaptivePolicy.navigationBarExtensionPx(
             insetPx = insetPx,
@@ -176,14 +175,19 @@ object LandscapeStyle : KeyboardStyle {
             } else {
                 1f
             }
-        } else if (insetPx > rawBottomPx && rawBarOnHeightPx > rawBottomPx) {
-            val bodyPx = rawBarOnHeightPx - rawBottomPx
-            val keyboardBudgetPx = (maxHeightPx - insetPx).coerceAtLeast(0f)
-            (keyboardBudgetPx / bodyPx).coerceIn(0f, 1f)
-        } else if (rawBarOnHeightPx > maxHeightPx && rawBarOnHeightPx > 0f) {
-            maxHeightPx / rawBarOnHeightPx
         } else {
-            1f
+            val standardCap = if (rawBarOnHeightPx > 0f) {
+                maxHeightPx / rawBarOnHeightPx
+            } else {
+                1f
+            }
+            val bodyPx = (rawBarOnHeightPx - rawBottomPx).coerceAtLeast(0f)
+            val insetCap = if (insetPx > 0 && bodyPx > 0f) {
+                (maxHeightPx - insetPx).coerceAtLeast(0f) / bodyPx
+            } else {
+                1f
+            }
+            min(standardCap, insetCap).coerceIn(0f, 1f)
         }
         val cappedPxPerRefDp = pxPerRefDp * capFactor
 
