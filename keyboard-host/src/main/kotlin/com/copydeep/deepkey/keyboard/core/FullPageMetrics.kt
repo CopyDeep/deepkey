@@ -32,7 +32,11 @@ data class FullPageMetrics(
     val controlBarHeightPx: Float,
     val bottomAreaTopPx: Float,
     val bottomAreaHeightPx: Float,
-    /** Background-only strip below the keyboard behind the system navigation bar. */
+    /**
+     * Background-only strip below the full-page picker behind the system
+     * navigation bar (3-button navigation only). [totalHeightPx] includes this
+     * strip; [bottomAreaHeightPx] and overlay clamping stay above it.
+     */
     val bottomExtensionPx: Int = 0,
     val totalHeightPx: Int,
     val returnCenterXPx: Float,

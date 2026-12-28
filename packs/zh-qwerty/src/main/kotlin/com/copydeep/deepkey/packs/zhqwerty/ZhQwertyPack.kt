@@ -18,6 +18,7 @@ import com.copydeep.deepkey.keyboard.pack.HostKeyboardPack
 import com.copydeep.deepkey.keyboard.pack.HostPageBuildContext
 import com.copydeep.deepkey.keyboard.pack.PackSurfaceExtension
 import com.copydeep.deepkey.keyboard.style.LayoutSpec
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Self-contained Simplified Chinese 26-key Pinyin QWERTY keyboard pack
@@ -25,6 +26,14 @@ import com.copydeep.deepkey.keyboard.style.LayoutSpec
  * and spatial tap-hint capture).
  */
 object ZhQwertyPack : HostKeyboardPack {
+
+    private data class RowsCacheKey(
+        val pageId: KeyPageId,
+        val layout: LayoutSpec,
+        val composing: Boolean,
+    )
+
+    private val rowsCache = ConcurrentHashMap<RowsCacheKey, List<List<KeySpec>>>()
 
     override val id: KeyboardPackId = KeyboardPackId.ZH_QWERTY
     override val group: String = KeyboardPackDescriptor.GROUP_ZH_CN
@@ -55,27 +64,49 @@ object ZhQwertyPack : HostKeyboardPack {
             is PageSwitchRequest.Explicit -> request.target.takeIf { it in pages }
         }
 
-    fun rows(pageId: KeyPageId, layout: LayoutSpec): List<List<KeySpec>> = when (pageId) {
-        KeyPageId.LETTERS -> QwertyGridKit.standardQwertyLetterRows(
-            spec = layout,
-            spaceLabel = KeyboardStrings.SPACE_ZH,
-            returnLabel = KeyboardStrings.RETURN_ZH,
-            accentLookup = ZhAccentRows::forBase,
-        )
-        KeyPageId.NUMBERS -> QwertySymbolKit.chineseNumberRows(
-            spec = layout,
-            accentLookup = ZhAccentRows::forBase,
-        )
-        KeyPageId.SYMBOLS -> QwertySymbolKit.chineseSymbolRows(
-            spec = layout,
-            accentLookup = ZhAccentRows::forBase,
-        )
-        else -> QwertyGridKit.standardQwertyLetterRows(
-            spec = layout,
-            spaceLabel = KeyboardStrings.SPACE_ZH,
-            returnLabel = KeyboardStrings.RETURN_ZH,
-            accentLookup = ZhAccentRows::forBase,
-        )
+    fun rows(pageId: KeyPageId, layout: LayoutSpec): List<List<KeySpec>> =
+        cachedRows(pageId, layout, composing = false)
+
+    private fun cachedRows(
+        pageId: KeyPageId,
+        layout: LayoutSpec,
+        composing: Boolean,
+    ): List<List<KeySpec>> {
+        val normalizedPage = when (pageId) {
+            KeyPageId.NUMBERS, KeyPageId.SYMBOLS -> pageId
+            else -> KeyPageId.LETTERS
+        }
+        return rowsCache.getOrPut(RowsCacheKey(normalizedPage, layout, composing)) {
+            val base = when (normalizedPage) {
+                KeyPageId.NUMBERS -> QwertySymbolKit.chineseNumberRows(
+                    spec = layout,
+                    accentLookup = ZhAccentRows::forBase,
+                )
+                KeyPageId.SYMBOLS -> QwertySymbolKit.chineseSymbolRows(
+                    spec = layout,
+                    accentLookup = ZhAccentRows::forBase,
+                )
+                else -> QwertyGridKit.standardQwertyLetterRows(
+                    spec = layout,
+                    spaceLabel = KeyboardStrings.SPACE_ZH,
+                    returnLabel = KeyboardStrings.RETURN_ZH,
+                    accentLookup = ZhAccentRows::forBase,
+                )
+            }
+            if (!composing) {
+                base
+            } else {
+                base.map { row ->
+                    row.map { key ->
+                        if (key.type == KeyType.SPACE) {
+                            key.copy(label = KeyboardStrings.SELECT_ZH)
+                        } else {
+                            key
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun buildKeyRects(
@@ -83,15 +114,9 @@ object ZhQwertyPack : HostKeyboardPack {
         context: HostPageBuildContext,
         extension: PackSurfaceExtension?,
     ): List<KeyRect> = QwertyGridKit.projectKeys(
-        rows = rows(pageId, context.metrics.layout),
+        rows = cachedRows(pageId, context.metrics.layout, context.composing),
         metrics = context.metrics,
-    ) { key ->
-        if (context.composing && key.type == KeyType.SPACE) {
-            key.copy(label = KeyboardStrings.SELECT_ZH)
-        } else {
-            key
-        }
-    }
+    )
 
     override fun allowsTapHint(pageId: KeyPageId): Boolean = pageId == KeyPageId.LETTERS
 
@@ -109,4 +134,7 @@ object ZhQwertyPack : HostKeyboardPack {
     ): Boolean = !composing &&
         isSymbolOrNumberPage(pageId) &&
         StandardSymbolJumpRules.spaceReturnsToLetters(chinese = true)
+
+    override fun spaceHintLabel(pageId: KeyPageId): String? =
+        if (pageId == KeyPageId.LETTERS) KeyboardStrings.SPACE_HINT_ZH_CN else null
 }

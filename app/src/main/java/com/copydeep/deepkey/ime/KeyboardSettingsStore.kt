@@ -16,7 +16,7 @@ class KeyboardSettingsStore(context: Context) {
         KeyboardPrefsMigration.open(context)
 
     fun load(): KeyboardSettings = KeyboardSettings(
-        chineseLayout = loadChineseLayout(),
+        chineseLayouts = loadChineseLayouts(),
         portraitKeyHeightScale = loadOptionalFloat(KEY_PORTRAIT_KEY_HEIGHT_SCALE),
         portraitBottomAreaPt = loadOptionalFloat(KEY_PORTRAIT_BOTTOM_PT),
         landscapeBottomAreaPt = loadOptionalFloat(KEY_LANDSCAPE_BOTTOM_PT),
@@ -46,9 +46,9 @@ class KeyboardSettingsStore(context: Context) {
         ),
     ).sanitized()
 
-    fun saveChineseLayout(layout: ChineseLayout?) {
+    fun saveChineseLayouts(layouts: Set<ChineseLayout>) {
         preferences.edit()
-            .putString(KEY_CHINESE_LAYOUT, layout?.name ?: VALUE_CHINESE_NONE)
+            .putString(KEY_CHINESE_LAYOUTS, formatChineseLayouts(layouts))
             .apply()
     }
 
@@ -138,9 +138,9 @@ class KeyboardSettingsStore(context: Context) {
         preferences.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
-    private fun loadChineseLayout(): ChineseLayout? =
-        parseChineseLayout(
-            runCatching { preferences.getString(KEY_CHINESE_LAYOUT, null) }.getOrNull(),
+    private fun loadChineseLayouts(): Set<ChineseLayout> =
+        parseChineseLayouts(
+            runCatching { preferences.getString(KEY_CHINESE_LAYOUTS, null) }.getOrNull(),
         )
 
     private fun loadBoolean(key: String, default: Boolean): Boolean =
@@ -165,8 +165,8 @@ class KeyboardSettingsStore(context: Context) {
     }
 
     companion object {
-        const val KEY_CHINESE_LAYOUT = "chinese_layout"
-        const val VALUE_CHINESE_NONE = "NONE"
+        const val KEY_CHINESE_LAYOUTS = "chinese_layouts"
+        const val VALUE_CHINESE_NONE = ""
         const val KEY_PORTRAIT_KEY_HEIGHT_SCALE = "portrait_key_height_scale"
         const val KEY_PORTRAIT_BOTTOM_PT = "portrait_bottom_area_pt"
         const val KEY_LANDSCAPE_BOTTOM_PT = "landscape_bottom_area_pt"
@@ -180,11 +180,25 @@ class KeyboardSettingsStore(context: Context) {
         const val KEY_PINYIN_CORRECTION_ENABLED = "pinyin_correction_enabled"
         const val KEY_MIXED_ENGLISH_ENABLED = "mixed_english_enabled"
 
-        internal fun parseChineseLayout(stored: String?): ChineseLayout? = when (stored) {
-            VALUE_CHINESE_NONE -> null
-            ChineseLayout.T9.name -> ChineseLayout.T9
-            ChineseLayout.QWERTY.name, null -> ChineseLayout.QWERTY
-            else -> ChineseLayout.QWERTY
+        internal fun formatChineseLayouts(layouts: Set<ChineseLayout>): String =
+            ChineseLayout.entries
+                .filter { it in layouts }
+                .joinToString(separator = ",") { it.name }
+
+        internal fun parseChineseLayouts(stored: String?): Set<ChineseLayout> {
+            if (stored == null) return KeyboardSettings.DEFAULT_CHINESE_LAYOUTS
+            val trimmed = stored.trim()
+            if (trimmed.isEmpty() || trimmed == KeyboardPrefsMigration.LEGACY_VALUE_CHINESE_NONE) {
+                return emptySet()
+            }
+            val parsed = LinkedHashSet<ChineseLayout>(ChineseLayout.entries.size)
+            for (token in trimmed.split(',')) {
+                when (token.trim()) {
+                    ChineseLayout.QWERTY.name -> parsed += ChineseLayout.QWERTY
+                    ChineseLayout.T9.name -> parsed += ChineseLayout.T9
+                }
+            }
+            return if (parsed.isEmpty()) KeyboardSettings.DEFAULT_CHINESE_LAYOUTS else parsed
         }
 
         private val APPEARANCE_KEYS = setOf(
@@ -208,7 +222,7 @@ class KeyboardSettingsStore(context: Context) {
             KEY_MIXED_ENGLISH_ENABLED,
         )
 
-        private val ALL_KEYS = setOf(KEY_CHINESE_LAYOUT) + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS
+        private val ALL_KEYS = setOf(KEY_CHINESE_LAYOUTS) + APPEARANCE_KEYS + FEEDBACK_KEYS + FEATURE_KEYS
 
         /** True when [key] belongs to this store (or prefs were cleared). */
         fun isSettingsKey(key: String?): Boolean = key == null || key in ALL_KEYS

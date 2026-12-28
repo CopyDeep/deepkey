@@ -18,7 +18,11 @@ import com.copydeep.deepkey.keyboard.style.ChineseLayout
 internal object KeyboardPrefsMigration {
 
     const val KEY_SCHEMA_VERSION = "prefs_schema_version"
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
+
+    /** Legacy v1 single-select key migrated to [KeyboardSettingsStore.KEY_CHINESE_LAYOUTS] in v2. */
+    internal const val LEGACY_KEY_CHINESE_LAYOUT = "chinese_layout"
+    internal const val LEGACY_VALUE_CHINESE_NONE = "NONE"
 
     /** Legacy `InputMode` enum token -> generalized [KeyboardPackId] string value. */
     val PACK_ID_VALUE_ALIASES: Map<String, String> = mapOf(
@@ -42,6 +46,13 @@ internal object KeyboardPrefsMigration {
             val whenFalse: String,
         ) : Rule
 
+        /** Maps a legacy string [oldKey] into [newKey] via [mapping] when [newKey] is absent. */
+        data class MapStringValue(
+            val oldKey: String,
+            val newKey: String,
+            val mapping: Map<String, String>,
+        ) : Rule
+
         /** Removes obsolete keys no longer read by any store. */
         data class RemoveKeys(
             val keys: Set<String>,
@@ -61,9 +72,9 @@ internal object KeyboardPrefsMigration {
                 // v1.1.x: boolean chinese_enabled -> string chinese_layout.
                 Rule.BooleanToString(
                     oldKey = "chinese_enabled",
-                    newKey = KeyboardSettingsStore.KEY_CHINESE_LAYOUT,
+                    newKey = LEGACY_KEY_CHINESE_LAYOUT,
                     whenTrue = ChineseLayout.QWERTY.name,
-                    whenFalse = KeyboardSettingsStore.VALUE_CHINESE_NONE,
+                    whenFalse = LEGACY_VALUE_CHINESE_NONE,
                 ),
                 // v1.3.x: legacy InputMode enum token -> generalized KeyboardPackId.
                 Rule.ValueAlias(
@@ -80,6 +91,22 @@ internal object KeyboardPrefsMigration {
                         "landscape_trackpad_step_dp",
                     ),
                 ),
+            ),
+        ),
+        Step(
+            targetVersion = 2,
+            rules = listOf(
+                // v1.4.x -> multi-select: single chinese_layout -> comma-separated chinese_layouts.
+                Rule.MapStringValue(
+                    oldKey = LEGACY_KEY_CHINESE_LAYOUT,
+                    newKey = KeyboardSettingsStore.KEY_CHINESE_LAYOUTS,
+                    mapping = mapOf(
+                        LEGACY_VALUE_CHINESE_NONE to KeyboardSettingsStore.VALUE_CHINESE_NONE,
+                        ChineseLayout.QWERTY.name to ChineseLayout.QWERTY.name,
+                        ChineseLayout.T9.name to ChineseLayout.T9.name,
+                    ),
+                ),
+                Rule.RemoveKeys(keys = setOf(LEGACY_KEY_CHINESE_LAYOUT)),
             ),
         ),
     )
@@ -177,6 +204,15 @@ internal object KeyboardPrefsMigration {
                             val flag = state[rule.oldKey] as? Boolean
                             if (flag != null) {
                                 setValue(rule.newKey, if (flag) rule.whenTrue else rule.whenFalse)
+                            }
+                        }
+                    }
+                    is Rule.MapStringValue -> {
+                        if (!state.containsKey(rule.newKey) && state.containsKey(rule.oldKey)) {
+                            val raw = (state[rule.oldKey] as? String)?.trim()
+                            val mapped = raw?.let(rule.mapping::get)
+                            if (mapped != null) {
+                                setValue(rule.newKey, mapped)
                             }
                         }
                     }

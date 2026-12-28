@@ -102,6 +102,22 @@ class ChineseInputController(
         return true
     }
 
+    /**
+     * Requests full candidate expansion when the engine initially served a
+     * compact first page. Returns true only if candidates expanded synchronously.
+     */
+    fun expandCandidates(): Boolean {
+        if (!isChineseMode() || !canCompose()) return false
+        val session = sessionProvider() ?: return false
+        val before = session.chineseComposing ?: return false
+        val after = session.expandChineseCandidates() ?: return false
+        if (after !== before && after.candidates.size > before.candidates.size) {
+            onAsyncComposingUpdated(after)
+            return true
+        }
+        return false
+    }
+
     /** Returns true when the backspace was consumed by the pinyin buffer. */
     fun delete(isRepeat: Boolean = false): Boolean {
         if (!isChineseMode()) return false
@@ -252,7 +268,12 @@ class ChineseInputController(
     }
 
     fun onFinishInput() {
-        if (!configurationChangeInProgress) schedulePendingClear()
+        if (!configurationChangeInProgress) {
+            onComposingSpanEnded()
+            lastComposingText = null
+            sessionProvider()?.resetChinese()
+            schedulePendingClear()
+        }
     }
 
     /**
@@ -371,7 +392,13 @@ class ChineseInputController(
             clearPending()
             return
         }
-        editor.replaceWithComposing(text = state.text, existingText = matchedEditorText)
+        if (!editor.tryReplaceWithComposing(text = state.text, existingText = matchedEditorText)) {
+            onComposingSpanEnded()
+            session.resetChinese()
+            lastComposingText = null
+            clearPending()
+            return
+        }
         lastComposingText = state.text
         pendingComposition = state
         pendingFieldKey = fieldKey

@@ -47,6 +47,7 @@ import com.copydeep.deepkey.keyboard.core.FeedbackEvent
 import com.copydeep.deepkey.keyboard.core.KeySoundPlayerFactory
 import com.copydeep.deepkey.keyboard.core.KeySoundPlayers
 import com.copydeep.deepkey.keyboard.core.KeyboardFeedback
+import com.copydeep.deepkey.keyboard.core.SpaceHintController
 import com.copydeep.deepkey.keyboard.core.TrackpadFadeAnimator
 import com.copydeep.deepkey.keyboard.emoji.EmojiFullPage
 import com.copydeep.deepkey.keyboard.emoji.EmojiPageController
@@ -64,6 +65,10 @@ import com.copydeep.deepkey.keyboard.overlay.SharedOverlayHost
 import com.copydeep.deepkey.keyboard.pack.HostKeyboardPack
 import com.copydeep.deepkey.keyboard.pack.HostKeyboardPackRegistry
 import com.copydeep.deepkey.keyboard.pack.HostPageBuildContext
+import com.copydeep.deepkey.keyboard.pack.PackAuxiliaryPanelFacet
+import com.copydeep.deepkey.keyboard.pack.PackGridGestureFacet
+import com.copydeep.deepkey.keyboard.pack.PackLayoutFacet
+import com.copydeep.deepkey.keyboard.pack.PackRenderFacet
 import com.copydeep.deepkey.keyboard.pack.PackSurfaceExtension
 import com.copydeep.deepkey.keyboard.pack.PackSurfaceHost
 import com.copydeep.deepkey.keyboard.popup.KeyboardToastPopup
@@ -88,6 +93,9 @@ class KeyboardView @JvmOverloads constructor(
     val tuning: KeyboardTuning = KeyboardTuning.Default,
     soundPlayerFactory: KeySoundPlayerFactory = KeySoundPlayers::createDefault,
     packRegistry: HostKeyboardPackRegistry = HostKeyboardPackRegistry(listOf(FallbackAsciiPack)),
+    initialPackId: KeyboardPackId? = null,
+    initialSettings: KeyboardSettings = KeyboardSettings.Default,
+    initialTheme: KeyboardTheme? = null,
 ) : View(context, attrs), ClipboardViewGateway, CapsuleHostSurface {
 
     /**
@@ -107,8 +115,12 @@ class KeyboardView @JvmOverloads constructor(
     /** Invoked when window width or screen cutout offset updates [metrics] without a parent relayout. */
     var onMetricsUpdated: (() -> Unit)? = null
 
-    var theme: KeyboardTheme = KeyboardTheme.from(context)
+    /** Invoked when the user expands or scrolls near the tail of Chinese candidates for lazy pagination. */
+    var onExpandCandidatesRequested: (() -> Unit)? = null
+
+    var theme: KeyboardTheme = initialTheme ?: KeyboardTheme.from(context)
         set(value) {
+            if (field == value) return
             field = value
             touch.syncPackOverlay()
             invalidate()
@@ -117,7 +129,7 @@ class KeyboardView @JvmOverloads constructor(
     private var registry: HostKeyboardPackRegistry = packRegistry
     private val packExtensions = HashMap<KeyboardPackId, PackSurfaceExtension?>()
 
-    var activePack: HostKeyboardPack = packRegistry.defaultPack()
+    var activePack: HostKeyboardPack = initialPackId?.let(packRegistry::packOf) ?: packRegistry.defaultPack()
         private set
 
     val activePackId: KeyboardPackId
@@ -125,6 +137,11 @@ class KeyboardView @JvmOverloads constructor(
 
     var activePackExtension: PackSurfaceExtension? = null
         private set
+
+    internal val activeLayoutFacet: PackLayoutFacet? get() = activePackExtension
+    internal val activeAuxiliaryFacet: PackAuxiliaryPanelFacet? get() = activePackExtension
+    internal val activeGridGestureFacet: PackGridGestureFacet? get() = activePackExtension
+    internal val activeRenderFacet: PackRenderFacet? get() = activePackExtension
 
     var pageId: KeyPageId = activePack.defaultPageId
         private set
@@ -138,7 +155,7 @@ class KeyboardView @JvmOverloads constructor(
 
     private var editorFieldConfig: KeyboardFieldConfig = KeyboardFieldConfig.Default
 
-    internal val geometry = KeyboardGeometryStore(this)
+    internal val geometry = KeyboardGeometryStore(this, initialSettings)
     internal val strip = KeyboardStripState(this)
     private val renderer = KeyboardCanvasRenderer(this)
     private val touch = KeyboardTouchHost(this)
@@ -224,6 +241,14 @@ class KeyboardView @JvmOverloads constructor(
         durationMs = tuning.animation.trackpadFadeMs,
         invalidate = ::invalidate,
     )
+    internal val spaceHint = SpaceHintController(
+        holdMs = tuning.animation.spaceHintHoldMs,
+        fadeOutMs = tuning.animation.spaceHintFadeOutMs,
+        gapMs = tuning.animation.spaceHintGapMs,
+        fadeInMs = tuning.animation.spaceHintFadeInMs,
+        handler = handler,
+        invalidate = ::invalidate,
+    )
     private val feedbackController = run {
         val audioManager = context.getSystemService(AudioManager::class.java)
         KeyboardFeedback(
@@ -284,6 +309,7 @@ class KeyboardView @JvmOverloads constructor(
         override fun preserveExpandedPanelOnNextUpdate() {
             strip.preserveExpandedPanelOnNextUpdate = true
         }
+        override fun requestMoreCandidates() = strip.requestCandidateExpansion()
         override fun dispatchStripCandidate(index: Int) = strip.dispatchPackCandidate(index)
         override fun emitPackCustomEvent(payload: PackCustomEvent) {
             listener?.onPackEvent(PackKeyEvent.Custom(payload))
@@ -325,6 +351,7 @@ class KeyboardView @JvmOverloads constructor(
     init {
         isClickable = true
         isFocusable = false
+        feedbackController.updateSettings(geometry.settings.feedbackSettings)
         activePackExtension = extensionFor(activePack)
         activePackExtension?.onActivated()
         geometry.recomputeMetrics(rebuildKeys = true)
@@ -338,6 +365,7 @@ class KeyboardView @JvmOverloads constructor(
         val hadFrameOverride = activePackExtension?.frameOverride != null
         editorFieldConfig = fieldConfig
         quickTypeFade.reset()
+        spaceHint.clear()
         touch.resetInteractiveState(resetCandidateEditor = true, revertPlane = false, resetTrackpadFade = true)
         fullPageHost.close(detaching = false)
         strip.resetForEditor()
@@ -356,12 +384,13 @@ class KeyboardView @JvmOverloads constructor(
     }
 
     /** Switches the active keyboard pack mounted in this host view. */
-    fun setPack(packId: KeyboardPackId) {
+    fun setPack(packId: KeyboardPackId, showSpaceHint: Boolean = false) {
         val nextPack = registry.packOf(packId) ?: return
         if (activePack.id == nextPack.id) return
         val previousExtension = activePackExtension
         val hadTopSuggestionBar = geometry.usesTopSuggestionBar
         quickTypeFade.reset()
+        spaceHint.clear()
         touch.resetInteractiveState(resetCandidateEditor = true, revertPlane = false, resetTrackpadFade = true)
         val leavingPage = fullPageHost.close(detaching = false) != null
         previousExtension?.onDeactivated()
@@ -382,7 +411,18 @@ class KeyboardView @JvmOverloads constructor(
             geometry.rebuildKeys()
         }
         shift.reset()
+        if (showSpaceHint) {
+            spaceHint.show(
+                hintLabel = nextPack.spaceHintLabel(pageId),
+                mergedSpanKeyId = nextPack.spaceHintSpanKeyId(pageId),
+            )
+        }
         invalidate()
+    }
+
+    /** Clears any active transient Space-key keyboard-name hint. */
+    fun clearSpaceHint() {
+        spaceHint.clear()
     }
 
     fun setEmojiData(data: EmojiData) {
@@ -419,6 +459,7 @@ class KeyboardView @JvmOverloads constructor(
             activePackExtension?.onConfirmTransientInput()
         }
         quickTypeFade.reset()
+        spaceHint.clear()
         cancelTouch()
         activePackExtension?.cancelAuxiliaryPanels()
         if (!fullPageHost.open(pageId, metrics)) return
@@ -600,6 +641,7 @@ class KeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         toastPopup?.dismiss()
+        spaceHint.clear()
         touch.resetInteractiveState(
             resetCandidateEditor = false,
             revertPlane = false,
@@ -616,6 +658,7 @@ class KeyboardView @JvmOverloads constructor(
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         toastPopup?.dismiss()
+        spaceHint.clear()
         val wasTrackpad = trackpad.isActive
         val wasDeleteRepeating = isDeleteRepeating
         cancelTouch()
@@ -897,6 +940,18 @@ class KeyboardView @JvmOverloads constructor(
 
     @VisibleForTesting
     fun trackpadFadeProgressForTest(): Float = trackpadFade.progress
+
+    @VisibleForTesting
+    fun spaceHintLabelForTest(): String? = spaceHint.label
+
+    @VisibleForTesting
+    fun spaceHintSpanKeyIdForTest(): String? = spaceHint.spanKeyId
+
+    @VisibleForTesting
+    fun spaceHintTextAlphaForTest(): Float = spaceHint.hintTextAlpha
+
+    @VisibleForTesting
+    fun spaceHintNormalAlphaForTest(): Float = spaceHint.normalLabelAlpha
 
     @VisibleForTesting
     fun chineseCellRectForTest(index: Int, barHeight: Float): RectF? =

@@ -17,12 +17,20 @@ import com.copydeep.deepkey.keyboard.pack.HostKeyboardPack
 import com.copydeep.deepkey.keyboard.pack.HostPageBuildContext
 import com.copydeep.deepkey.keyboard.pack.PackSurfaceExtension
 import com.copydeep.deepkey.keyboard.style.LayoutSpec
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Self-contained English (US) QWERTY keyboard pack implementing the
  * 3-page layout (`LETTERS`, `NUMBERS`, `SYMBOLS`) over `:keyboard-host` kits.
  */
 object EnQwertyPack : HostKeyboardPack {
+
+    private data class RowsCacheKey(
+        val pageId: KeyPageId,
+        val layout: LayoutSpec,
+    )
+
+    private val rowsCache = ConcurrentHashMap<RowsCacheKey, List<List<KeySpec>>>()
 
     override val id: KeyboardPackId = KeyboardPackId.EN_QWERTY
     override val group: String = KeyboardPackDescriptor.GROUP_ENGLISH
@@ -53,27 +61,29 @@ object EnQwertyPack : HostKeyboardPack {
             is PageSwitchRequest.Explicit -> request.target.takeIf { it in pages }
         }
 
-    fun rows(pageId: KeyPageId, layout: LayoutSpec): List<List<KeySpec>> = when (pageId) {
-        KeyPageId.LETTERS -> QwertyGridKit.standardQwertyLetterRows(
-            spec = layout,
-            spaceLabel = KeyboardStrings.SPACE_EN,
-            returnLabel = KeyboardStrings.RETURN_EN,
-            accentLookup = EnAccentRows::forBase,
-        )
-        KeyPageId.NUMBERS -> QwertySymbolKit.asciiNumberRows(
-            spec = layout,
-            accentLookup = EnAccentRows::forBase,
-        )
-        KeyPageId.SYMBOLS -> QwertySymbolKit.asciiSymbolRows(
-            spec = layout,
-            accentLookup = EnAccentRows::forBase,
-        )
-        else -> QwertyGridKit.standardQwertyLetterRows(
-            spec = layout,
-            spaceLabel = KeyboardStrings.SPACE_EN,
-            returnLabel = KeyboardStrings.RETURN_EN,
-            accentLookup = EnAccentRows::forBase,
-        )
+    fun rows(pageId: KeyPageId, layout: LayoutSpec): List<List<KeySpec>> {
+        val normalizedPage = when (pageId) {
+            KeyPageId.NUMBERS, KeyPageId.SYMBOLS -> pageId
+            else -> KeyPageId.LETTERS
+        }
+        return rowsCache.getOrPut(RowsCacheKey(normalizedPage, layout)) {
+            when (normalizedPage) {
+                KeyPageId.NUMBERS -> QwertySymbolKit.asciiNumberRows(
+                    spec = layout,
+                    accentLookup = EnAccentRows::forBase,
+                )
+                KeyPageId.SYMBOLS -> QwertySymbolKit.asciiSymbolRows(
+                    spec = layout,
+                    accentLookup = EnAccentRows::forBase,
+                )
+                else -> QwertyGridKit.standardQwertyLetterRows(
+                    spec = layout,
+                    spaceLabel = KeyboardStrings.SPACE_EN,
+                    returnLabel = KeyboardStrings.RETURN_EN,
+                    accentLookup = EnAccentRows::forBase,
+                )
+            }
+        }
     }
 
     override fun buildKeyRects(
@@ -97,4 +107,7 @@ object EnQwertyPack : HostKeyboardPack {
         composing: Boolean,
         chineseInputAllowed: Boolean,
     ): Boolean = false
+
+    override fun spaceHintLabel(pageId: KeyPageId): String? =
+        if (pageId == KeyPageId.LETTERS) KeyboardStrings.SPACE_HINT_EN_US else null
 }

@@ -151,14 +151,23 @@ class ClipboardPageController(private val host: Host) {
         host.invalidate()
     }
 
-    fun onEntriesChanged() {
+    fun onEntriesChanged(
+        recent: List<String> = layout?.itemsFor(ClipboardTab.RECENT).orEmpty(),
+        favorites: List<String> = layout?.itemsFor(ClipboardTab.FAVORITES).orEmpty(),
+    ) {
         longPressTimer.cancel()
         tapFeedback.cancel()
         menu.dismiss()
         confirm.dismiss()
         pressedIndex = -1
         downIndex = -1
-        if (!viewer.isOpen) {
+        val currentViewing = viewer.viewingText
+        if (currentViewing == null) {
+            settleAnimator.cancel()
+            resetGridTouch()
+            dragOffsetPx = 0f
+        } else if (currentViewing !in recent && currentViewing !in favorites) {
+            viewer.cancel()
             settleAnimator.cancel()
             resetGridTouch()
             dragOffsetPx = 0f
@@ -235,7 +244,9 @@ class ClipboardPageController(private val host: Host) {
     }
 
     private fun handleGridDown(event: MotionEvent) {
-        if (pointerId >= 0) return
+        if (pointerId >= 0) {
+            cancelTouch()
+        }
         settleAnimator.cancel()
         val idx = event.actionIndex
         pointerId = event.getPointerId(idx)

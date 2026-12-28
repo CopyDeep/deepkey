@@ -21,7 +21,7 @@ data class FeedbackSettings(
     }
 }
 
-/** Simplified Chinese keyboard layout selected alongside English (mutually exclusive). */
+/** Built-in Simplified Chinese keyboard layouts selectable alongside English. */
 enum class ChineseLayout {
     QWERTY,
     T9;
@@ -76,15 +76,15 @@ data class PercentScaleSpec(
  * default (or automatic policy for bottom blank areas) so "reset to default"
  * and future default tuning stay exact.
  *
- * English QWERTY is always enabled; Simplified Chinese is 0–1 mutually
- * exclusive between [ChineseLayout.QWERTY] and [ChineseLayout.T9] (null = off).
+ * English QWERTY is always enabled; Simplified Chinese layouts ([ChineseLayout.QWERTY]
+ * and [ChineseLayout.T9]) may be independently enabled in any combination (0–2).
  *
  * Pure Kotlin (no Android imports) so clamping and SeekBar step conversions
  * can be unit-tested on the JVM.
  */
 data class KeyboardSettings(
-    /** Selected Simplified Chinese layout (QWERTY or T9), or null when Chinese is disabled. */
-    val chineseLayout: ChineseLayout? = ChineseLayout.QWERTY,
+    /** Enabled Simplified Chinese layouts (empty = Chinese disabled). */
+    val chineseLayouts: Set<ChineseLayout> = DEFAULT_CHINESE_LAYOUTS,
     /** Portrait key height scale (0.90..1.15); null = 1.0 (applies to portrait QWERTY & T9). */
     val portraitKeyHeightScale: Float? = null,
     /** Portrait bottom blank area in reference pt (0..96); null = automatic. */
@@ -110,9 +110,17 @@ data class KeyboardSettings(
     /** Whether 26-key Chinese mixed short-English word candidates are enabled (default on). */
     val mixedEnglishEnabled: Boolean = DEFAULT_MIXED_ENGLISH_ENABLED,
 ) {
-    /** True when either Chinese QWERTY or Chinese T9 is enabled. */
+    /** True when at least one Simplified Chinese layout is enabled. */
     val chineseEnabled: Boolean
-        get() = chineseLayout != null
+        get() = chineseLayouts.isNotEmpty()
+
+    /** Enabled keyboard pack IDs in fixed Globe-key cycle order (`EN_QWERTY -> ZH_QWERTY -> ZH_T9`). */
+    fun enabledPackIds(): List<KeyboardPackId> = buildList(1 + chineseLayouts.size) {
+        add(KeyboardPackId.EN_QWERTY)
+        for (layout in ChineseLayout.entries) {
+            if (layout in chineseLayouts) add(layout.packId)
+        }
+    }
 
     val effectivePortraitKeyHeightScale: Float
         get() = PORTRAIT_KEY_HEIGHT_SCALE_SPEC.clamp(
@@ -196,6 +204,8 @@ data class KeyboardSettings(
     )
 
     companion object {
+        val DEFAULT_CHINESE_LAYOUTS: Set<ChineseLayout> = setOf(ChineseLayout.QWERTY)
+
         const val DEFAULT_CLIPBOARD_CAPSULE_ENABLED = true
         const val DEFAULT_FUZZY_PINYIN_ENABLED = true
         const val DEFAULT_PINYIN_CORRECTION_ENABLED = true

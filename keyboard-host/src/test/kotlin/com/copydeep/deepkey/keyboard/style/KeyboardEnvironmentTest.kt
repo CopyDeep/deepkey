@@ -468,20 +468,43 @@ class KeyboardEnvironmentTest {
     }
 
     @Test
-    fun keyboardSettingsEnforcesMutuallyExclusiveChineseLayout() {
+    fun keyboardSettingsSupportsIndependentMultiSelectChineseLayouts() {
         val defaultSettings = KeyboardSettings.Default
         assertEquals(true, defaultSettings.chineseEnabled)
-        assertEquals(ChineseLayout.QWERTY, defaultSettings.chineseLayout)
+        assertEquals(setOf(ChineseLayout.QWERTY), defaultSettings.chineseLayouts)
+        assertEquals(
+            listOf(
+                com.copydeep.deepkey.core.model.KeyboardPackId.EN_QWERTY,
+                com.copydeep.deepkey.core.model.KeyboardPackId.ZH_QWERTY,
+            ),
+            defaultSettings.enabledPackIds(),
+        )
 
-        val englishOnly = KeyboardSettings(chineseLayout = null)
+        val englishOnly = KeyboardSettings(chineseLayouts = emptySet())
         assertEquals(false, englishOnly.chineseEnabled)
+        assertEquals(
+            listOf(com.copydeep.deepkey.core.model.KeyboardPackId.EN_QWERTY),
+            englishOnly.enabledPackIds(),
+        )
 
-        val t9Settings = KeyboardSettings(chineseLayout = ChineseLayout.T9)
+        val t9Settings = KeyboardSettings(chineseLayouts = setOf(ChineseLayout.T9))
         assertEquals(true, t9Settings.chineseEnabled)
-        assertEquals(ChineseLayout.T9, t9Settings.chineseLayout)
+        assertEquals(setOf(ChineseLayout.T9), t9Settings.chineseLayouts)
         assertEquals(
             com.copydeep.deepkey.core.model.KeyboardPackId.ZH_T9,
             ChineseLayout.T9.packId,
+        )
+
+        // Canonical order stays EN -> ZH_QWERTY -> ZH_T9 regardless of set insertion order.
+        val allLayouts = KeyboardSettings(chineseLayouts = linkedSetOf(ChineseLayout.T9, ChineseLayout.QWERTY))
+        assertEquals(true, allLayouts.chineseEnabled)
+        assertEquals(
+            listOf(
+                com.copydeep.deepkey.core.model.KeyboardPackId.EN_QWERTY,
+                com.copydeep.deepkey.core.model.KeyboardPackId.ZH_QWERTY,
+                com.copydeep.deepkey.core.model.KeyboardPackId.ZH_T9,
+            ),
+            allLayouts.enabledPackIds(),
         )
     }
 

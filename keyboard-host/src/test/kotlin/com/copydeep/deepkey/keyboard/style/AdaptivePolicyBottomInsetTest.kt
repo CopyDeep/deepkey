@@ -48,6 +48,42 @@ class AdaptivePolicyBottomInsetTest {
     }
 
     @Test
+    fun solvePortraitVerticalAppliesNavigationBarPolicyConsistently() {
+        val gestureEnv = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            displayHeightPx = 2800,
+            navigationBarBottomInsetPx = 154,
+        )
+        val gestureSolved = AdaptivePolicy.solvePortraitVertical(
+            environment = gestureEnv,
+            referenceWidthPt = KeyboardReference.WIDTH_PT,
+            keyHeightPt = KeyboardReference.KEY_HEIGHT_PT,
+            totalRefHeightPt = KeyboardReference.SUGGESTION_BAR_HEIGHT_PT +
+                KeyboardReference.KEY_AREA_HEIGHT_PT +
+                KeyboardReference.BOTTOM_AREA_HEIGHT_PT,
+            maxHeightRatio = AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO,
+            defaultGestureBottomPt = KeyboardReference.BOTTOM_AREA_HEIGHT_PT,
+        )
+        assertEquals(0, gestureSolved.bottomExtensionPx)
+        assertEquals(gestureSolved.defaultBottomAreaPx, gestureSolved.bottomAreaHeightPx, 0.001f)
+
+        val buttonEnv = gestureEnv.copy(isButtonNavigation = true)
+        val buttonSolved = AdaptivePolicy.solvePortraitVertical(
+            environment = buttonEnv,
+            referenceWidthPt = KeyboardReference.WIDTH_PT,
+            keyHeightPt = KeyboardReference.KEY_HEIGHT_PT,
+            totalRefHeightPt = KeyboardReference.SUGGESTION_BAR_HEIGHT_PT +
+                KeyboardReference.KEY_AREA_HEIGHT_PT +
+                KeyboardReference.BOTTOM_AREA_HEIGHT_PT,
+            maxHeightRatio = AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO,
+            defaultGestureBottomPt = KeyboardReference.BOTTOM_AREA_HEIGHT_PT,
+        )
+        assertEquals(154, buttonSolved.bottomExtensionPx)
+        assertEquals(buttonSolved.defaultBottomAreaPx, buttonSolved.bottomAreaHeightPx, 0.001f)
+    }
+
+    @Test
     fun insetAndNavigationRefreshPredicateNeverSwallowsUnappliedChanges() {
         // Unchanged cached environment is a no-op.
         assertFalse(

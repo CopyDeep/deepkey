@@ -39,11 +39,13 @@ internal class KeyboardStripState(
         private set
 
     var preserveExpandedPanelOnNextUpdate: Boolean = false
+    private var expectingCandidateExtension: Boolean = false
 
     fun resetForEditor() {
         chineseComposingActive = false
         stripOwner = StripOwner.NONE
         preserveExpandedPanelOnNextUpdate = false
+        expectingCandidateExtension = false
         view.activePackExtension?.onEditorReset()
         suggestions = emptyList()
         stripMode = defaultStripMode()
@@ -55,6 +57,7 @@ internal class KeyboardStripState(
         chineseComposingActive = false
         stripOwner = StripOwner.NONE
         preserveExpandedPanelOnNextUpdate = false
+        expectingCandidateExtension = false
         view.activePackExtension?.onEditorReset()
         resetReturnKey()
         suggestions = emptyList()
@@ -108,7 +111,15 @@ internal class KeyboardStripState(
 
     /** True when idle next-word predictions may populate the candidate strip on the current page. */
     fun showsChinesePredictions(): Boolean =
-        view.activePack.showsIdlePredictions(view.pageId)
+        stripOwner == StripOwner.NONE && view.activePack.showsIdlePredictions(view.pageId)
+
+    /** Notifies the host listener that the user expanded or scrolled near the end of Chinese candidates. */
+    fun requestCandidateExpansion() {
+        if (stripMode != StripMode.CHINESE || suggestions.isEmpty()) return
+        val callback = view.onExpandCandidatesRequested ?: return
+        expectingCandidateExtension = true
+        callback.invoke()
+    }
 
     fun setPackPunctuationStrip(candidates: List<String>?, statePayload: PackSurfaceState? = null) {
         if (statePayload != null) {
@@ -116,11 +127,12 @@ internal class KeyboardStripState(
         }
         if (candidates != null && !view.isFullPageActive) {
             stripOwner = StripOwner.PACK_PUNCTUATION
-            setStripItems(StripMode.T9_PUNCTUATION, candidates)
+            setStripItems(StripMode.PACK_AUXILIARY, candidates)
         } else {
             val wasActive = stripOwner == StripOwner.PACK_PUNCTUATION
             if (wasActive) stripOwner = StripOwner.NONE
-            if (wasActive && stripMode == StripMode.T9_PUNCTUATION) {
+            @Suppress("DEPRECATION")
+            if (wasActive && (stripMode == StripMode.PACK_AUXILIARY || stripMode == StripMode.T9_PUNCTUATION)) {
                 val fallbackMode = if (view.activePack.capabilities.usesComposingEngine) {
                     StripMode.CHINESE_PREDICTION
                 } else {
@@ -203,18 +215,33 @@ internal class KeyboardStripState(
         val next = active && view.activePack.capabilities.usesComposingEngine
         if (chineseComposingActive == next) return
         chineseComposingActive = next
+        if (!next) expectingCandidateExtension = false
         view.geometry.rebuildKeys()
         applyReturnState()
         view.invalidate()
     }
 
+    @Suppress("DEPRECATION")
     fun setStripItems(mode: StripMode, list: List<String>) {
         if (view.isFullPageActive) return
         if (stripOwner == StripOwner.KAOMOJI && mode != StripMode.KAOMOJI) return
-        if (stripOwner == StripOwner.PACK_PUNCTUATION && mode != StripMode.T9_PUNCTUATION) return
+        if (stripOwner == StripOwner.PACK_PUNCTUATION &&
+            mode != StripMode.PACK_AUXILIARY &&
+            mode != StripMode.T9_PUNCTUATION
+        ) {
+            return
+        }
         if (mode == StripMode.KAOMOJI) stripOwner = StripOwner.KAOMOJI
         val changed = stripMode != mode || suggestions != list
-        val keepPanel = preserveExpandedPanelOnNextUpdate && mode == StripMode.CHINESE
+        val isPrefixExtension = changed &&
+            expectingCandidateExtension &&
+            mode == StripMode.CHINESE &&
+            stripMode == StripMode.CHINESE &&
+            isStrictPrefix(suggestions, list)
+        if (changed || mode != StripMode.CHINESE) {
+            expectingCandidateExtension = false
+        }
+        val keepPanel = (preserveExpandedPanelOnNextUpdate || isPrefixExtension) && mode == StripMode.CHINESE
         if (changed || mode != StripMode.CHINESE) {
             preserveExpandedPanelOnNextUpdate = false
         }
@@ -225,7 +252,7 @@ internal class KeyboardStripState(
             stripMode = mode
             suggestions = list
             view.candidateLayouts.invalidate()
-            view.activePackExtension?.onStripItemsChanged()
+            view.activePackExtension?.onStripItemsChanged(preserveScroll = isPrefixExtension)
             if (mode == StripMode.QUICKTYPE &&
                 previousMode == StripMode.QUICKTYPE &&
                 suggestionBarVisible
@@ -234,10 +261,24 @@ internal class KeyboardStripState(
             } else {
                 view.quickTypeFade.reset()
             }
+            if (mode == StripMode.QUICKTYPE) {
+                view.candidateLayouts.prepareQuickType(
+                    metrics = view.metrics,
+                    suggestions = list,
+                    previousSuggestions = view.quickTypeFade.previousSuggestions,
+                )
+            }
         } else {
             view.quickTypeFade.clearArm()
             if (mode == StripMode.QUICKTYPE && suggestionBarVisible) {
                 view.quickTypeFade.consumeSuppression()
+            }
+            if (mode == StripMode.QUICKTYPE) {
+                view.candidateLayouts.prepareQuickType(
+                    metrics = view.metrics,
+                    suggestions = list,
+                    previousSuggestions = view.quickTypeFade.previousSuggestions,
+                )
             }
             view.activePackExtension?.syncAuxiliaryLayouts()
         }
@@ -245,7 +286,16 @@ internal class KeyboardStripState(
             selectFirst = mode == StripMode.CHINESE,
             changed = changed,
             keepPanelExpanded = keepPanel,
+            preserveScroll = isPrefixExtension,
         )
+    }
+
+    private fun isStrictPrefix(prefix: List<String>, full: List<String>): Boolean {
+        if (prefix.isEmpty() || full.size <= prefix.size) return false
+        for (i in prefix.indices) {
+            if (prefix[i] != full[i]) return false
+        }
+        return true
     }
 
     fun dispatchQuickTypeSuggestion(index: Int) {
@@ -253,12 +303,15 @@ internal class KeyboardStripState(
         view.listener?.onPackEvent(PackKeyEvent.SuggestionSelected(index))
     }
 
+    @Suppress("DEPRECATION")
     fun dispatchStripItemSelected(mode: StripMode, index: Int, text: String) {
         when (mode) {
             StripMode.KAOMOJI -> view.listener?.onPackEvent(PackKeyEvent.KaomojiSelected(text))
             StripMode.CHINESE_PREDICTION -> view.listener?.onPackEvent(PackKeyEvent.PredictionSelected(text))
-            StripMode.T9_PUNCTUATION -> {
-                view.activePackExtension?.onPackStripCandidateSelected(text)
+            StripMode.PACK_AUXILIARY,
+            StripMode.T9_PUNCTUATION,
+            -> {
+                view.activeAuxiliaryFacet?.onPackStripCandidateSelected(text)
             }
             StripMode.QUICKTYPE -> dispatchQuickTypeSuggestion(index)
             StripMode.CHINESE -> view.listener?.onPackEvent(PackKeyEvent.CandidateSelected(index))

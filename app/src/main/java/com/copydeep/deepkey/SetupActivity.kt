@@ -123,13 +123,6 @@ class SetupActivity : AppLocaleActivity() {
         refreshManageSummaries()
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !isRecreatingForLocale && ::personalDataSummary.isInitialized) {
-            refreshSettingsAndLanguageBadges()
-        }
-    }
-
     private fun refreshManageSummaries() {
         refreshSettingsAndLanguageBadges()
         UserDataManager.inspectAsync(this) { summary ->
@@ -146,11 +139,15 @@ class SetupActivity : AppLocaleActivity() {
 
     private fun refreshSettingsAndLanguageBadges() {
         val settings = settingsStore.load()
+        val layouts = settings.chineseLayouts
+        val hasQwerty = ChineseLayout.QWERTY in layouts
+        val hasT9 = ChineseLayout.T9 in layouts
         keyboardsSummary.setText(
-            when (settings.chineseLayout) {
-                ChineseLayout.QWERTY -> R.string.keyboards_badge_qwerty
-                ChineseLayout.T9 -> R.string.keyboards_badge_t9
-                null -> R.string.keyboards_badge_en
+            when {
+                hasQwerty && hasT9 -> R.string.keyboards_badge_all
+                hasQwerty -> R.string.keyboards_badge_qwerty
+                hasT9 -> R.string.keyboards_badge_t9
+                else -> R.string.keyboards_badge_en
             },
         )
 

@@ -153,16 +153,13 @@ object LandscapeStyle : KeyboardStyle {
             ) * pxPerRefDp + rawBottomPx
         val maxHeightPx = max(environment.displayHeightPx, 1) *
             AdaptivePolicy.MAX_LANDSCAPE_KEYBOARD_HEIGHT_RATIO
-        // The 50% budget always bounds the whole window, strip included.
-        //
-        // 3-button navigation appends the bar as a strip below the keyboard,
-        // so the strip is taken out of the budget (the capped body must fit
-        // in `maxHeight - strip`).
-        //
-        // Gesture navigation absorbs the inset into its 14pt bottom blank
-        // area (`max(defaultBottom * capFactor, insetPx)`), so the tighter of
-        // the standard ratio and the inset-adjusted body ratio governs
-        // `capFactor` (guaranteeing total height never exceeds 50%).
+        // The 50% budget bounds the whole window, navigation strip included:
+        // - 3-button navigation appends the strip below the keyboard, so the
+        //   capped body must fit in `maxHeight - bottomExtensionPx`.
+        // - Gesture navigation absorbs the inset into its 14pt bottom blank
+        //   area (`max(defaultBottom * capFactor, insetPx)`), so the tighter of
+        //   the standard ratio and the inset-adjusted body ratio governs
+        //   `capFactor` (guaranteeing total height never exceeds 50%).
         val insetPx = environment.navigationBarBottomInsetPx.coerceAtLeast(0)
         val bottomExtensionPx = AdaptivePolicy.navigationBarExtensionPx(
             insetPx = insetPx,
@@ -193,7 +190,7 @@ object LandscapeStyle : KeyboardStyle {
 
         val keyHeightPx = KeyboardReference.LANDSCAPE_KEY_HEIGHT_DP * cappedPxPerRefDp
         val scaleY = keyHeightPx / KeyboardReference.KEY_HEIGHT_PT
-        val visualPtPx = visualPtPx(scaleX, scaleY, contentWidthPx)
+        val visualPtPx = iosPtToPx(contentWidthPx) * capFactor
 
         // The iOS landscape candidate band sits directly on the key rows; the
         // small top gap only applies when the band is hidden.
@@ -265,8 +262,8 @@ object LandscapeStyle : KeyboardStyle {
         // it stays proportional to the candidate bar across every DPI. Key
         // labels shrink by the same height-cap ratio when the 50% height cap
         // engages on compact/short screens.
-        val pxPerRefDp = verticalPxPerRefDp(vertical.scaleY)
-        val capFactor = heightCapFactor(pxPerRefDp, contentWidthPx)
+        val capFactor = vertical.heightCapFactor
+        val pxPerRefDp = (contentWidthPx / AdaptivePolicy.LANDSCAPE_REFERENCE_CONTENT_DP) * capFactor
         return TypographyMetrics(
             fontSizePx = referenceScale * KeyboardReference.LANDSCAPE_FONT_SIZE_PT * 3f *
                 capFactor,
@@ -279,6 +276,10 @@ object LandscapeStyle : KeyboardStyle {
         )
     }
 
+    @Deprecated(
+        message = "Use VerticalMetrics.visualPtPx or iosPtToPx(contentWidthPx) instead.",
+        replaceWith = ReplaceWith("iosPtToPx(contentWidthPx)"),
+    )
     override fun visualPtPx(scaleX: Float, scaleY: Float, contentWidthPx: Float): Float =
         iosPtToPx(contentWidthPx) * heightCapFactor(verticalPxPerRefDp(scaleY), contentWidthPx)
 

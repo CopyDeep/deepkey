@@ -20,7 +20,8 @@ internal class SpaceTrackpadController(
         val stepPx: Float
 
         fun setActive(active: Boolean)
-        fun moveCursor(direction: Int)
+        /** Moves cursor one step; returns `false` when clamped at a document boundary. */
+        fun moveCursor(direction: Int): Boolean
         fun feedback()
         fun invalidate()
     }
@@ -29,6 +30,7 @@ internal class SpaceTrackpadController(
     private var active = false
     private var lastX = 0f
     private var accumulated = 0f
+    private var blockedDirection = 0
     private var longPress: Runnable? = null
 
     val isActive: Boolean get() = active
@@ -41,6 +43,7 @@ internal class SpaceTrackpadController(
         this.pointerId = pointerId
         lastX = x
         accumulated = 0f
+        blockedDirection = 0
         val runnable = Runnable {
             if (this.pointerId == pointerId) {
                 active = true
@@ -58,6 +61,14 @@ internal class SpaceTrackpadController(
         val dx = x - lastX
         lastX = x
         if (!active || !dx.isFinite()) return
+        if (blockedDirection != 0) {
+            if (dx * blockedDirection < 0f) {
+                blockedDirection = 0
+            } else {
+                accumulated = 0f
+                return
+            }
+        }
         accumulated += dx
         if (!accumulated.isFinite()) {
             accumulated = 0f
@@ -67,7 +78,11 @@ internal class SpaceTrackpadController(
         val threshold = if (rawStep.isFinite()) max(1f, rawStep) else 1f
         while (abs(accumulated) >= threshold) {
             val direction = if (accumulated > 0f) 1 else -1
-            host.moveCursor(direction)
+            if (!host.moveCursor(direction)) {
+                accumulated = 0f
+                blockedDirection = direction
+                break
+            }
             accumulated -= direction * threshold
         }
     }
@@ -79,6 +94,7 @@ internal class SpaceTrackpadController(
         pointerId = -1
         active = false
         accumulated = 0f
+        blockedDirection = 0
         if (wasActive && notifyDeactivated) host.setActive(false)
         host.invalidate()
     }

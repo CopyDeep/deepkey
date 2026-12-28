@@ -16,6 +16,7 @@ internal class T9ProvisionalEchoTracker {
         data class Backspace(val rawShrank: Boolean) : EditHint
         data object PinyinChange : EditHint
         data object Flush : EditHint
+        data object Expand : EditHint
         data object PrefixRemaining : EditHint
     }
 
@@ -68,6 +69,9 @@ internal class T9ProvisionalEchoTracker {
             }
             EditHint.PinyinChange, EditHint.Flush -> {
                 pendingEcho = ""
+                prevText ?: t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+            }
+            EditHint.Expand -> {
                 prevText ?: t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
             }
             EditHint.PrefixRemaining -> {

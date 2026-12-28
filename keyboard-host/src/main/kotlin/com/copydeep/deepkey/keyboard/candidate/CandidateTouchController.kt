@@ -34,6 +34,7 @@ internal interface CandidateHost {
     fun cancelCompetingGesturesForCandidatePanel()
     fun clearQuickTypeFadeArm()
     fun onCandidatePanelExpandedChanged(expanded: Boolean)
+    fun requestMoreCandidates() = Unit
     fun dispatchStripItemSelected(mode: StripMode, index: Int, text: String)
     fun invalidate()
 }
@@ -120,19 +121,25 @@ class CandidateTouchController internal constructor(private val host: CandidateH
         selectFirst: Boolean,
         changed: Boolean,
         keepPanelExpanded: Boolean = false,
+        preserveScroll: Boolean = false,
     ) {
         if (panel.expanded && changed) {
             if (keepPanelExpanded && host.suggestions.isNotEmpty()) {
-                stopScrollAnimations()
-                panel.refreshInPlaceForUpdatedItems()
+                if (!preserveScroll) stopScrollAnimations()
+                panel.refreshInPlaceForUpdatedItems(preserveScroll = preserveScroll)
             } else {
                 collapsePanel()
             }
         }
-        if (changed) {
+        if (changed && !preserveScroll) {
             stopScrollAnimations()
         }
-        if (strip.onItemsChanged(selectFirst = selectFirst, changed = changed)) {
+        if (strip.onItemsChanged(
+                selectFirst = selectFirst,
+                changed = changed,
+                preserveScroll = preserveScroll,
+            )
+        ) {
             host.invalidate()
         }
     }

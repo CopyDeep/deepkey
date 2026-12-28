@@ -3,8 +3,11 @@ package com.copydeep.deepkey.keyboard
 import android.content.res.Configuration
 import com.copydeep.deepkey.core.model.KeyboardPackId
 import com.copydeep.deepkey.core.model.PinyinTapHint
+import com.copydeep.deepkey.keyboard.candidate.StripMode
 import com.copydeep.deepkey.keyboard.kit.QwertyGridKit
 import com.copydeep.deepkey.keyboard.pack.HostPageBuildContext
+import com.copydeep.deepkey.keyboard.pack.PackLayoutFacet
+import com.copydeep.deepkey.keyboard.pack.PackSurfaceExtension
 import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 
@@ -14,11 +17,12 @@ import com.copydeep.deepkey.keyboard.style.KeyboardSettings
  */
 internal class KeyboardGeometryStore(
     private val view: KeyboardView,
+    initialSettings: KeyboardSettings = KeyboardSettings.Default,
 ) {
-    var settings: KeyboardSettings = KeyboardSettings.Default
+    var settings: KeyboardSettings = initialSettings.sanitized()
         private set
     private var testEnvironmentOverride: KeyboardEnvironment? = null
-    var environment: KeyboardEnvironment = KeyboardEnvironment.read(view.context)
+    var environment: KeyboardEnvironment = KeyboardEnvironment.read(view.context, settings = settings)
         private set
     var environmentDirty: Boolean = false
     /**
@@ -36,26 +40,31 @@ internal class KeyboardGeometryStore(
     var keyRects: List<KeyRect> = emptyList()
         private set
     private var cachedPackId: KeyboardPackId? = null
+    private var cachedExtension: PackSurfaceExtension? = null
+    private var extensionSynced: Boolean = false
+
+    private val layoutFacet: PackLayoutFacet?
+        get() = view.activeLayoutFacet
 
     val usesTopSuggestionBar: Boolean
         get() = view.activePack.usesTopSuggestionBar(environment)
 
     val isGridActive: Boolean
-        get() = !view.isFullPageActive && (view.activePackExtension?.isGridPageActive == true)
+        get() = !view.isFullPageActive && (layoutFacet?.isGridPageActive == true)
 
     val candidateStripTopPx: Float
-        get() = view.activePackExtension?.frameOverride?.candidateStripTopPx ?: 0f
+        get() = layoutFacet?.frameOverride?.candidateStripTopPx ?: 0f
 
     val candidateStripHeightPx: Float
-        get() = view.activePackExtension?.frameOverride?.candidateStripHeightPx
+        get() = layoutFacet?.frameOverride?.candidateStripHeightPx
             ?: metrics.suggestionBarHeightPx
 
     val candidatePanelRowHeightPx: Float
-        get() = view.activePackExtension?.frameOverride?.candidatePanelRowHeightPx
+        get() = layoutFacet?.frameOverride?.candidatePanelRowHeightPx
             ?: metrics.panel.rowHeightPx
 
     val candidatePanelBottomPx: Float
-        get() = view.activePackExtension?.frameOverride?.candidatePanelBottomPx
+        get() = layoutFacet?.frameOverride?.candidatePanelBottomPx
             ?: metrics.bottomAreaTopPx
 
     val moveSlopPx: Float
@@ -161,11 +170,10 @@ internal class KeyboardGeometryStore(
         environmentDirty = false
         val effectiveBarVisible = view.suggestionBarVisible &&
             view.activePack.usesTopSuggestionBar(nextEnvironment)
-        val extensionSynced = view.activePackExtension == null ||
-            view.activePackExtension?.frameOverride != null
+        val isExtensionSynced = isCurrentExtensionSynced()
         if (nextEnvironment == environment &&
             cachedPackId == view.activePackId &&
-            (view.isFullPageActive || (metrics.suggestionBarVisible == effectiveBarVisible && extensionSynced))
+            (view.isFullPageActive || (metrics.suggestionBarVisible == effectiveBarVisible && isExtensionSynced))
         ) {
             return
         }
@@ -184,13 +192,23 @@ internal class KeyboardGeometryStore(
         val effectiveBarVisible = view.suggestionBarVisible && usesTopSuggestionBar
         metrics = KeyboardMetrics.compute(environment, effectiveBarVisible)
         cachedPackId = view.activePackId
-        view.activePackExtension?.onMetricsChanged(
+        val extension = view.activePackExtension
+        extension?.onMetricsChanged(
             environment = environment,
             metrics = metrics,
             suggestionBarVisible = view.suggestionBarVisible,
             orientationChanged = orientationChanged,
         )
+        cachedExtension = extension
+        extensionSynced = true
         view.candidateLayouts.invalidate()
+        if (view.stripMode == StripMode.QUICKTYPE) {
+            view.candidateLayouts.prepareQuickType(
+                metrics = metrics,
+                suggestions = view.suggestions,
+                previousSuggestions = view.quickTypeFade.previousSuggestions,
+            )
+        }
         view.candidates.onMetricsChanged()
         view.fullPageHost.onMetricsChanged(metrics)
         if (rebuildKeys) rebuildKeys()
@@ -198,6 +216,14 @@ internal class KeyboardGeometryStore(
 
     fun markPackSynced() {
         cachedPackId = view.activePackId
+        val extension = view.activePackExtension
+        cachedExtension = extension
+        extensionSynced = extension == null
+    }
+
+    private fun isCurrentExtensionSynced(): Boolean {
+        val extension = view.activePackExtension
+        return extension == null || (extensionSynced && cachedExtension === extension)
     }
 
     fun rebuildKeys() {
@@ -212,7 +238,7 @@ internal class KeyboardGeometryStore(
             ),
             extension = view.activePackExtension,
         )
-        view.activePackExtension?.syncAuxiliaryLayouts()
+        view.activeAuxiliaryFacet?.syncAuxiliaryLayouts()
     }
 
     fun matchesCachedEnvironment(
@@ -225,9 +251,7 @@ internal class KeyboardGeometryStore(
         if (cachedPackId != view.activePackId) return false
         val effectiveBarVisible = view.suggestionBarVisible && usesTopSuggestionBar
         if (!view.isFullPageActive && metrics.suggestionBarVisible != effectiveBarVisible) return false
-        if (!view.isFullPageActive && view.activePackExtension != null &&
-            view.activePackExtension?.frameOverride == null
-        ) {
+        if (!view.isFullPageActive && !isCurrentExtensionSynced()) {
             return false
         }
         if (testEnvironmentOverride != null) return true
@@ -256,7 +280,7 @@ internal class KeyboardGeometryStore(
 
     fun measuredHeightPx(): Int = when {
         view.isFullPageActive -> metrics.fullPage.totalHeightPx
-        else -> view.activePackExtension?.frameOverride?.totalHeightPx ?: metrics.totalHeightPx
+        else -> layoutFacet?.frameOverride?.totalHeightPx ?: metrics.totalHeightPx
     }
 
     /**
@@ -266,8 +290,9 @@ internal class KeyboardGeometryStore(
      * never snap to surrounding keys.
      */
     fun findKey(x: Float, y: Float): KeyRect? {
-        if (view.activePackExtension?.excludesKeyHitTest(x, y) == true) return null
-        val frame = view.activePackExtension?.frameOverride
+        val facet = layoutFacet
+        if (facet?.excludesKeyHitTest(x, y) == true) return null
+        val frame = facet?.frameOverride
         val contentLeft = frame?.keyContentLeftPx ?: metrics.contentLeftPx
         val contentRight = contentLeft + (frame?.keyContentWidthPx ?: metrics.contentWidthPx)
         val keyAreaTop = frame?.keyAreaTopPx ?: metrics.keyAreaTopPx

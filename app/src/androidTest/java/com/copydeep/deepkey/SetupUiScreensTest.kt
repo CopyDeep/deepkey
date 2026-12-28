@@ -541,7 +541,7 @@ class SetupUiScreensTest {
         store: KeyboardSettingsStore,
         snapshot: com.copydeep.deepkey.keyboard.style.KeyboardSettings,
     ) {
-        store.saveChineseLayout(snapshot.chineseLayout)
+        store.saveChineseLayouts(snapshot.chineseLayouts)
         snapshot.portraitKeyHeightScale?.let(store::savePortraitKeyHeightScale)
             ?: store.resetPortraitKeyHeightScale()
         snapshot.portraitBottomAreaPt?.let(store::savePortraitBottomAreaPt)

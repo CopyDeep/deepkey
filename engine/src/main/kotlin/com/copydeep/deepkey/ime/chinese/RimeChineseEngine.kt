@@ -84,6 +84,11 @@ class RimeChineseEngine constructor(
     private var mixedEnglishEnabled: Boolean = initialMixedEnglish
 
     @Volatile
+    private var desiredSchemaId: String = initialSchema.resolveSchemaId(initialFuzzyPinyin)
+    // Guarded by scheduler's nativeLock.
+    private var appliedSchemaId: String = desiredSchemaId
+
+    @Volatile
     private var fallbackEnglishLexicon: Lexicon? = initialFallbackEnglishLexicon
     private var qwertyBuffer = ""
     private val qwertyTapHints = ArrayList<PinyinTapHint>()
@@ -91,6 +96,10 @@ class RimeChineseEngine constructor(
     private var state: ComposingState? = null
     private var resolvedCandidates: List<ResolvedCandidate> = emptyList()
     private var learningEnabled = true
+    private var currentQueryLimit: Int = 0
+    private var currentQueryHasMore: Boolean = false
+    private var currentQueryReusedSession: Boolean = false
+    private var expansionRequestedForSeq: Long = -1L
 
     override val schema: ChineseSchema
         get() = activeSchema
@@ -159,16 +168,35 @@ class RimeChineseEngine constructor(
     }
 
     private fun selectCompiledSchema(schemaId: String): Boolean {
-        scheduler.nextEpochSeq()
+        val prevDesired = desiredSchemaId
+        val seq = scheduler.nextEpochSeq()
         clearLocalState()
-        return scheduler.withNativeLock {
-            if (scheduler.isClosing) return@withNativeLock false
-            scheduler.invalidateNativeCacheLocked()
-            bridge.clear(session)
-            if (!bridge.selectSchema(session, schemaId)) return@withNativeLock false
-            bridge.setOption(session, "ascii_mode", false)
-            true
+        desiredSchemaId = schemaId
+        if (scheduler.isAsync) {
+            val scheduled = scheduler.scheduleNativeWork(seq) {
+                ensureSchemaAppliedLocked()
+            }
+            if (scheduled) return true
         }
+        val ok = scheduler.withNativeLock {
+            if (scheduler.isClosing) return@withNativeLock false
+            ensureSchemaAppliedLocked()
+        }
+        if (!ok) {
+            desiredSchemaId = prevDesired
+        }
+        return ok
+    }
+
+    private fun ensureSchemaAppliedLocked(): Boolean {
+        val target = desiredSchemaId
+        if (appliedSchemaId == target) return true
+        scheduler.invalidateNativeCacheLocked()
+        bridge.clear(session)
+        if (!bridge.selectSchema(session, target)) return false
+        bridge.setOption(session, "ascii_mode", false)
+        appliedSchemaId = target
+        return true
     }
 
     override fun setLearningEnabled(enabled: Boolean) {
@@ -183,6 +211,7 @@ class RimeChineseEngine constructor(
             lexicon != null &&
             !lexicon.isEmpty &&
             !scheduler.isClosing &&
+            !scheduler.deferredQueryPending &&
             !isT9 &&
             mixedEnglishEnabled &&
             state != null &&
@@ -267,10 +296,53 @@ class RimeChineseEngine constructor(
         return refreshAfterEdit(T9ProvisionalEchoTracker.EditHint.PinyinChange)
     }
 
-    override fun select(index: Int): CandidateSelection? =
-        selectInternal(index, allowAsyncRemaining = scheduler.isAsync)
+    override fun expandCandidates(): ComposingState? {
+        if (scheduler.isClosing || scheduler.deferredQueryPending || state == null) return state
+        val query = currentQuery()
+        if (query.isEmpty()) return state
+        val inFlight = scheduler.needsSyncBarrier()
+        if (!inFlight && (!currentQueryHasMore || currentQueryLimit >= RimeCandidatePipeline.MENU_LIMIT)) {
+            return state
+        }
+        val activeSeq = scheduler.currentQuerySeq
+        if (expansionRequestedForSeq == activeSeq) return state
+        val reuseSession = if (inFlight) {
+            scheduler.pendingReuseSession
+        } else {
+            currentQueryReusedSession
+        }
+        val next = if (scheduler.isAsync) {
+            refreshAsync(
+                reuseSession = reuseSession,
+                hint = T9ProvisionalEchoTracker.EditHint.Expand,
+                bumpResetEpoch = false,
+                menuLimit = RimeCandidatePipeline.MENU_LIMIT,
+                allowSameQuerySkipSetInput = !inFlight,
+            )
+        } else {
+            refreshSync(
+                reuseSession = reuseSession,
+                bumpResetEpoch = false,
+                menuLimit = RimeCandidatePipeline.MENU_LIMIT,
+                allowSameQuerySkipSetInput = !inFlight,
+            )
+        }
+        expansionRequestedForSeq = scheduler.currentQuerySeq
+        return next
+    }
 
-    private fun selectInternal(index: Int, allowAsyncRemaining: Boolean): CandidateSelection? {
+    override fun select(index: Int): CandidateSelection? =
+        selectInternal(
+            index = index,
+            allowAsyncRemaining = scheduler.isAsync,
+            menuLimit = defaultTypingMenuLimit(),
+        )
+
+    private fun selectInternal(
+        index: Int,
+        allowAsyncRemaining: Boolean,
+        menuLimit: Int,
+    ): CandidateSelection? {
         if (scheduler.isClosing) return null
         val query = currentQuery()
         if (query.isEmpty()) return null
@@ -282,6 +354,45 @@ class RimeChineseEngine constructor(
         val fuzzyEnabled = fuzzyPinyinEnabled
         val mixedEnabled = mixedEnglishEnabled
         val fallbackLexicon = fallbackEnglishLexicon
+        val effectiveMenuLimit = if (index >= menuLimit) {
+            RimeCandidatePipeline.MENU_LIMIT
+        } else {
+            menuLimit
+        }
+
+        // Pre-compute strategy outside nativeLock whenever a cache reuse cannot happen
+        // (deferredQueryPending is true) or after a fast lock probe misses the cache.
+        var precomputedStrategy: RimeCandidatePipeline.QueryStrategy? =
+            if (needsSync && scheduler.deferredQueryPending) {
+                pipeline.resolveStrategy(
+                    query = query,
+                    t9 = isT9,
+                    tapHints = hintsSnapshot,
+                    correctionEnabled = correctionEnabled,
+                    fuzzyEnabled = fuzzyEnabled,
+                    mixedEnglishEnabled = mixedEnabled,
+                    fallbackEnglishLexicon = fallbackLexicon,
+                )
+            } else {
+                null
+            }
+        if (needsSync && precomputedStrategy == null) {
+            val hitCached = scheduler.withNativeLock {
+                if (scheduler.isClosing) return null
+                scheduler.tryReuseCompletedLocked(targetSeq) != null
+            }
+            if (!hitCached) {
+                precomputedStrategy = pipeline.resolveStrategy(
+                    query = query,
+                    t9 = isT9,
+                    tapHints = hintsSnapshot,
+                    correctionEnabled = correctionEnabled,
+                    fuzzyEnabled = fuzzyEnabled,
+                    mixedEnglishEnabled = mixedEnabled,
+                    fallbackEnglishLexicon = fallbackLexicon,
+                )
+            }
+        }
 
         var chosen: ResolvedCandidate? = null
         var syncResult: RimeCandidatePipeline.QueryResult? = null
@@ -290,14 +401,18 @@ class RimeChineseEngine constructor(
 
         scheduler.withNativeLock {
             if (scheduler.isClosing) return null
+            if (!ensureSchemaAppliedLocked()) {
+                earlyFail = true
+                return@withNativeLock
+            }
             if (needsSync) {
                 val cached = scheduler.tryReuseCompletedLocked(targetSeq)
-                if (cached != null) {
+                if (cached != null && (index < cached.candidates.size || !cached.hasMoreCandidates)) {
                     syncResult = cached
                     syncSeq = targetSeq
                 } else {
                     syncSeq = scheduler.nextSeq()
-                    val strategy = pipeline.resolveStrategy(
+                    val strategy = precomputedStrategy ?: pipeline.resolveStrategy(
                         query = query,
                         t9 = isT9,
                         tapHints = hintsSnapshot,
@@ -314,6 +429,7 @@ class RimeChineseEngine constructor(
                         reuseSession = reuseSession,
                         strategy = strategy,
                         onSessionQueryUpdated = { scheduler.nativeSessionQuery = it },
+                        menuLimit = effectiveMenuLimit,
                     )
                     scheduler.recordCompletedLocked(syncSeq, executed)
                     syncResult = executed
@@ -331,7 +447,6 @@ class RimeChineseEngine constructor(
                     is CandidateSource.RimeRaw -> {
                         if (scheduler.nativeSessionQuery != query) {
                             pipeline.prepareSelectionMenuLocked(session, bridge, query, source.originalIndex)
-                            scheduler.nativeSessionQuery = query
                         }
                         scheduler.invalidateNativeCacheLocked()
                         if (bridge.select(session, source.originalIndex) == null) {
@@ -347,7 +462,6 @@ class RimeChineseEngine constructor(
                                 source.shadowQuery,
                                 source.originalIndex,
                             )
-                            scheduler.nativeSessionQuery = source.shadowQuery
                         }
                         scheduler.invalidateNativeCacheLocked()
                         if (bridge.select(session, source.originalIndex) == null) {
@@ -374,6 +488,7 @@ class RimeChineseEngine constructor(
         syncResult?.let { applyExactQueryResult(syncSeq, it) }
         scheduler.deferredQueryPending = false
         scheduler.pendingReuseSession = false
+        expansionRequestedForSeq = -1L
 
         val consumed = if (item.consumedRawLength <= 0) {
             query.length
@@ -403,9 +518,14 @@ class RimeChineseEngine constructor(
                 reuseSession = canReuseSession,
                 hint = T9ProvisionalEchoTracker.EditHint.PrefixRemaining,
                 bumpResetEpoch = true,
+                menuLimit = menuLimit,
             )
         } else {
-            refreshSync(reuseSession = canReuseSession, bumpResetEpoch = true)
+            refreshSync(
+                reuseSession = canReuseSession,
+                bumpResetEpoch = true,
+                menuLimit = menuLimit,
+            )
         }
         return CandidateSelection(item.text, next)
     }
@@ -415,7 +535,11 @@ class RimeChineseEngine constructor(
         val out = StringBuilder()
         var guard = 0
         while (guard++ < MAX_COMMIT_STEPS) {
-            val selection = selectInternal(0, allowAsyncRemaining = false) ?: break
+            val selection = selectInternal(
+                index = 0,
+                allowAsyncRemaining = false,
+                menuLimit = RimeCandidatePipeline.COMMIT_MENU_LIMIT,
+            ) ?: break
             out.append(selection.committed)
             val remainingState = selection.state
             if (remainingState == null || remainingState.text.isEmpty()) {
@@ -472,17 +596,37 @@ class RimeChineseEngine constructor(
 
     private fun currentQuery(): String = if (isT9) t9Buffer.rimeInput else qwertyBuffer
 
-    private fun refreshAfterEdit(hint: T9ProvisionalEchoTracker.EditHint): ComposingState? =
+    private fun defaultTypingMenuLimit(): Int =
         if (scheduler.isAsync) {
-            refreshAsync(reuseSession = false, hint = hint, bumpResetEpoch = false)
+            RimeCandidatePipeline.INITIAL_MENU_LIMIT
         } else {
-            refreshSync(reuseSession = false, bumpResetEpoch = false)
+            RimeCandidatePipeline.MENU_LIMIT
         }
+
+    private fun refreshAfterEdit(hint: T9ProvisionalEchoTracker.EditHint): ComposingState? {
+        expansionRequestedForSeq = -1L
+        return if (scheduler.isAsync) {
+            refreshAsync(
+                reuseSession = false,
+                hint = hint,
+                bumpResetEpoch = false,
+                menuLimit = RimeCandidatePipeline.INITIAL_MENU_LIMIT,
+            )
+        } else {
+            refreshSync(
+                reuseSession = false,
+                bumpResetEpoch = false,
+                menuLimit = RimeCandidatePipeline.MENU_LIMIT,
+            )
+        }
+    }
 
     private fun refreshAsync(
         reuseSession: Boolean,
         hint: T9ProvisionalEchoTracker.EditHint,
         bumpResetEpoch: Boolean,
+        menuLimit: Int = RimeCandidatePipeline.INITIAL_MENU_LIMIT,
+        allowSameQuerySkipSetInput: Boolean = false,
     ): ComposingState? {
         if (scheduler.isClosing) return null
         val query = currentQuery()
@@ -497,6 +641,7 @@ class RimeChineseEngine constructor(
         val provisional = buildProvisionalState(previous, hint)
         state = provisional
         scheduler.pendingReuseSession = reuseSession
+        currentQueryReusedSession = reuseSession
 
         val t9 = isT9
         val hintsSnapshot = if (reuseSession) emptyList() else snapshotTapHints()
@@ -518,21 +663,32 @@ class RimeChineseEngine constructor(
                 )
             },
             runLocked = { strategy ->
+                if (!ensureSchemaAppliedLocked()) return@enqueueAsyncQuery null
+                val effectiveReuse = reuseSession ||
+                    (allowSameQuerySkipSetInput && scheduler.nativeSessionQuery == query)
                 pipeline.executeQueryLocked(
                     session = session,
                     bridge = bridge,
                     query = query,
                     t9 = t9,
-                    reuseSession = reuseSession,
+                    reuseSession = effectiveReuse,
                     strategy = strategy,
                     onSessionQueryUpdated = { scheduler.nativeSessionQuery = it },
+                    menuLimit = menuLimit,
                 )
             },
             deliverOnMain = { result ->
                 deliverAsyncResult(seq, query, result)
             },
         )
-        if (!queued) return refreshSync(reuseSession, bumpResetEpoch)
+        if (!queued) {
+            return refreshSync(
+                reuseSession = reuseSession,
+                bumpResetEpoch = bumpResetEpoch,
+                menuLimit = menuLimit,
+                allowSameQuerySkipSetInput = allowSameQuerySkipSetInput,
+            )
+        }
         return provisional
     }
 
@@ -541,8 +697,13 @@ class RimeChineseEngine constructor(
         hint: T9ProvisionalEchoTracker.EditHint,
     ): ComposingState {
         val keptCandidates = previous?.candidates.orEmpty()
+        val keptHasMore = previous?.hasMoreCandidates ?: false
         if (!isT9) {
-            return ComposingState(qwertyBuffer, keptCandidates)
+            return ComposingState(
+                text = qwertyBuffer,
+                candidates = keptCandidates,
+                hasMoreCandidates = keptHasMore,
+            )
         }
         val displayText = t9Echo.buildProvisionalText(
             previousText = previous?.text,
@@ -557,6 +718,7 @@ class RimeChineseEngine constructor(
             selectedPinyinIndex = t9Buffer.selectedPinyinIndex,
             rawBuffer = t9Buffer.rawInput,
             lockedPinyin = t9Buffer.lockedPinyinSpec,
+            hasMoreCandidates = keptHasMore,
         )
     }
 
@@ -580,7 +742,12 @@ class RimeChineseEngine constructor(
         onAsyncStateUpdated?.invoke(next)
     }
 
-    private fun refreshSync(reuseSession: Boolean, bumpResetEpoch: Boolean): ComposingState? {
+    private fun refreshSync(
+        reuseSession: Boolean,
+        bumpResetEpoch: Boolean,
+        menuLimit: Int = defaultTypingMenuLimit(),
+        allowSameQuerySkipSetInput: Boolean = false,
+    ): ComposingState? {
         if (scheduler.isClosing) return null
         val query = currentQuery()
         val seq = scheduler.nextSeq(bumpResetEpoch = bumpResetEpoch)
@@ -594,6 +761,7 @@ class RimeChineseEngine constructor(
             }
             return null
         }
+        currentQueryReusedSession = reuseSession
         val strategy = pipeline.resolveStrategy(
             query = query,
             t9 = isT9,
@@ -604,15 +772,18 @@ class RimeChineseEngine constructor(
             fallbackEnglishLexicon = fallbackEnglishLexicon,
         )
         val result = scheduler.withNativeLock {
-            if (scheduler.isClosing) return@withNativeLock null
+            if (scheduler.isClosing || !ensureSchemaAppliedLocked()) return@withNativeLock null
+            val effectiveReuse = reuseSession ||
+                (allowSameQuerySkipSetInput && scheduler.nativeSessionQuery == query)
             val executed = pipeline.executeQueryLocked(
                 session = session,
                 bridge = bridge,
                 query = query,
                 t9 = isT9,
-                reuseSession = reuseSession,
+                reuseSession = effectiveReuse,
                 strategy = strategy,
                 onSessionQueryUpdated = { scheduler.nativeSessionQuery = it },
+                menuLimit = menuLimit,
             )
             scheduler.recordCompletedLocked(seq, executed)
             executed
@@ -632,6 +803,8 @@ class RimeChineseEngine constructor(
         result: RimeCandidatePipeline.QueryResult,
     ): ComposingState {
         resolvedCandidates = result.candidates
+        currentQueryLimit = result.menuLimit
+        currentQueryHasMore = result.hasMoreCandidates
         scheduler.markExactApplied(seq)
         t9Echo.clear()
         val next = buildComposingState(result)
@@ -648,9 +821,14 @@ class RimeChineseEngine constructor(
                 selectedPinyinIndex = t9Buffer.selectedPinyinIndex,
                 rawBuffer = t9Buffer.rawInput,
                 lockedPinyin = t9Buffer.lockedPinyinSpec,
+                hasMoreCandidates = result.hasMoreCandidates,
             )
         } else {
-            ComposingState(qwertyBuffer, result.texts)
+            ComposingState(
+                text = qwertyBuffer,
+                candidates = result.texts,
+                hasMoreCandidates = result.hasMoreCandidates,
+            )
         }
 
     private fun clearLocalState() {
@@ -659,13 +837,17 @@ class RimeChineseEngine constructor(
         t9Buffer.clear()
         state = null
         resolvedCandidates = emptyList()
+        currentQueryLimit = 0
+        currentQueryHasMore = false
+        currentQueryReusedSession = false
+        expansionRequestedForSeq = -1L
         scheduler.clearMainThreadTracking()
         t9Echo.clear()
     }
 
     companion object {
         private const val TAG = "RimeChineseEngine"
-        private const val MAX_COMMIT_STEPS = 16
+        private const val MAX_COMMIT_STEPS = ChineseEngine.MAX_BUFFER
 
         internal fun isEnglishCandidate(text: String): Boolean =
             RimeCandidatePipeline.isEnglishCandidate(text)
@@ -686,10 +868,6 @@ class RimeChineseEngine constructor(
             onReady: (RimeChineseEngine) -> Unit,
             onError: (RimeAssets.Error) -> Unit,
         ) {
-            if (!RimeNative.available) {
-                onError(RimeAssets.Error.UNSUPPORTED)
-                return
-            }
             val app = context.applicationContext
             RimeAssets.ensure(
                 app,
