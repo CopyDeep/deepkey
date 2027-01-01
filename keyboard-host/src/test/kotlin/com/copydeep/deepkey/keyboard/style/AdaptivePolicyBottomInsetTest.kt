@@ -81,6 +81,83 @@ class AdaptivePolicyBottomInsetTest {
         )
         assertEquals(154, buttonSolved.bottomExtensionPx)
         assertEquals(buttonSolved.defaultBottomAreaPx, buttonSolved.bottomAreaHeightPx, 0.001f)
+        assertEquals("tall 20:9 phone must keep capFactor=1.0 under 3-button nav", 1f, buttonSolved.capFactor, 0.001f)
+    }
+
+    @Test
+    fun portraitHeightCapIncludesButtonNavExtensionAndOversizedGestureInset() {
+        // Short 16:9 high-DPI screen with 3-button navigation bar (48dp @3.5x = 168px).
+        val button16x9 = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1080,
+            density = 3.5f,
+            displayWidthPx = 1080,
+            displayHeightPx = 1920,
+            isButtonNavigation = true,
+            navigationBarBottomInsetPx = 168,
+        )
+        val metrics16x9 = com.copydeep.deepkey.keyboard.KeyboardMetrics.compute(
+            environment = button16x9,
+            suggestionBarVisible = true,
+        )
+        assertEquals(168, metrics16x9.bottomExtensionPx)
+        assertTrue(
+            "16:9 3-button portrait total height ${metrics16x9.totalHeightPx} must stay within 38% cap",
+            metrics16x9.totalHeightPx <= 1920f * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f,
+        )
+        assertTrue(metrics16x9.heightCapFactor < 1f)
+
+        // Compact 1080x1600 screen with 3-button navigation bar (144px).
+        val compactButton = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1080,
+            density = 3.0f,
+            displayWidthPx = 1080,
+            displayHeightPx = 1600,
+            isButtonNavigation = true,
+            navigationBarBottomInsetPx = 144,
+        )
+        val metricsCompact = com.copydeep.deepkey.keyboard.KeyboardMetrics.compute(
+            environment = compactButton,
+            suggestionBarVisible = true,
+        )
+        assertTrue(
+            "compact 3-button portrait total height ${metricsCompact.totalHeightPx} must stay within 38% cap",
+            metricsCompact.totalHeightPx <= 1600f * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f,
+        )
+
+        // Gesture navigation with an oversized bottom inset on a short screen stays within 38% cap.
+        val oversizedGesture = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1080,
+            density = 3.0f,
+            displayWidthPx = 1080,
+            displayHeightPx = 1600,
+            isButtonNavigation = false,
+            navigationBarBottomInsetPx = 180,
+        )
+        val metricsGesture = com.copydeep.deepkey.keyboard.KeyboardMetrics.compute(
+            environment = oversizedGesture,
+            suggestionBarVisible = true,
+        )
+        assertEquals(0, metricsGesture.bottomExtensionPx)
+        assertTrue(
+            "oversized gesture inset total height ${metricsGesture.totalHeightPx} must stay within 38% cap",
+            metricsGesture.totalHeightPx <= 1600f * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f,
+        )
+
+        // Tall 20:9 flagship phone with 3-button navigation (168px) must NOT be over-compressed.
+        val flagshipButton = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1272,
+            density = 3.5f,
+            displayWidthPx = 1272,
+            displayHeightPx = 2800,
+            isButtonNavigation = true,
+            navigationBarBottomInsetPx = 168,
+        )
+        val metricsFlagship = com.copydeep.deepkey.keyboard.KeyboardMetrics.compute(
+            environment = flagshipButton,
+            suggestionBarVisible = true,
+        )
+        assertEquals(1f, metricsFlagship.heightCapFactor, 0.001f)
+        assertTrue(metricsFlagship.totalHeightPx <= 2800f * AdaptivePolicy.MAX_PORTRAIT_KEYBOARD_HEIGHT_RATIO + 1f)
     }
 
     @Test

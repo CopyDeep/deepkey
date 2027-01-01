@@ -41,7 +41,6 @@ internal class ImeEventRouter(
         fun commitDirect(text: String)
         fun invalidateKaomojiRequest()
         fun exitKaomojiTransient()
-        fun resetLearning()
         fun refreshSuggestions()
     }
 
@@ -98,7 +97,6 @@ internal class ImeEventRouter(
         exitKaomoji: Boolean = true,
         confirmAuxiliary: Boolean = true,
         chineseCommit: ChineseCommit = ChineseCommit.NONE,
-        resetLearning: Boolean = false,
     ) {
         val driver = host.activeDriver()
         if (exitKaomoji) {
@@ -112,9 +110,6 @@ internal class ImeEventRouter(
         if (confirmAuxiliary) {
             driver.onConfirmAuxiliaryTransient()
         }
-        if (resetLearning) {
-            host.resetLearning()
-        }
     }
 
     fun onClipboardCapsulePaste(text: String) {
@@ -122,7 +117,6 @@ internal class ImeEventRouter(
         host.hideCapsule()
         finishTransientInput(
             chineseCommit = ChineseCommit.PENDING_CANDIDATE,
-            resetLearning = true,
         )
         host.commitDirect(text)
         host.refreshSuggestions()

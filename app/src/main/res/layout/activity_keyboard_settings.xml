@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/subpage_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -27,14 +26,11 @@
             android:paddingEnd="16dp"
             android:paddingBottom="32dp">
 
-            <TextView
-                style="@style/IosIntroCard"
-                android:text="@string/keyboard_settings_intro" />
-
-            <!-- Section 1: Keyboard feedback -->
+            <!-- Section 1: Interaction & Feedback -->
             <TextView
                 style="@style/IosSectionHeader"
-                android:text="@string/settings_section_feedback" />
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_section_interaction" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -54,16 +50,10 @@
                         style="@style/IosNavRowTitle"
                         android:text="@string/setting_key_sound_title" />
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/setting_key_sound_check"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:importantForAccessibility="no"
-                        android:text="✓"
-                        android:textColor="@color/ios_accent"
-                        android:textSize="16sp"
-                        tools:ignore="HardcodedText" />
+                        style="@style/IosToggleIndicator"
+                        android:src="@drawable/ic_ios_toggle_off" />
                 </LinearLayout>
 
                 <View style="@style/IosDivider" />
@@ -71,7 +61,7 @@
                 <LinearLayout
                     android:id="@+id/setting_haptic_feedback_row"
                     style="@style/IosNavRow"
-                    android:background="@drawable/bg_ios_card_bottom_ripple"
+                    android:background="@drawable/bg_ios_card_middle_ripple"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp">
 
@@ -80,34 +70,18 @@
                         style="@style/IosNavRowTitle"
                         android:text="@string/setting_haptic_feedback_title" />
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/setting_haptic_feedback_check"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:importantForAccessibility="no"
-                        android:text="✓"
-                        android:textColor="@color/ios_accent"
-                        android:textSize="16sp"
-                        tools:ignore="HardcodedText" />
+                        style="@style/IosToggleIndicator"
+                        android:src="@drawable/ic_ios_toggle_off" />
                 </LinearLayout>
-            </LinearLayout>
 
-            <!-- Section 2: Features -->
-            <TextView
-                style="@style/IosSectionHeader"
-                android:text="@string/settings_section_features" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_ios_card"
-                android:orientation="vertical">
+                <View style="@style/IosDivider" />
 
                 <LinearLayout
                     android:id="@+id/setting_quick_paste_row"
                     style="@style/IosNavRow"
-                    android:background="@drawable/bg_ios_card_top_ripple"
+                    android:background="@drawable/bg_ios_card_bottom_ripple"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp">
 
@@ -117,7 +91,7 @@
                         android:layout_weight="1"
                         android:orientation="vertical"
                         android:paddingStart="0dp"
-                        android:paddingEnd="10dp">
+                        android:paddingEnd="12dp">
 
                         <TextView
                             android:id="@+id/setting_quick_paste_title"
@@ -136,24 +110,28 @@
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/setting_quick_paste_check"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:importantForAccessibility="no"
-                        android:text="✓"
-                        android:textColor="@color/ios_accent"
-                        android:textSize="16sp"
-                        tools:ignore="HardcodedText" />
+                        style="@style/IosToggleIndicator"
+                        android:src="@drawable/ic_ios_toggle_off" />
                 </LinearLayout>
+            </LinearLayout>
 
-                <View style="@style/IosDivider" />
+            <!-- Section 2: Pinyin & Input -->
+            <TextView
+                style="@style/IosSectionHeader"
+                android:text="@string/settings_section_pinyin" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_ios_card"
+                android:orientation="vertical">
 
                 <LinearLayout
                     android:id="@+id/setting_fuzzy_pinyin_row"
                     style="@style/IosNavRow"
-                    android:background="@drawable/bg_ios_card_middle_ripple"
+                    android:background="@drawable/bg_ios_card_top_ripple"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp">
 
@@ -163,7 +141,7 @@
                         android:layout_weight="1"
                         android:orientation="vertical"
                         android:paddingStart="0dp"
-                        android:paddingEnd="10dp">
+                        android:paddingEnd="12dp">
 
                         <TextView
                             android:id="@+id/setting_fuzzy_pinyin_title"
@@ -182,16 +160,10 @@
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/setting_fuzzy_pinyin_check"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:importantForAccessibility="no"
-                        android:text="✓"
-                        android:textColor="@color/ios_accent"
-                        android:textSize="16sp"
-                        tools:ignore="HardcodedText" />
+                        style="@style/IosToggleIndicator"
+                        android:src="@drawable/ic_ios_toggle_off" />
                 </LinearLayout>
 
                 <View style="@style/IosDivider" />
@@ -209,7 +181,7 @@
                         android:layout_weight="1"
                         android:orientation="vertical"
                         android:paddingStart="0dp"
-                        android:paddingEnd="10dp">
+                        android:paddingEnd="12dp">
 
                         <TextView
                             android:id="@+id/setting_pinyin_correction_title"
@@ -228,16 +200,10 @@
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/setting_pinyin_correction_check"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:importantForAccessibility="no"
-                        android:text="✓"
-                        android:textColor="@color/ios_accent"
-                        android:textSize="16sp"
-                        tools:ignore="HardcodedText" />
+                        style="@style/IosToggleIndicator"
+                        android:src="@drawable/ic_ios_toggle_off" />
                 </LinearLayout>
 
                 <View style="@style/IosDivider" />
@@ -255,7 +221,7 @@
                         android:layout_weight="1"
                         android:orientation="vertical"
                         android:paddingStart="0dp"
-                        android:paddingEnd="10dp">
+                        android:paddingEnd="12dp">
 
                         <TextView
                             android:id="@+id/setting_mixed_english_title"
@@ -274,23 +240,38 @@
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <TextView
+                    <ImageView
                         android:id="@+id/setting_mixed_english_check"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:importantForAccessibility="no"
-                        android:text="✓"
-                        android:textColor="@color/ios_accent"
-                        android:textSize="16sp"
-                        tools:ignore="HardcodedText" />
+                        style="@style/IosToggleIndicator"
+                        android:src="@drawable/ic_ios_toggle_off" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Section 3: Layout -->
+            <!-- Custom phrases navigation card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_ios_card"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/setting_custom_phrases_row"
+                    style="@style/IosNavRow"
+                    android:background="@drawable/bg_ios_card_single_ripple">
+
+                    <TextView
+                        style="@style/IosNavRowTitle"
+                        android:text="@string/custom_phrases_title" />
+
+                    <TextView style="@style/IosNavChevron" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Section 3: Appearance (Size, Spacing & Font Size) -->
             <TextView
                 style="@style/IosSectionHeader"
-                android:text="@string/settings_section_layout" />
+                android:text="@string/settings_section_appearance" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -348,29 +329,9 @@
 
                     <LinearLayout style="@style/IosSliderHeader">
 
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical"
-                            android:paddingStart="0dp"
-                            android:paddingEnd="8dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/bottom_spacing_title"
-                                android:textColor="@color/ios_text_primary"
-                                android:textSize="15sp" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="@string/bottom_spacing_portrait_sub"
-                                android:textColor="@color/ios_text_tertiary"
-                                android:textSize="12sp" />
-                        </LinearLayout>
+                        <TextView
+                            style="@style/IosSliderTitle"
+                            android:text="@string/portrait_bottom_spacing_title" />
 
                         <TextView
                             android:id="@+id/bottom_spacing_value"
@@ -394,29 +355,9 @@
 
                     <LinearLayout style="@style/IosSliderHeader">
 
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical"
-                            android:paddingStart="0dp"
-                            android:paddingEnd="8dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/bottom_spacing_title"
-                                android:textColor="@color/ios_text_primary"
-                                android:textSize="15sp" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="@string/bottom_spacing_landscape_sub"
-                                android:textColor="@color/ios_text_tertiary"
-                                android:textSize="12sp" />
-                        </LinearLayout>
+                        <TextView
+                            style="@style/IosSliderTitle"
+                            android:text="@string/landscape_bottom_spacing_title" />
 
                         <TextView
                             android:id="@+id/landscape_bottom_spacing_value"
@@ -433,18 +374,8 @@
                         android:layout_marginTop="4dp"
                         android:max="22" />
                 </LinearLayout>
-            </LinearLayout>
 
-            <!-- Section 4: Typography -->
-            <TextView
-                style="@style/IosSectionHeader"
-                android:text="@string/settings_section_typography" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_ios_card"
-                android:orientation="vertical">
+                <View style="@style/IosDivider" />
 
                 <LinearLayout style="@style/IosSliderBlock">
 
@@ -507,6 +438,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:orientation="vertical"
+                            android:paddingStart="0dp"
                             android:paddingEnd="8dp">
 
                             <TextView
@@ -540,32 +472,6 @@
                         android:layout_marginTop="4dp"
                         android:max="8" />
                 </LinearLayout>
-            </LinearLayout>
-
-            <!-- Reset keyboard settings -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:background="@drawable/bg_ios_card"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/settings_reset_all_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_ios_card_single_ripple"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:paddingStart="16dp"
-                    android:paddingTop="14dp"
-                    android:paddingEnd="16dp"
-                    android:paddingBottom="14dp"
-                    android:text="@string/settings_reset_all"
-                    android:textColor="@color/text_ios_destructive"
-                    android:textSize="15sp" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

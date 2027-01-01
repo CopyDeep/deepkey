@@ -33,8 +33,7 @@ class EnInputDriverTest {
     private class FakeHistory : UserHistory {
         val recordedWords = mutableListOf<String>()
         override fun wordCount(word: String): Int = 0
-        override fun bigramCount(previousWord: String, word: String): Int = 0
-        override fun record(previousWord: String?, word: String) {
+        override fun record(word: String) {
             recordedWords += word
         }
     }

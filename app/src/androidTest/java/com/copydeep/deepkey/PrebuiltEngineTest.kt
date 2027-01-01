@@ -709,10 +709,10 @@ class PrebuiltEngineTest {
             )
             val afterPrefix = engine.select(0)
             assertNotNull(afterPrefix)
-            assertEquals("连接", afterPrefix!!.committed)
-            assertEquals("wifi", afterPrefix.state!!.text)
+            assertEquals("", afterPrefix!!.committed)
+            assertEquals("连接wifi", afterPrefix.state!!.text)
             assertEquals("WiFi", afterPrefix.state!!.candidates.firstOrNull())
-            assertEquals("WiFi", engine.commit())
+            assertEquals("连接WiFi", engine.commit())
             assertNull(engine.composing)
 
             engine.reset()
@@ -755,10 +755,10 @@ class PrebuiltEngineTest {
             assertTrue("expected '今天' in candidates for jintianwodeiphone: ${longMixed.candidates.take(10)}", jintianIdx >= 0)
             val afterJintian = engine.select(jintianIdx)
             assertNotNull(afterJintian)
-            assertEquals("今天", afterJintian!!.committed)
-            assertEquals("wodeiphone", afterJintian.state!!.text)
+            assertEquals("", afterJintian!!.committed)
+            assertEquals("今天wodeiphone", afterJintian.state!!.text)
             assertEquals("我的", afterJintian.state!!.candidates.firstOrNull())
-            assertEquals("我的iPhone", engine.commit())
+            assertEquals("今天我的iPhone", engine.commit())
             assertNull(engine.composing)
 
             // 4. Disabling mixed English hides English candidates immediately (including custom_phrase "go").
@@ -845,5 +845,56 @@ class PrebuiltEngineTest {
             learnedIndex in 0 until pickIndex,
         )
         RimeNative.nativeClear(session)
+    }
+
+    @Test
+    fun qwertyConsecutiveTrackpadNudgeNToNiConsumesFullNiWithRealRime() {
+        assertTrue("librime native library did not load", RimeNative.available)
+        val manifest = RimeAssets.loadManifest(context)
+        val shared = RimeAssets.installTo(context, root, manifest)
+        val user = File(root, "user").apply { mkdirs() }
+
+        assertTrue(RimeNative.nativeStart(shared.path, user.path, "test"))
+        session = RimeNative.nativeCreateSession()
+        assertTrue("librime did not create a session", session != 0L)
+        assertTrue(RimeNative.nativeSelectSchema(session, ChineseSchema.QWERTY.schemaId))
+        RimeNative.nativeSetOption(session, "ascii_mode", false)
+
+        val engine = RimeChineseEngine(
+            session = session,
+            initialSchema = ChineseSchema.QWERTY,
+            initialFuzzyPinyin = true,
+            initialPinyinCorrection = true,
+            initialMixedEnglish = true,
+        )
+        try {
+            val full = typeAll(engine, "nimenhaoya")
+            assertNotNull(full)
+
+            // Trackpad move #1: stop at `n|imenhaoya` (caret = 1) -> queries "n" ("你" consumes 1).
+            repeat(9) { assertNotNull(engine.moveComposingCaret(-1)) }
+            val atN = engine.finishTrackpadCursorMove()
+            assertNotNull(atN)
+            assertEquals(1, atN!!.caretIndex)
+            assertTrue("expected '你' in 'n' candidates: ${atN.candidates.take(5)}", "你" in atN.candidates)
+
+            // Trackpad move #2: nudge right to `ni|menhaoya` (caret = 2) -> MUST re-query "ni" so
+            // picking "你" consumes both bytes ("ni"), leaving "你menhaoya" (NOT "你imenhaoya").
+            assertEquals(2, engine.moveComposingCaret(1))
+            val atNi = engine.finishTrackpadCursorMove()
+            assertNotNull(atNi)
+            assertEquals(2, atNi!!.caretIndex)
+            val niIndex = atNi.candidates.indexOf("你")
+            assertTrue("expected '你' in 'ni' candidates: ${atNi.candidates.take(5)}", niIndex >= 0)
+
+            val picked = engine.select(niIndex)
+            assertNotNull(picked)
+            assertEquals("", picked!!.committed)
+            assertEquals("你menhaoya", picked.state!!.text)
+            assertEquals(9, picked.state!!.caretIndex)
+            assertEquals("你们好呀", engine.commit())
+        } finally {
+            engine.markClosedLocally()
+        }
     }
 }

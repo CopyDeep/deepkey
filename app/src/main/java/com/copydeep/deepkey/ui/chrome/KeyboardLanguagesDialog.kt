@@ -27,7 +27,7 @@ internal object KeyboardLanguagesDialog {
             IosOptionSheetDialog.OptionSpec(
                 sectionTitleRes = R.string.keyboards_section_english,
                 titleRes = R.string.english_keyboard_title,
-                subtitleRes = R.string.english_keyboard_always_enabled,
+                trailingLabelRes = R.string.english_keyboard_always_enabled,
                 isChecked = { true },
                 isEnabled = { false },
                 onClick = { _, _ -> Unit },

@@ -11,7 +11,13 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.copydeep.deepkey.core.model.ChineseSchema
+import com.copydeep.deepkey.core.spi.MainScheduler
+import com.copydeep.deepkey.ime.ChineseInputController
+import com.copydeep.deepkey.ime.EditorFieldKey
 import com.copydeep.deepkey.ime.InputController
+import com.copydeep.deepkey.ime.InputSession
+import com.copydeep.deepkey.ime.chinese.RimeChineseEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -185,6 +191,156 @@ class CursorMoveIntegrationTest {
                 assertTrue(ev.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0)
                 assertTrue(ev.flags and KeyEvent.FLAG_KEEP_TOUCH_MODE != 0)
             }
+        }
+    }
+
+    @Test
+    fun inComposingCursorEditPartialSelectUndoAndStartClampPreserveRealEditTextSpan() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        onMain {
+            val edit = EditText(context).apply {
+                inputType = InputType.TYPE_CLASS_TEXT
+                setText("前面")
+                setSelection(2)
+            }
+            val info = EditorInfo()
+            val rawIc = edit.onCreateInputConnection(info)
+            assertNotNull(rawIc)
+
+            var icCalls = 0
+            val spyIc = object : InputConnectionWrapper(rawIc, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    icCalls++
+                    return super.setComposingText(text, newCursorPosition)
+                }
+
+                override fun setSelection(start: Int, end: Int): Boolean {
+                    icCalls++
+                    return super.setSelection(start, end)
+                }
+
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    icCalls++
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    icCalls++
+                    return super.commitText(text, newCursorPosition)
+                }
+            }
+
+            val inputController = InputController(connectionProvider = { spyIc })
+            inputController.onSelectionChanged(2, 2)
+
+            val bridge = object : RimeChineseEngine.NativeBridge {
+                var current = ""
+                private val menus = mapOf(
+                    "nihao" to listOf("你好" to 5, "你" to 2),
+                    "ni" to listOf("你" to 2, "拟" to 2),
+                    "hao" to listOf("好" to 3),
+                    "nimhao" to listOf("你妈好" to 6),
+                )
+                override fun selectSchema(session: Long, schemaId: String) = true
+                override fun setOption(session: Long, option: String, value: Boolean) = Unit
+                override fun setInput(session: Long, input: String): Boolean { current = input; return true }
+                override fun menu(session: Long, limit: Int, spans: IntArray, comments: Array<String?>?): Array<String> {
+                    val rows = menus[current].orEmpty().take(limit)
+                    spans[0] = 0
+                    return Array(rows.size) { i ->
+                        spans[i + 1] = rows[i].second
+                        rows[i].first
+                    }
+                }
+                override fun select(session: Long, index: Int): String {
+                    val row = menus[current]?.getOrNull(index) ?: return ""
+                    current = current.substring(row.second.coerceAtMost(current.length))
+                    return row.first
+                }
+                override fun clear(session: Long) { current = "" }
+                override fun destroySession(session: Long) = Unit
+            }
+            val engine = RimeChineseEngine(
+                session = 1L,
+                initialSchema = ChineseSchema.QWERTY,
+                initialPinyinCorrection = false,
+                initialMixedEnglish = false,
+                bridge = bridge,
+            )
+            val session = InputSession(chinese = engine)
+            val noopScheduler = object : MainScheduler {
+                override fun post(runnable: Runnable) = runnable.run()
+                override fun postDelayed(runnable: Runnable, delayMs: Long) = Unit
+                override fun removeCallbacks(runnable: Runnable) = Unit
+            }
+            val chinese = ChineseInputController(
+                editor = inputController,
+                onClearCandidates = {},
+                sessionProvider = { session },
+                scheduler = noopScheduler,
+                settleMs = 1500L,
+                isChineseMode = { true },
+                canCompose = { true },
+            )
+            chinese.onStartInputView(EditorFieldKey("com.test", 1, 1, null))
+
+            // 1. Type "nihao" after committed prefix "前面".
+            for (ch in "nihao") assertTrue(chinese.inputChar(ch.toString()))
+            assertEquals("前面nihao", edit.text.toString())
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(7, BaseInputConnection.getComposingSpanEnd(edit.text))
+            assertEquals(7, edit.selectionStart)
+
+            // 2. Move caret left 3 steps via trackpad (`前面ni|hao`): composing span stays intact!
+            repeat(3) {
+                assertEquals(ChineseInputController.MoveInComposingResult.MOVED, chinese.moveCursorInComposing(-1))
+            }
+            assertEquals(4, edit.selectionStart)
+            assertEquals(4, edit.selectionEnd)
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(7, BaseInputConnection.getComposingSpanEnd(edit.text))
+            assertTrue(chinese.finishTrackpadCursorMove())
+            assertTrue(session.isChinesePrefixQueryActive)
+
+            // 3. Space selects "你" into composing (`前面你hao|`), span stays alive, cursor moves to end.
+            assertTrue(chinese.space())
+            assertEquals("前面你hao", edit.text.toString())
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(6, BaseInputConnection.getComposingSpanEnd(edit.text))
+            assertEquals(6, edit.selectionStart)
+
+            // 4. Immediate Delete undoes "你" -> restores `前面nihao|` with span intact.
+            assertEquals(ChineseInputController.DeleteResult.CONSUMED, chinese.deleteWithResult())
+            assertEquals("前面nihao", edit.text.toString())
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(7, BaseInputConnection.getComposingSpanEnd(edit.text))
+            assertEquals(7, edit.selectionStart)
+
+            // 5. Move caret to `前面ni|hao` and insert 'm' -> `前面nim|hao` keeps span [2, 8) and caret at 5.
+            repeat(3) {
+                assertEquals(ChineseInputController.MoveInComposingResult.MOVED, chinese.moveCursorInComposing(-1))
+            }
+            assertTrue(chinese.finishTrackpadCursorMove())
+            assertTrue(chinese.inputChar("m"))
+            assertEquals("前面nimhao", edit.text.toString())
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(8, BaseInputConnection.getComposingSpanEnd(edit.text))
+            assertEquals(5, edit.selectionStart)
+
+            // 6. Move caret to composing start (`前面|nimhao`), clamp left, and verify Delete issues ZERO IC calls.
+            repeat(3) {
+                assertEquals(ChineseInputController.MoveInComposingResult.MOVED, chinese.moveCursorInComposing(-1))
+            }
+            assertEquals(ChineseInputController.MoveInComposingResult.CLAMPED, chinese.moveCursorInComposing(-1))
+            assertTrue(chinese.finishTrackpadCursorMove())
+            assertEquals(2, edit.selectionStart)
+
+            val callsBeforeBlockedDelete = icCalls
+            assertEquals(ChineseInputController.DeleteResult.BLOCKED_AT_START, chinese.deleteWithResult())
+            assertEquals("Delete at composing start must not call InputConnection", callsBeforeBlockedDelete, icCalls)
+            assertEquals("前面nimhao", edit.text.toString())
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(8, BaseInputConnection.getComposingSpanEnd(edit.text))
         }
     }
 

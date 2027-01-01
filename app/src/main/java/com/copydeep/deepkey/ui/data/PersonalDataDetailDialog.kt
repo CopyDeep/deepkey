@@ -19,7 +19,6 @@ import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 internal object PersonalDataDetailDialog {
 
     private const val MAX_PREVIEW_WORDS = 40
-    private const val MAX_PREVIEW_BIGRAMS = 24
     private const val MAX_PREVIEW_EMOJI = 60
     private const val MAX_PREVIEW_KAOMOJI = 40
 
@@ -46,12 +45,13 @@ internal object PersonalDataDetailDialog {
                 return@showDetailCard
             }
 
+            val totalUses = snapshot.words.sumOf { it.second.toLong() }
             PersonalDataDetailViews.addStatPairRow(
                 container = body,
                 leftValue = snapshot.words.size.toString(),
                 leftLabel = context.getString(R.string.data_stat_en_words),
-                rightValue = snapshot.bigrams.size.toString(),
-                rightLabel = context.getString(R.string.data_stat_en_bigrams),
+                rightValue = totalUses.toString(),
+                rightLabel = context.getString(R.string.data_stat_en_total),
             )
 
             if (snapshot.words.isNotEmpty()) {
@@ -68,23 +68,6 @@ internal object PersonalDataDetailDialog {
                     ),
                 )
             }
-
-            if (snapshot.bigrams.isNotEmpty()) {
-                PersonalDataDetailViews.addChipSection(
-                    container = body,
-                    title = context.getString(R.string.data_detail_en_bigrams_header),
-                    chips = snapshot.bigrams.take(MAX_PREVIEW_BIGRAMS).map { (prev, next, count) ->
-                        "$prev $next" to count
-                    },
-                    accent = true,
-                    truncatedNote = truncatedQuantityNote(
-                        context,
-                        R.plurals.data_detail_truncated_bigrams,
-                        MAX_PREVIEW_BIGRAMS,
-                        snapshot.bigrams.size,
-                    ),
-                )
-            }
         }
     }
 
@@ -94,10 +77,7 @@ internal object PersonalDataDetailDialog {
         onClear: () -> Unit,
     ): Dialog {
         val bytes = summary.chineseUserDbBytes
-        val history = summary.chineseHistory
-        val hasDb = bytes > 0L
-        val hasHistory = !history.isEmpty
-        val hasData = hasDb || hasHistory
+        val hasData = bytes > 0L
         val formattedSize = PersonalDataFormatter.formatBytes(bytes)
         return showDetailCard(
             context = context,
@@ -116,61 +96,13 @@ internal object PersonalDataDetailDialog {
                 return@showDetailCard
             }
 
-            when {
-                hasDb && hasHistory -> PersonalDataDetailViews.addStatPairRow(
-                    container = body,
-                    leftValue = formattedSize,
-                    leftLabel = context.getString(R.string.data_stat_zh_size),
-                    rightValue = history.totalEntries.toString(),
-                    rightLabel = context.getString(R.string.data_stat_zh_predictions),
-                )
-                hasDb -> PersonalDataDetailViews.addStatPairRow(
-                    container = body,
-                    leftValue = formattedSize,
-                    leftLabel = context.getString(R.string.data_stat_zh_size),
-                    rightValue = "LevelDB",
-                    rightLabel = context.getString(R.string.data_stat_zh_format),
-                )
-                else -> PersonalDataDetailViews.addStatPairRow(
-                    container = body,
-                    leftValue = history.starters.size.toString(),
-                    leftLabel = context.getString(R.string.data_stat_zh_starters),
-                    rightValue = history.bigrams.size.toString(),
-                    rightLabel = context.getString(R.string.data_stat_en_bigrams),
-                )
-            }
-
-            if (history.starters.isNotEmpty()) {
-                PersonalDataDetailViews.addChipSection(
-                    container = body,
-                    title = context.getString(R.string.data_detail_zh_starters_header),
-                    chips = history.starters.take(MAX_PREVIEW_WORDS),
-                    accent = false,
-                    truncatedNote = truncatedQuantityNote(
-                        context,
-                        R.plurals.data_detail_truncated_words,
-                        MAX_PREVIEW_WORDS,
-                        history.starters.size,
-                    ),
-                )
-            }
-
-            if (history.bigrams.isNotEmpty()) {
-                PersonalDataDetailViews.addChipSection(
-                    container = body,
-                    title = context.getString(R.string.data_detail_zh_bigrams_header),
-                    chips = history.bigrams.take(MAX_PREVIEW_BIGRAMS).map { (prev, next, count) ->
-                        "$prev → $next" to count
-                    },
-                    accent = true,
-                    truncatedNote = truncatedQuantityNote(
-                        context,
-                        R.plurals.data_detail_truncated_bigrams,
-                        MAX_PREVIEW_BIGRAMS,
-                        history.bigrams.size,
-                    ),
-                )
-            }
+            PersonalDataDetailViews.addStatPairRow(
+                container = body,
+                leftValue = formattedSize,
+                leftLabel = context.getString(R.string.data_stat_zh_size),
+                rightValue = "LevelDB",
+                rightLabel = context.getString(R.string.data_stat_zh_format),
+            )
 
             PersonalDataDetailViews.addBlockFootnote(body, context.getString(R.string.data_chinese_safe_note))
         }

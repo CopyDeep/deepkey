@@ -6,9 +6,8 @@ import java.util.concurrent.Executor
 /**
  * Shared debounced-persistence and async-hydration coordinator for all
  * on-device TSV history stores ([FrequencyHistoryStore],
- * [com.copydeep.deepkey.ime.clipboard.ClipboardHistoryStore],
- * [com.copydeep.deepkey.ime.prediction.FileUserHistory], and
- * [com.copydeep.deepkey.ime.prediction.FileChineseUserHistory]).
+ * [com.copydeep.deepkey.ime.clipboard.ClipboardHistoryStore], and
+ * [com.copydeep.deepkey.ime.prediction.FileUserHistory]).
  */
 internal class FileHistoryPersistence<Loaded, Snapshot>(
     private val lock: Any,

@@ -19,7 +19,9 @@ class ZhQwertyInputDriverTest {
 
     private class FakeChineseEngine : ChineseEngine {
         override val schema: ChineseSchema = ChineseSchema.QWERTY
+        override val supportsInComposingCursor: Boolean = true
         private val buffer = StringBuilder()
+        private var caret: Int = 0
         var lastTapHint: PinyinTapHint? = null
 
         override val composing: ComposingState?
@@ -30,6 +32,7 @@ class ZhQwertyInputDriverTest {
                     text = buffer.toString(),
                     rawBuffer = buffer.toString(),
                     candidates = listOf("你好", "拟好"),
+                    caretIndex = caret,
                 )
             }
 
@@ -38,7 +41,8 @@ class ZhQwertyInputDriverTest {
         override fun input(letter: Char): ComposingState? = input(letter, tapHint = null)
 
         override fun input(letter: Char, tapHint: PinyinTapHint?): ComposingState? {
-            buffer.append(letter)
+            buffer.insert(caret.coerceIn(0, buffer.length), letter)
+            caret++
             lastTapHint = tapHint
             return composing
         }
@@ -46,13 +50,37 @@ class ZhQwertyInputDriverTest {
         override fun backspace(): ComposingState? = backspace(deferQuery = false)
 
         override fun backspace(deferQuery: Boolean): ComposingState? {
-            if (buffer.isNotEmpty()) buffer.deleteCharAt(buffer.lastIndex)
+            if (caret <= 0) return composing
+            buffer.deleteCharAt(caret - 1)
+            caret--
             return composing
+        }
+
+        override fun backspaceWithResult(deferQuery: Boolean): com.copydeep.deepkey.core.model.ComposingDeleteResult {
+            if (buffer.isEmpty()) return com.copydeep.deepkey.core.model.ComposingDeleteResult.NotComposing
+            if (caret <= 0) return com.copydeep.deepkey.core.model.ComposingDeleteResult.BlockedAtStart
+            buffer.deleteCharAt(caret - 1)
+            caret--
+            val next = composing
+            return if (next == null) {
+                com.copydeep.deepkey.core.model.ComposingDeleteResult.Cleared
+            } else {
+                com.copydeep.deepkey.core.model.ComposingDeleteResult.Updated(next)
+            }
+        }
+
+        override fun moveComposingCaret(direction: Int): Int? {
+            if (buffer.isEmpty() || direction == 0) return null
+            val next = caret + if (direction < 0) -1 else 1
+            if (next !in 0..buffer.length) return null
+            caret = next
+            return caret
         }
 
         override fun restore(buffer: String, lockedPinyin: String?): ComposingState? {
             this.buffer.clear()
             this.buffer.append(buffer)
+            caret = this.buffer.length
             return composing
         }
 
@@ -60,37 +88,66 @@ class ZhQwertyInputDriverTest {
             val state = composing ?: return null
             val chosen = state.candidates.getOrNull(index) ?: return null
             buffer.clear()
+            caret = 0
             return CandidateSelection(committed = chosen, state = null)
         }
 
         override fun commit(): String? {
             val chosen = composing?.candidates?.firstOrNull() ?: return null
             buffer.clear()
+            caret = 0
             return chosen
         }
 
         override fun reset() {
             buffer.clear()
+            caret = 0
         }
     }
 
     private class FakeEditor : EditorGateway {
         val committed = mutableListOf<String>()
         var markedText: String? = null
+        var markedCaret: Int = 0
         var finishedCount = 0
 
         override fun textBeforeCursor(maxChars: Int): CharSequence = committed.joinToString("")
         override fun commit(text: String) {
             markedText = null
+            markedCaret = 0
             committed += text
         }
         override fun batchEdit(block: () -> Unit) = block()
-        override fun setComposingText(text: String) { markedText = text }
-        override fun replaceWithComposing(text: String, existingText: String) { markedText = text }
-        override fun clearComposing() { markedText = null }
+        override fun setComposingText(text: String) {
+            markedText = text
+            markedCaret = text.length
+        }
+        override fun setComposingTextWithCaret(text: String, caretIndex: Int): Boolean {
+            markedText = text
+            markedCaret = caretIndex.coerceIn(0, text.length)
+            return true
+        }
+        override fun setSelectionInComposing(
+            caretIndex: Int,
+            expectedText: String,
+            previousCaretIndex: Int,
+        ): Boolean {
+            if (markedText != expectedText) return false
+            markedCaret = caretIndex.coerceIn(0, expectedText.length)
+            return true
+        }
+        override fun replaceWithComposing(text: String, existingText: String) {
+            markedText = text
+            markedCaret = text.length
+        }
+        override fun clearComposing() {
+            markedText = null
+            markedCaret = 0
+        }
         override fun finishComposing() {
             markedText?.let { committed += it }
             markedText = null
+            markedCaret = 0
             finishedCount++
         }
         override fun space() { committed += " " }
@@ -118,21 +175,18 @@ class ZhQwertyInputDriverTest {
             onComposingSpanEnded = { composingSpanEndedCount++ },
         )
         var returns = 0
-        var learningResets = 0
+        var hostDeletes = 0
+        var hostCursorMoves = 0
         var kaomojiOpened = 0
         val recordedKaomoji = mutableListOf<String>()
-        val predictedCommits = mutableListOf<String>()
 
         override fun canCompose(): Boolean = true
         override fun isLearningAllowed(): Boolean = true
-        override fun textBeforeCursor(maxChars: Int): CharSequence = editor.textBeforeCursor(maxChars)
         override fun commit(text: String) = editor.commit(text)
-        override fun delete(isRepeat: Boolean): Boolean = true
+        override fun delete(isRepeat: Boolean): Boolean { hostDeletes++; return true }
         override fun space() = editor.space()
         override fun performReturn() { returns++ }
-        override fun moveCursor(direction: Int): Boolean = true
-        override fun resetLearning() { learningResets++ }
-        override fun onPredictionCommitted(text: String, contextBefore: CharSequence?) { predictedCommits += text }
+        override fun moveCursor(direction: Int): Boolean { hostCursorMoves++; return true }
         override fun onBeforeCandidateSelect() = Unit
         override fun exitKaomoji() = Unit
         override fun openKaomojiStrip(): Boolean { kaomojiOpened++; return true }
@@ -190,7 +244,7 @@ class ZhQwertyInputDriverTest {
         assertTrue(driver.onEvent(PackKeyEvent.KaomojiSelected("^_^")))
         assertEquals(listOf("^_^"), host.recordedKaomoji)
         assertTrue(driver.onEvent(PackKeyEvent.PredictionSelected("世界")))
-        assertEquals(listOf("世界"), host.predictedCommits)
+        assertEquals(listOf("你好", "^_^", "世界"), host.editor.committed)
     }
 
     @Test
@@ -212,5 +266,35 @@ class ZhQwertyInputDriverTest {
         assertFalse(driver.isComposing)
         assertEquals(1, host.composingSpanEndedCount)
         assertEquals(listOf("你好"), host.editor.committed)
+    }
+
+    @Test
+    fun inComposingTrackpadClampsWithinPinyinAndStartDeleteDoesNotDeleteExternalText() {
+        val host = FakeHost()
+        val driver = ZhQwertyInputDriver(host)
+
+        driver.onEvent(PackKeyEvent.CharTap("n"))
+        driver.onEvent(PackKeyEvent.CharTap("i"))
+        assertEquals("ni", host.editor.markedText)
+        assertEquals(2, host.editor.markedCaret)
+
+        // Right at end clamps without ending composing or calling host.moveCursor.
+        assertFalse(driver.onEvent(PackKeyEvent.MoveCursor(1)))
+        assertTrue(driver.isComposing)
+        assertEquals(0, host.hostCursorMoves)
+
+        // Left 2 steps reaches caret 0, then clamps.
+        assertTrue(driver.onEvent(PackKeyEvent.MoveCursor(-1)))
+        assertTrue(driver.onEvent(PackKeyEvent.MoveCursor(-1)))
+        assertFalse(driver.onEvent(PackKeyEvent.MoveCursor(-1)))
+        assertEquals(0, host.editor.markedCaret)
+        assertTrue(driver.isComposing)
+        assertEquals(0, host.hostCursorMoves)
+        assertTrue(driver.onEvent(PackKeyEvent.TrackpadEnded))
+
+        // Delete at caret 0 returns false (stops repeat) without invoking host.delete().
+        assertFalse(driver.onEvent(PackKeyEvent.Delete(isRepeat = false)))
+        assertEquals(0, host.hostDeletes)
+        assertEquals("ni", host.editor.markedText)
     }
 }

@@ -3,12 +3,14 @@ package com.copydeep.deepkey
 import android.app.LocaleManager
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
@@ -18,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.copydeep.deepkey.ime.KeyboardSettingsStore
 import com.copydeep.deepkey.ime.UserDataSummary
 import com.copydeep.deepkey.core.model.ClipboardEntry
+import com.copydeep.deepkey.ime.phrase.CustomPhraseStore
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import com.copydeep.deepkey.ui.chrome.AppLanguage
 import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
@@ -27,11 +30,13 @@ import com.copydeep.deepkey.ui.chrome.IosScreenChrome
 import com.copydeep.deepkey.ui.chrome.KeyboardLanguagesDialog
 import com.copydeep.deepkey.ui.data.PersonalDataDetailDialog
 import com.copydeep.deepkey.ui.data.PersonalDataFormatter
+import com.copydeep.deepkey.ui.phrase.CustomPhraseEditorDialog
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,6 +58,7 @@ class SetupUiScreensTest {
         try {
             ActivityScenario.launch(SetupActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
+                    assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
                     val wordmark = activity.findViewById<View>(R.id.brand_wordmark)
                     assertEquals(activity.getString(R.string.app_name), wordmark.contentDescription.toString())
                     assertNotNull(activity.findViewById<View>(R.id.brand_d_mark))
@@ -78,8 +84,6 @@ class SetupUiScreensTest {
                     assertNotNull(languageRow)
                     assertNotNull(dataRow)
                     assertNotNull(activity.findViewById<TextView>(R.id.keyboards_summary))
-                    assertNotNull(activity.findViewById<TextView>(R.id.keyboard_settings_summary))
-                    assertNotNull(activity.findViewById<TextView>(R.id.personal_data_summary))
                     assertNotNull(activity.findViewById<TextView>(R.id.app_language_value))
 
                     val settingsCard = languageRow.parent as ViewGroup
@@ -100,8 +104,12 @@ class SetupUiScreensTest {
                     val keyboardsDialog = KeyboardLanguagesDialog.show(activity, store) {}
                     try {
                         val options = keyboardsDialog.findViewById<ViewGroup>(R.id.option_sheet_options_container)
-                        // 2 section headers + 3 option rows (English QWERTY, Chinese QWERTY, Chinese T9).
-                        assertEquals(5, options.childCount)
+                        // 2 section headers + 2 grouped cards (English: 1 row; Chinese: 2 rows + 1 divider).
+                        assertEquals(4, options.childCount)
+                        val enCard = options.getChildAt(1) as ViewGroup
+                        val zhCard = options.getChildAt(3) as ViewGroup
+                        assertEquals(1, enCard.childCount)
+                        assertEquals(3, zhCard.childCount)
                     } finally {
                         keyboardsDialog.dismiss()
                     }
@@ -109,21 +117,13 @@ class SetupUiScreensTest {
                     val languageDialog = AppLanguageDialog.show(activity)
                     try {
                         val options = languageDialog.findViewById<ViewGroup>(R.id.option_sheet_options_container)
-                        assertEquals(3, options.childCount)
+                        // 1 grouped card containing 3 language rows + 2 dividers.
+                        assertEquals(1, options.childCount)
+                        val langCard = options.getChildAt(0) as ViewGroup
+                        assertEquals(5, langCard.childCount)
                     } finally {
                         languageDialog.dismiss()
                     }
-
-                    store.saveKeyFontScale(1.10f)
-                }
-                scenario.moveToState(Lifecycle.State.STARTED)
-                scenario.moveToState(Lifecycle.State.RESUMED)
-                scenario.onActivity { activity ->
-                    val summary = activity.findViewById<TextView>(R.id.keyboard_settings_summary)
-                    assertEquals(
-                        activity.getString(R.string.keyboard_settings_custom_badge),
-                        summary.text.toString(),
-                    )
                 }
             }
         } finally {
@@ -147,10 +147,6 @@ class SetupUiScreensTest {
                         dialog.findViewById<TextView>(R.id.author_value_name).text.toString(),
                     )
                     assertEquals(
-                        activity.getString(R.string.author_info_email_value),
-                        dialog.findViewById<TextView>(R.id.author_value_email).text.toString(),
-                    )
-                    assertEquals(
                         activity.getString(R.string.author_info_github_value),
                         dialog.findViewById<TextView>(R.id.author_value_github).text.toString(),
                     )
@@ -161,6 +157,10 @@ class SetupUiScreensTest {
                     assertEquals(
                         activity.getString(R.string.author_info_note_value),
                         dialog.findViewById<TextView>(R.id.author_value_note).text.toString(),
+                    )
+                    assertEquals(
+                        7, // 4 rows (Author, GitHub, Bilibili, Note) + 3 dividers; Email row removed.
+                        dialog.findViewById<ViewGroup>(R.id.author_info_card).childCount,
                     )
 
                     val githubRow = dialog.findViewById<View>(R.id.author_row_github)
@@ -174,13 +174,13 @@ class SetupUiScreensTest {
                         clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
                     )
 
-                    val emailRow = dialog.findViewById<View>(R.id.author_row_email)
-                    assertFalse("display-only row should not be clickable", emailRow.isClickable)
-                    assertTrue("row should support long-press copy", emailRow.isLongClickable)
-                    assertTrue(emailRow.performLongClick())
+                    val bilibiliRow = dialog.findViewById<View>(R.id.author_row_bilibili)
+                    assertFalse("display-only row should not be clickable", bilibiliRow.isClickable)
+                    assertTrue("row should support long-press copy", bilibiliRow.isLongClickable)
+                    assertTrue(bilibiliRow.performLongClick())
 
                     assertEquals(
-                        activity.getString(R.string.author_info_email_value),
+                        activity.getString(R.string.author_info_bilibili_value),
                         clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
                     )
                 } finally {
@@ -212,6 +212,7 @@ class SetupUiScreensTest {
 
         ActivityScenario.launch(LicensesActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
                 val title = activity.findViewById<TextView>(R.id.subpage_title)
                 assertEquals(activity.getString(R.string.licenses_title), title.text.toString())
 
@@ -253,6 +254,7 @@ class SetupUiScreensTest {
         try {
             ActivityScenario.launch(KeyboardSettingsActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
+                    assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
                     assertEquals(
                         activity.getString(R.string.keyboard_settings_title),
                         activity.findViewById<TextView>(R.id.subpage_title).text.toString(),
@@ -272,11 +274,10 @@ class SetupUiScreensTest {
                     val fuzzyPinyinRow = activity.findViewById<View>(R.id.setting_fuzzy_pinyin_row)
                     val pinyinCorrectionRow = activity.findViewById<View>(R.id.setting_pinyin_correction_row)
                     val mixedEnglishRow = activity.findViewById<View>(R.id.setting_mixed_english_row)
-                    val resetAllRow = activity.findViewById<View>(R.id.settings_reset_all_row)
+                    assertNotNull(activity.findViewById<View>(R.id.setting_custom_phrases_row))
 
                     soundRow.performClick()
                     assertTrue(store.load().keySoundEnabled)
-                    assertTrue(resetAllRow.isEnabled)
                     hapticRow.performClick()
                     assertFalse(store.load().hapticFeedbackEnabled)
                     quickPasteRow.performClick()
@@ -288,14 +289,13 @@ class SetupUiScreensTest {
                     mixedEnglishRow.performClick()
                     assertFalse(store.load().mixedEnglishEnabled)
 
-                    // Restore feedback/feature toggles back to default before verifying slider reset clears resetAllRow.
+                    // Restore feedback/feature toggles back to default.
                     soundRow.performClick()
                     hapticRow.performClick()
                     quickPasteRow.performClick()
                     fuzzyPinyinRow.performClick()
                     pinyinCorrectionRow.performClick()
                     mixedEnglishRow.performClick()
-                    assertFalse(resetAllRow.isEnabled)
 
                     store.savePortraitKeyHeightScale(1.10f)
                     store.saveKeyFontScale(1.15f)
@@ -307,21 +307,17 @@ class SetupUiScreensTest {
                     val keyHeightReset = activity.findViewById<View>(R.id.portrait_key_height_reset)
                     val keyScaleBar = activity.findViewById<SeekBar>(R.id.key_font_scale_seekbar)
                     val keyScaleReset = activity.findViewById<View>(R.id.key_font_scale_reset)
-                    val resetAllRow = activity.findViewById<View>(R.id.settings_reset_all_row)
 
                     assertTrue(keyHeightReset.isEnabled)
                     assertEquals(4, keyHeightBar.progress)
                     assertTrue(keyScaleReset.isEnabled)
-                    assertTrue(resetAllRow.isEnabled)
                     assertEquals(7, keyScaleBar.progress)
 
                     keyHeightReset.performClick()
                     assertFalse(keyHeightReset.isEnabled)
-                    assertTrue(resetAllRow.isEnabled)
 
                     keyScaleReset.performClick()
                     assertFalse(keyScaleReset.isEnabled)
-                    assertFalse(resetAllRow.isEnabled)
                 }
             }
         } finally {
@@ -331,9 +327,52 @@ class SetupUiScreensTest {
     }
 
     @Test
+    fun customPhrasesActivitySupportsAddEditAndDeleteFlow() {
+        val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = CustomPhraseStore.shared(appContext)
+        val originalEntries = store.currentIndex.entries
+        val testTrigger = "dktest"
+        store.delete(testTrigger)
+
+        try {
+            ActivityScenario.launch(CustomPhrasesActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
+                    assertEquals(
+                        activity.getString(R.string.custom_phrases_title),
+                        activity.findViewById<TextView>(R.id.subpage_title).text.toString(),
+                    )
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.subpage_action).visibility)
+
+                    val addDialog = CustomPhraseEditorDialog.show(activity, store)
+                    try {
+                        addDialog.findViewById<EditText>(R.id.custom_phrase_input_phrase)
+                            .setText("DeepKey Test Phrase")
+                        addDialog.findViewById<EditText>(R.id.custom_phrase_input_trigger)
+                            .setText("DKTEST")
+                        addDialog.findViewById<View>(R.id.custom_phrase_editor_save).performClick()
+                        assertFalse("dialog should dismiss after valid save", addDialog.isShowing)
+                    } finally {
+                        if (addDialog.isShowing) addDialog.dismiss()
+                    }
+                    assertEquals("DeepKey Test Phrase", store.currentIndex.matchExact(testTrigger))
+                }
+            }
+        } finally {
+            store.delete(testTrigger)
+            for (entry in originalEntries) {
+                if (store.currentIndex.lookupByTrigger(entry.trigger) == null) {
+                    store.save(entry.trigger, entry.phrase)
+                }
+            }
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
+
+    @Test
     fun personalDataActivityAndDetailCardsRenderEmptyAndPopulatedStates() {
         val emptySummary = UserDataSummary(
-            english = EnglishHistorySnapshot(words = emptyList(), bigrams = emptyList()),
+            english = EnglishHistorySnapshot(words = emptyList()),
             chineseUserDbBytes = 0L,
             emoji = emptyList(),
             kaomoji = emptyList(),
@@ -342,10 +381,6 @@ class SetupUiScreensTest {
         val populatedSummary = UserDataSummary(
             english = EnglishHistorySnapshot(
                 words = (1..12).map { idx -> "word$idx" to (20 - idx) },
-                bigrams = listOf(
-                    Triple("good", "morning", 7),
-                    Triple("thank", "you", 5),
-                ),
             ),
             chineseUserDbBytes = 98_304L,
             emoji = listOf("😀" to 12, "👍" to 8, "🎉" to 6, "🔥" to 4, "✨" to 3, "❤️" to 2),
@@ -358,6 +393,7 @@ class SetupUiScreensTest {
 
         ActivityScenario.launch(PersonalDataActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
                 assertEquals(
                     activity.getString(R.string.personal_data_title),
                     activity.findViewById<TextView>(R.id.subpage_title).text.toString(),
@@ -445,6 +481,7 @@ class SetupUiScreensTest {
             R.string.author_info_note_value,
             R.string.licenses_title,
             R.string.keyboard_settings_title,
+            R.string.custom_phrases_title,
             R.string.personal_data_title,
             R.string.app_language_title,
             R.string.license_item_deepkey_desc,

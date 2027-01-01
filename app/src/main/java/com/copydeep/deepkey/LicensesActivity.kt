@@ -52,13 +52,12 @@ class LicensesActivity : AppLocaleActivity() {
         val container = findViewById<LinearLayout>(R.id.subpage_sections)
         val inflater = LayoutInflater.from(this)
 
-        container.addView(IosScreenChrome.createIntroCard(this, getString(R.string.licenses_intro)))
-
-        for (section in SECTIONS) {
+        SECTIONS.forEachIndexed { sectionIndex, section ->
             container.addView(
                 IosScreenChrome.createSectionHeader(
                     context = this,
                     text = getString(section.headerRes),
+                    topMarginDp = if (sectionIndex == 0) 12 else 22,
                 ),
             )
 

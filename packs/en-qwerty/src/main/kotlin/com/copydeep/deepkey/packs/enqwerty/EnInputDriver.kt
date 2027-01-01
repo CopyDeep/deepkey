@@ -8,8 +8,8 @@ import com.copydeep.deepkey.ime.prediction.Suggestion
 
 /**
  * Input driver for [EnQwertyPack]: commits direct Latin characters, records
- * personalized English unigrams/bigrams on Space and QuickType taps, and
- * delegates deletion, Return, and cursor movement to the editor host.
+ * personalized English words on Space and QuickType taps, and delegates
+ * deletion, Return, and cursor movement to the editor host.
  */
 class EnInputDriver(
     private val host: Host,
@@ -88,7 +88,7 @@ class EnInputDriver(
             host.commitSuggestion(suggestion)
             if (host.isLearningAllowed()) {
                 suggestion.learnWord?.let {
-                    session.recordCommitted(it, suggestion.previousWord, displayText = suggestion.learnDisplay)
+                    session.recordCommitted(it, displayText = suggestion.learnDisplay)
                 }
             }
             host.refreshSuggestions()

@@ -18,6 +18,8 @@ internal class T9ProvisionalEchoTracker {
         data object Flush : EditHint
         data object Expand : EditHint
         data object PrefixRemaining : EditHint
+        /** Mid-span insert/delete: show raw query immediately and re-query the whole string. */
+        data object WholeRequery : EditHint
     }
 
     private var pendingEcho = ""
@@ -75,6 +77,10 @@ internal class T9ProvisionalEchoTracker {
                 prevText ?: t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
             }
             EditHint.PrefixRemaining -> {
+                pendingEcho = ""
+                t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
+            }
+            EditHint.WholeRequery -> {
                 pendingEcho = ""
                 t9Buffer.formatDisplayText(firstComment = null, firstEnd = 0)
             }

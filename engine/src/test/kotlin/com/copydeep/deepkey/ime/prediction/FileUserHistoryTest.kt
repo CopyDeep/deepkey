@@ -14,8 +14,8 @@ class FileUserHistoryTest {
         val file = File.createTempFile("prediction-history", ".tsv").apply { delete() }
         try {
             val history = FileUserHistory.load(file)
-            history.record("I", "Have")
-            history.record(null, "hello")
+            history.record("Have")
+            history.record("hello")
             history.close()
 
             assertTrue("history file was not written", file.isFile)
@@ -23,7 +23,6 @@ class FileUserHistoryTest {
             val reloaded = FileUserHistory.load(file)
             assertEquals(1, reloaded.wordCount("have"))
             assertEquals(1, reloaded.wordCount("hello"))
-            assertEquals(1, reloaded.bigramCount("i", "have"))
             reloaded.close()
         } finally {
             file.delete()
@@ -35,14 +34,13 @@ class FileUserHistoryTest {
         val file = File.createTempFile("prediction-history", ".tsv").apply { delete() }
         try {
             val history = FileUserHistory.load(file)
-            history.record("good", "morning")
-            history.record("good", "morning")
-            history.record(null, "hello")
+            history.record("morning")
+            history.record("morning")
+            history.record("hello")
             history.close()
 
             val fromDisk = FileUserHistory.readSnapshot(file)
             assertEquals(listOf("morning" to 2, "hello" to 1), fromDisk.words)
-            assertEquals(listOf(Triple("good", "morning", 2)), fromDisk.bigrams)
 
             val live = FileUserHistory.load(file)
             live.clear()
@@ -60,7 +58,7 @@ class FileUserHistoryTest {
         val file = File.createTempFile("prediction-history-async", ".tsv").apply { delete() }
         try {
             val seed = FileUserHistory.load(file)
-            seed.record("good", "morning")
+            seed.record("morning")
             seed.close()
             assertTrue(file.isFile)
 
@@ -74,7 +72,6 @@ class FileUserHistoryTest {
 
             assertTrue(live.snapshot().isEmpty)
             assertEquals(0, live.wordCount("morning"))
-            assertEquals(0, live.bigramCount("good", "morning"))
             live.close()
         } finally {
             file.delete()
@@ -86,7 +83,7 @@ class FileUserHistoryTest {
         val file = File.createTempFile("user-history", ".tsv").apply { delete() }
         try {
             val seed = FileUserHistory.load(file)
-            seed.record("good", "morning")
+            seed.record("morning")
             seed.close()
 
             var deferredLoad: Runnable? = null
@@ -94,7 +91,7 @@ class FileUserHistoryTest {
                 file = file,
                 executor = { runnable -> deferredLoad = runnable },
             )
-            live.record("see", "you")
+            live.record("you")
             live.close()
 
             // Pre-hydration close must not overwrite existing disk history.
@@ -106,8 +103,6 @@ class FileUserHistoryTest {
             val reloaded = FileUserHistory.load(file)
             assertEquals(1, reloaded.wordCount("morning"))
             assertEquals(1, reloaded.wordCount("you"))
-            assertEquals(1, reloaded.bigramCount("good", "morning"))
-            assertEquals(1, reloaded.bigramCount("see", "you"))
             reloaded.close()
         } finally {
             file.delete()
@@ -125,24 +120,22 @@ class FileUserHistoryTest {
                     appendLine("W\thello\t5")
                     appendLine("W\t\t3")
                     appendLine("B\tGood\tMorning\t${Int.MAX_VALUE}")
-                    appendLine("B\tgood\tmorning\t10")
                 },
                 Charsets.UTF_8,
             )
 
             val history = FileUserHistory.load(file)
             assertEquals(Int.MAX_VALUE, history.wordCount("hello"))
-            assertEquals(Int.MAX_VALUE, history.bigramCount("good", "morning"))
-
-            history.record("good", "morning")
-            assertEquals(Int.MAX_VALUE, history.bigramCount("good", "morning"))
+            history.record("hello")
+            assertEquals(Int.MAX_VALUE, history.wordCount("hello"))
 
             // Control-character keys are rejected without corrupting TSV output.
-            history.record("bad\tprev", "clean")
-            history.record("ok", "bad\nword")
+            history.record("clean")
+            history.record("bad\nword")
+            history.record("bad\tword")
             assertEquals(1, history.wordCount("clean"))
-            assertEquals(0, history.bigramCount("bad\tprev", "clean"))
             assertEquals(0, history.wordCount("bad\nword"))
+            assertEquals(0, history.wordCount("bad\tword"))
             history.close()
         } finally {
             file.delete()
@@ -150,8 +143,9 @@ class FileUserHistoryTest {
     }
 
     @Test
-    fun migratesLegacyV1WithoutEpochCollapseAndRoundTripsV2DisplayCasing() {
+    fun migratesLegacyV1ScrubsLegacyBigramsAndRoundTripsV2DisplayCasing() {
         val file = File.createTempFile("user-history-v1", ".tsv").apply { delete() }
+        val bigramsOnlyFile = File.createTempFile("user-history-bonly", ".tsv").apply { delete() }
         try {
             file.writeText(
                 buildString {
@@ -165,27 +159,35 @@ class FileUserHistoryTest {
             var now = 1_700_000_000L
             val history = FileUserHistory.load(file, clockSeconds = { now })
             assertEquals(5, history.wordCount("legacy"))
-            assertEquals(3, history.bigramCount("use", "legacy"))
             assertEquals(listOf("legacy"), history.completions("leg", 3).map { it.word })
 
             now += 60
-            history.record("use", "deepkey", display = "DeepKey")
-            history.record("use", "deepkey", display = "DeepKey")
+            history.record("deepkey", display = "DeepKey")
+            history.record("deepkey", display = "DeepKey")
             history.close()
 
             val diskText = file.readText(Charsets.UTF_8)
             assertTrue("should write v2 header", diskText.startsWith("v2"))
             assertTrue("should persist optional display column", "W\tdeepkey\t2\t$now\tDeepKey" in diskText)
+            assertFalse("legacy bigram lines must be scrubbed on rewrite", "B\t" in diskText)
 
             val reloaded = FileUserHistory.load(file, clockSeconds = { now + 10 })
             val recalled = reloaded.completions("deep", 3)
             assertEquals(1, recalled.size)
             assertEquals("DeepKey", recalled[0].display)
-            assertEquals("DeepKey", reloaded.nextWords("use", 5).first { it.word == "deepkey" }.display)
             assertTrue(reloaded.snapshot().words.any { it.first == "DeepKey" && it.second == 2 })
             reloaded.close()
+
+            // A legacy file containing ONLY `B` rows must be scrubbed (deleted) automatically on close.
+            bigramsOnlyFile.writeText("v2\nB\tmy\tsecret\t4\t$now\n", Charsets.UTF_8)
+            assertTrue(FileUserHistory.readSnapshot(bigramsOnlyFile).isEmpty)
+            val scrubbed = FileUserHistory.load(bigramsOnlyFile, clockSeconds = { now })
+            assertTrue(scrubbed.snapshot().isEmpty)
+            scrubbed.close()
+            assertFalse("bigram-only legacy file should be deleted after scrub", bigramsOnlyFile.exists())
         } finally {
             file.delete()
+            bigramsOnlyFile.delete()
         }
     }
 
@@ -197,38 +199,36 @@ class FileUserHistoryTest {
             var now = 1_700_000_000L
             val history = FileUserHistory.load(file, clockSeconds = { now })
 
-            // Fill all 2000 word slots & 2000 bigram slots with count = 2 entries.
+            // Fill all 2000 word slots with count = 2 entries.
             for (i in 0 until 2000) {
                 val w = "w${i.toString().padStart(4, '0')}"
                 repeat(2) {
-                    history.record("prev", w)
+                    history.record(w)
                 }
             }
             // Add a high-count stale entry at t=0, then advance 180 days.
-            repeat(15) { history.record("ctx", "staleword") }
+            repeat(15) { history.record("ctxstale") }
             history.close()
 
             now += 180 * day
             val aged = FileUserHistory.load(file, clockSeconds = { now })
             // A brand-new count=1 entry must survive prune on close() via the probation pool.
-            aged.record("prev", "brandnew")
-            // Recent count=3 entry must outrank 180-day-old count=15 entry in recall ranking.
-            repeat(3) { aged.record("ctx", "freshword") }
-            assertEquals("freshword", aged.nextWords("ctx", 2).first().word)
+            aged.record("brandnew")
+            // Recent count=3 entry must outrank 180-day-old count=15 entry in completion recall ranking.
+            repeat(3) { aged.record("ctxfresh") }
+            assertEquals("ctxfresh", aged.completions("ctx", 2).first().word)
 
             // Backward clock skew must not explode scores or crash.
             now -= 10 * day
-            assertEquals("freshword", aged.nextWords("ctx", 2).first().word)
+            assertEquals("ctxfresh", aged.completions("ctx", 2).first().word)
 
             now += 10 * day
             aged.close()
 
             val reloaded = FileUserHistory.load(file, clockSeconds = { now })
             assertEquals(1, reloaded.wordCount("brandnew"))
-            assertEquals(1, reloaded.bigramCount("prev", "brandnew"))
-            assertEquals(3, reloaded.wordCount("freshword"))
+            assertEquals(3, reloaded.wordCount("ctxfresh"))
             assertTrue(reloaded.snapshot().words.size <= 2000)
-            assertTrue(reloaded.snapshot().bigrams.size <= 2000)
             reloaded.close()
         } finally {
             file.delete()

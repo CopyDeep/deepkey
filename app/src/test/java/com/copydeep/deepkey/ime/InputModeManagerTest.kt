@@ -326,15 +326,15 @@ class InputModeManagerTest {
 
     @Test
     fun packSelectionMigrationBuildsNormalizedConfigFromSingleAndMultiLayouts() {
-        val legacyT9 = PackSelectionMigration.fromLegacy(
-            chineseLayout = ChineseLayout.T9,
+        val singleT9 = PackSelectionMigration.fromChineseLayouts(
+            chineseLayouts = setOf(ChineseLayout.T9),
             activePackId = KeyboardPackId.ZH_T9,
         )
-        assertEquals(listOf(KeyboardPackId.EN_QWERTY, KeyboardPackId.ZH_T9), legacyT9.enabledPackIds)
-        assertEquals(KeyboardPackId.ZH_T9, legacyT9.activePackId)
+        assertEquals(listOf(KeyboardPackId.EN_QWERTY, KeyboardPackId.ZH_T9), singleT9.enabledPackIds)
+        assertEquals(KeyboardPackId.ZH_T9, singleT9.activePackId)
 
-        val englishOnly = PackSelectionMigration.fromLegacy(
-            chineseLayout = null,
+        val englishOnly = PackSelectionMigration.fromChineseLayouts(
+            chineseLayouts = emptySet(),
             activePackId = KeyboardPackId.ZH_QWERTY,
         )
         assertEquals(listOf(KeyboardPackId.EN_QWERTY), englishOnly.enabledPackIds)
@@ -429,33 +429,11 @@ class InputModeManagerTest {
         assertTrue(defaults.fuzzyPinyinEnabled)
         assertTrue(defaults.pinyinCorrectionEnabled)
         assertTrue(defaults.mixedEnglishEnabled)
-        assertFalse(defaults.hasCustomizedFeatures())
-        assertFalse(defaults.hasCustomizedInteraction())
-        assertFalse(defaults.hasCustomizedSettings(isButtonNavigation = false))
 
-        val capsuleOff = defaults.copy(clipboardCapsuleEnabled = false)
-        assertTrue(defaults.hasSameAppearance(capsuleOff))
-        assertTrue(capsuleOff.hasCustomizedFeatures())
-        assertTrue(capsuleOff.hasCustomizedInteraction())
-        assertTrue(capsuleOff.hasCustomizedSettings(isButtonNavigation = false))
-
-        val fuzzyOff = defaults.copy(fuzzyPinyinEnabled = false)
-        assertTrue(defaults.hasSameAppearance(fuzzyOff))
-        assertTrue(fuzzyOff.hasCustomizedFeatures())
-        assertTrue(fuzzyOff.hasCustomizedInteraction())
-        assertTrue(fuzzyOff.hasCustomizedSettings(isButtonNavigation = false))
-
-        val correctionOff = defaults.copy(pinyinCorrectionEnabled = false)
-        assertTrue(defaults.hasSameAppearance(correctionOff))
-        assertTrue(correctionOff.hasCustomizedFeatures())
-        assertTrue(correctionOff.hasCustomizedInteraction())
-        assertTrue(correctionOff.hasCustomizedSettings(isButtonNavigation = false))
-
-        val mixedEnglishOff = defaults.copy(mixedEnglishEnabled = false)
-        assertTrue(defaults.hasSameAppearance(mixedEnglishOff))
-        assertTrue(mixedEnglishOff.hasCustomizedFeatures())
-        assertTrue(mixedEnglishOff.hasCustomizedInteraction())
-        assertTrue(mixedEnglishOff.hasCustomizedSettings(isButtonNavigation = false))
+        assertTrue(defaults.hasSameAppearance(defaults.copy(clipboardCapsuleEnabled = false)))
+        assertTrue(defaults.hasSameAppearance(defaults.copy(fuzzyPinyinEnabled = false)))
+        assertTrue(defaults.hasSameAppearance(defaults.copy(pinyinCorrectionEnabled = false)))
+        assertTrue(defaults.hasSameAppearance(defaults.copy(mixedEnglishEnabled = false)))
 
         assertTrue(KeyboardSettingsStore.isSettingsKey(KeyboardSettingsStore.KEY_CHINESE_LAYOUTS))
         assertTrue(KeyboardSettingsStore.isSettingsKey(KeyboardSettingsStore.KEY_CLIPBOARD_CAPSULE_ENABLED))
@@ -608,8 +586,8 @@ class InputModeManagerTest {
                 ),
             ),
         )
-        val migrated = PackSelectionMigration.fromLegacy(
-            chineseLayout = null,
+        val migrated = PackSelectionMigration.fromChineseLayouts(
+            chineseLayouts = emptySet(),
             activePackId = customSafeId,
             registry = customRegistry,
         )

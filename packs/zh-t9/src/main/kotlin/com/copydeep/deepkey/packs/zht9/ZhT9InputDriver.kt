@@ -139,7 +139,6 @@ class ZhT9InputDriver(
                 val wasChineseComposing = host.chineseInput.isComposing
                 host.exitKaomoji()
                 host.chineseInput.commitPending()
-                host.resetLearning()
                 val eligible = host.canCompose()
                 punctCycler.tap(set, allowComposing = eligible)
                 if (!eligible || wasChineseComposing) {
@@ -149,7 +148,6 @@ class ZhT9InputDriver(
             }
         }
         is ZhT9Event.PunctuationCandidateSelected -> {
-            host.resetLearning()
             if (!punctCycler.selectCandidate(payload.text)) {
                 host.commit(payload.text)
             }

@@ -25,6 +25,8 @@ internal class ImeLifecycleCoordinator(
     interface Host {
         val hasAttachedView: Boolean
         val isDriverComposing: Boolean
+        /** Current physical display rotation (`Surface.ROTATION_*`), or `-1` if unavailable. */
+        fun currentDisplayRotation(): Int = -1
 
         fun onSelectionChanged(selStart: Int, selEnd: Int)
         fun onSelectionChanged(
@@ -34,7 +36,6 @@ internal class ImeLifecycleCoordinator(
             candidatesEnd: Int,
         ) = onSelectionChanged(selStart, selEnd)
         fun resetSelection()
-        fun resetChineseLearning()
         fun confirmAuxiliaryTransient()
         fun resetAuxiliaryTransient()
         fun syncModeAndSuggestionsForEditor(context: EditorContext)
@@ -57,6 +58,13 @@ internal class ImeLifecycleCoordinator(
         fun restoreKaomojiStripIfEligible()
         fun syncClipboardFromSystemAndCapsule()
         fun cancelExternalComposing()
+        fun cancelExternalComposing(finishEditorSpan: Boolean) = cancelExternalComposing()
+        fun onComposingSelectionUpdated(
+            candidatesStart: Int,
+            candidatesEnd: Int,
+            selStart: Int,
+            selEnd: Int,
+        ): Boolean = false
         fun onChineseInputFinishView()
         fun teardownTransientViewUi()
         fun onChineseInputConfigurationChanged()
@@ -79,6 +87,7 @@ internal class ImeLifecycleCoordinator(
     private var lastViewFieldKey: EditorFieldKey? = null
     private var pendingUiState: KeyboardUiState? = null
     private var pendingFieldKey: EditorFieldKey? = null
+    private var lastDisplayRotation: Int = -1
 
     private val clearPendingUiState = Runnable {
         clearRotationSnapshot()
@@ -104,13 +113,19 @@ internal class ImeLifecycleCoordinator(
         val fieldKey = context.fieldKey
         val preResetState = host.snapshotUiState()
         val restorePreReset = restarting && previousFieldKey == fieldKey
+        if (detectPendingDisplayRotation()) {
+            captureRotationSnapshot(
+                fallbackFieldKey = previousFieldKey,
+                fallbackState = preResetState,
+            )
+            host.onChineseInputConfigurationChanged()
+        }
 
         invokeSuper()
 
         editorContext = context
         lastViewFieldKey = fieldKey
         host.onSelectionChanged(info.initialSelStart, info.initialSelEnd)
-        host.resetChineseLearning()
         composingSpan.reset()
         keyboardShown = true
         if (restarting && previousFieldKey == fieldKey) {
@@ -167,18 +182,36 @@ internal class ImeLifecycleCoordinator(
     ) {
         host.onSelectionChanged(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         val cancelledComposing = composingSpan.onSelectionUpdate(
-            host.isDriverComposing,
-            candidatesStart,
-            candidatesEnd,
+            hasLocalComposing = host.isDriverComposing,
+            candidatesStart = candidatesStart,
+            candidatesEnd = candidatesEnd,
+            selStart = newSelStart,
+            selEnd = newSelEnd,
         )
         if (cancelledComposing) {
-            host.cancelExternalComposing()
+            if (detectPendingDisplayRotation()) {
+                captureRotationSnapshot()
+                host.onChineseInputConfigurationChanged()
+            }
+            val finishEditorSpan = candidatesStart >= 0 && candidatesEnd > candidatesStart
+            host.cancelExternalComposing(finishEditorSpan)
         }
+        val syncedComposingCaret = !cancelledComposing &&
+            host.isDriverComposing &&
+            candidatesStart >= 0 &&
+            candidatesEnd > candidatesStart &&
+            host.onComposingSelectionUpdated(
+                candidatesStart = candidatesStart,
+                candidatesEnd = candidatesEnd,
+                selStart = newSelStart,
+                selEnd = newSelEnd,
+            )
         val skipEcho = !cancelledComposing &&
+            !syncedComposingCaret &&
             !host.isDriverComposing &&
             host.consumeExpectedSelectionEcho(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (keyboardShown && !skipEcho) {
-            if (cancelledComposing) {
+            if (cancelledComposing || syncedComposingCaret) {
                 host.refreshSuggestions()
             } else {
                 host.refreshSuggestionsFromSelectionUpdate()
@@ -187,6 +220,10 @@ internal class ImeLifecycleCoordinator(
     }
 
     fun onFinishInputView() {
+        if (detectPendingDisplayRotation()) {
+            captureRotationSnapshot()
+            host.onChineseInputConfigurationChanged()
+        }
         keyboardShown = false
         composingSpan.reset()
         host.confirmAuxiliaryTransient()
@@ -195,6 +232,10 @@ internal class ImeLifecycleCoordinator(
     }
 
     fun onBeforeConfigurationChanged() {
+        val currentRotation = host.currentDisplayRotation()
+        if (currentRotation >= 0) {
+            lastDisplayRotation = currentRotation
+        }
         host.confirmAuxiliaryTransient()
         captureRotationSnapshot()
         host.onChineseInputConfigurationChanged()
@@ -205,6 +246,10 @@ internal class ImeLifecycleCoordinator(
     }
 
     fun onFinishInput() {
+        if (detectPendingDisplayRotation()) {
+            captureRotationSnapshot()
+            host.onChineseInputConfigurationChanged()
+        }
         editorContext = null
         lastViewFieldKey = null
         host.resetSelection()
@@ -213,19 +258,40 @@ internal class ImeLifecycleCoordinator(
     }
 
     fun onDestroy() {
+        lastDisplayRotation = -1
         clearRotationSnapshot()
     }
 
-    private fun captureRotationSnapshot() {
-        val state = host.snapshotUiState()
-        val fieldKey = editorContext?.fieldKey
-        if (state == null || fieldKey == null) {
-            clearRotationSnapshot()
+    private fun detectPendingDisplayRotation(): Boolean {
+        val current = host.currentDisplayRotation()
+        if (current < 0) return false
+        val previous = lastDisplayRotation
+        lastDisplayRotation = current
+        return previous >= 0 && previous != current
+    }
+
+    private fun captureRotationSnapshot(
+        fallbackFieldKey: EditorFieldKey? = null,
+        fallbackState: KeyboardUiState? = null,
+    ) {
+        if (!keyboardShown && pendingUiState != null) {
+            // Transient UI (emoji/clipboard/kaomoji) was already torn down in
+            // onFinishInputView(); keep the pre-teardown snapshot captured when
+            // early rotation was detected.
+            scheduleClearRotationSnapshot()
             return
         }
-        pendingUiState = state
-        pendingFieldKey = fieldKey
-        scheduleClearRotationSnapshot()
+        val state = host.snapshotUiState() ?: fallbackState
+        val fieldKey = editorContext?.fieldKey ?: fallbackFieldKey
+        if (state != null && fieldKey != null) {
+            pendingUiState = state
+            pendingFieldKey = fieldKey
+            scheduleClearRotationSnapshot()
+        } else if (pendingUiState != null) {
+            scheduleClearRotationSnapshot()
+        } else {
+            clearRotationSnapshot()
+        }
     }
 
     private fun restoreRotationSnapshot(fieldKey: EditorFieldKey): KeyboardUiState? {

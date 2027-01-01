@@ -45,12 +45,11 @@ class EnglishPredictorTest {
     private fun predictor(history: UserHistory? = null) =
         EnglishPredictor(FakeLexicon(), history, prior = { 1.0 })
 
-    private fun recordingHistory(recorded: MutableList<Pair<String?, String>>) =
+    private fun recordingHistory(recorded: MutableList<String>) =
         object : UserHistory {
             override fun wordCount(word: String): Int = 0
-            override fun bigramCount(previousWord: String, word: String): Int = 0
-            override fun record(previousWord: String?, word: String) {
-                recorded += previousWord to word
+            override fun record(word: String) {
+                recorded += word
             }
         }
 
@@ -117,7 +116,6 @@ class EnglishPredictorTest {
 
         assertEquals(listOf("I", "The", "I'm"), suggestions.map { it.label })
         assertTrue(suggestions.all { it.kind == SuggestionKind.PREDICTION })
-        assertTrue(suggestions.all { it.previousWord == null })
     }
 
     @Test
@@ -126,7 +124,6 @@ class EnglishPredictorTest {
 
         assertEquals(listOf("I", "The", "I'm"), suggestions.map { it.label })
         assertTrue(suggestions.all { it.kind == SuggestionKind.PREDICTION })
-        assertTrue(suggestions.all { it.previousWord == null })
     }
 
     @Test
@@ -139,14 +136,14 @@ class EnglishPredictorTest {
     }
 
     @Test
-    fun recordWordBeforeDoesNotLearnCrossSentenceBigrams() {
-        val recorded = mutableListOf<Pair<String?, String>>()
+    fun recordWordBeforeRecordsTrailingWordOnlyWithoutBigrams() {
+        val recorded = mutableListOf<String>()
         val predictor = predictor(recordingHistory(recorded))
 
         predictor.recordWordBefore("Hello. World")
         predictor.recordWordBefore("First\nSecond")
 
-        assertEquals(listOf(null to "world", null to "second"), recorded)
+        assertEquals(listOf("world", "second"), recorded)
     }
 
     @Test
@@ -172,15 +169,20 @@ class EnglishPredictorTest {
     }
 
     @Test
-    fun localHistoryCanReorderCompletions() {
+    fun localHistoryCanReorderCompletionsWithoutAffectingStaticPredictions() {
         val history = object : UserHistory {
-            override fun wordCount(word: String): Int = if (word == "hell") 10_000 else 0
-            override fun bigramCount(previousWord: String, word: String): Int = 0
-            override fun record(previousWord: String?, word: String) = Unit
+            override fun wordCount(word: String): Int = when (word) {
+                "hell", "think" -> 10_000
+                else -> 0
+            }
+            override fun record(word: String) = Unit
         }
 
-        // The literal cell stays first; the boosted word wins among completions.
+        // Active prefix: literal cell stays first; learned word count boosts completions.
         assertEquals("hell", predictor(history).suggest("hel")[1].label)
+
+        // Idle post-space next-word predictions stay 100% static (unaffected by learned word counts).
+        assertEquals(listOf("am", "have", "think"), predictor(history).suggest("I ").map { it.label })
     }
 
     @Test
@@ -194,21 +196,21 @@ class EnglishPredictorTest {
     }
 
     @Test
-    fun aCompletedWordIsRecordedWithItsContext() {
-        val recorded = mutableListOf<Pair<String?, String>>()
+    fun aCompletedWordIsRecordedNormalized() {
+        val recorded = mutableListOf<String>()
 
         predictor(recordingHistory(recorded)).recordWordBefore("I want")
 
-        assertEquals(listOf("I" to "want"), recorded)
+        assertEquals(listOf("want"), recorded)
     }
 
     @Test
     fun acceptingASuggestionIsRecordedNormalized() {
-        val recorded = mutableListOf<Pair<String?, String>>()
+        val recorded = mutableListOf<String>()
 
-        predictor(recordingHistory(recorded)).recordCommitted("Hello!", "there")
+        predictor(recordingHistory(recorded)).recordCommitted("Hello!")
 
-        assertEquals(listOf("there" to "hello"), recorded)
+        assertEquals(listOf("hello"), recorded)
     }
 
     @Test
@@ -305,16 +307,16 @@ class EnglishPredictorTest {
 
     @Test
     fun digitTokensAreNotLearned() {
-        val recorded = mutableListOf<Pair<String?, String>>()
+        val recorded = mutableListOf<String>()
         val history = recordingHistory(recorded)
         val predictor = predictor(history)
 
-        predictor.recordCommitted("on123", "The")
+        predictor.recordCommitted("on123")
         predictor.recordWordBefore("The on123")
         assertTrue(recorded.isEmpty())
 
-        predictor.recordCommitted("hello", "The")
-        assertEquals(listOf("The" to "hello"), recorded)
+        predictor.recordCommitted("hello")
+        assertEquals(listOf("hello"), recorded)
     }
 
     @Test
@@ -352,31 +354,12 @@ class EnglishPredictorTest {
     }
 
     @Test
-    fun digitBearingPreviousWordIsDroppedFromBigramLearning() {
-        val recorded = mutableListOf<Pair<String?, String>>()
-        val predictor = predictor(recordingHistory(recorded))
-
-        predictor.recordWordBefore("123456 hello")
-        predictor.recordCommitted("world", "987654")
-        predictor.recordWordBefore("hello' world")
-
-        assertEquals(
-            listOf(
-                null to "hello",
-                null to "world",
-                "hello" to "world",
-            ),
-            recorded,
-        )
-    }
-
-    @Test
     fun curlyApostropheNormalizesForCompletionsPredictionsAndLearning() {
         val lexicon = AssetLexicon.fromEntries(
             words = listOf(WordEntry("don't", 3000L, "don't")),
             bigrams = mapOf("don't" to listOf(WordEntry("know", 1000L, "know"))),
         )
-        val recorded = mutableListOf<Pair<String?, String>>()
+        val recorded = mutableListOf<String>()
         val predictor = EnglishPredictor(lexicon, recordingHistory(recorded), prior = { 1.0 })
 
         val completions = predictor.suggest("don’")
@@ -386,12 +369,12 @@ class EnglishPredictorTest {
         assertEquals("know", next.first().label)
 
         predictor.recordWordBefore("don’t know")
-        assertEquals(listOf("don't" to "know"), recorded)
+        assertEquals(listOf("know"), recorded)
     }
 
     @Test
     fun previousWordStopsAtCjkEmojiAndNonWhitespacePunctuation() {
-        val recorded = mutableListOf<Pair<String?, String>>()
+        val recorded = mutableListOf<String>()
         val predictor = predictor(recordingHistory(recorded))
 
         predictor.recordWordBefore("hello你好 world")
@@ -400,12 +383,7 @@ class EnglishPredictorTest {
         predictor.recordWordBefore("hello) world")
 
         assertEquals(
-            listOf(
-                null to "world",
-                null to "world",
-                null to "world",
-                null to "world",
-            ),
+            listOf("world", "world", "world", "world"),
             recorded,
         )
         // Must not predict "there" (the continuation of "hello") across a comma.
@@ -466,7 +444,7 @@ class EnglishPredictorTest {
                 "hello" to listOf(WordEntry("there", 9_000L)),
             ),
         )
-        val recorded = mutableListOf<Pair<String?, String>>()
+        val recorded = mutableListOf<String>()
         val predictor = EnglishPredictor(lexicon, recordingHistory(recorded), prior = { 1.0 })
 
         // Quoted prefix completes cleanly and replacePrefix preserves the opening quote.
@@ -482,38 +460,34 @@ class EnglishPredictorTest {
         // Quoted completed word learns clean word without leading/trailing apostrophes.
         predictor.recordWordBefore("I said 'hello'")
         predictor.recordWordBefore("'hello' world")
-        predictor.recordCommitted("'Hello'", "'There'")
+        predictor.recordCommitted("'Hello'")
         assertEquals(
-            listOf(
-                null to "hello",
-                "hello" to "world",
-                "There" to "hello",
-            ),
+            listOf("hello", "world", "hello"),
             recorded,
         )
 
-        // Bigram prediction after a quoted word still hits the lexicon.
+        // Static bigram prediction after a quoted word still hits the lexicon.
         val afterQuoted = predictor.suggest("I said 'hello' ")
         assertEquals("there", afterQuoted.first().label)
     }
 
     @Test
     fun wordsExceedingMaxLearnableLengthAreIgnored() {
-        val recorded = mutableListOf<Pair<String?, String>>()
+        val recorded = mutableListOf<String>()
         val predictor = predictor(recordingHistory(recorded))
         val exact32 = "a".repeat(32)
         val tooLong33 = "a".repeat(33)
 
-        predictor.recordCommitted(tooLong33, "hello")
+        predictor.recordCommitted(tooLong33)
         predictor.recordWordBefore("hello $tooLong33")
         assertTrue(recorded.isEmpty())
 
-        predictor.recordCommitted(exact32, "hello")
-        assertEquals(listOf("hello" to exact32), recorded)
+        predictor.recordCommitted(exact32)
+        assertEquals(listOf(exact32), recorded)
     }
 
     @Test
-    fun learnedOovWordsAndBigramsRecallAtCountTwoWithSchemeBCasingAndSlotGuardrails() {
+    fun learnedOovWordsRecallDuringActiveTypingOnlyAndNeverLeakIntoIdlePredictions() {
         val file = File.createTempFile("en-predictor-oov", ".tsv").apply { delete() }
         try {
             var now = 1_700_000_000L
@@ -537,7 +511,7 @@ class EnglishPredictorTest {
             val history = FileUserHistory.load(file, clockSeconds = { now })
             val predictor = EnglishPredictor(lexicon, history, prior = { 1.0 })
 
-            // Single occurrence (count = 1) must NOT surface as OOV completion or new bigram.
+            // Single occurrence (count = 1) must NOT surface as OOV completion or idle prediction.
             predictor.recordWordBefore("using DeepKey")
             predictor.recordWordBefore("typo tehx")
             assertFalse(predictor.suggest("deepk").any { it.label == "DeepKey" })
@@ -545,13 +519,21 @@ class EnglishPredictorTest {
             assertFalse(predictor.suggest("using ").any { it.label == "DeepKey" })
 
             // Second occurrence (count = 2) unlocks OOV completion + Scheme-B camelCase display
-            // ahead of 1-edit fallback corrections ("deep"), and fills empty static bigram slots.
+            // ahead of 1-edit fallback corrections ("deep"), yet NEVER leaks into idle next-word
+            // predictions after space or empty field.
             now += 60
             predictor.recordWordBefore("using DeepKey")
             assertEquals(listOf("“deepk”", "DeepKey", "deep"), predictor.suggest("deepk").map { it.label })
             assertEquals(listOf("“deepkey”", "DeepKey"), predictor.suggest("deepkey").map { it.label })
             assertEquals(listOf("“DeepKey”"), predictor.suggest("DeepKey").map { it.label })
-            assertEquals("DeepKey", predictor.suggest("using ").first().label)
+            assertFalse(
+                "learned OOV must never surface passively after preceding word",
+                predictor.suggest("using ").any { it.label.equals("deepkey", ignoreCase = true) },
+            )
+            assertFalse(
+                "learned OOV must never surface on empty field",
+                predictor.suggest("").any { it.label.equals("deepkey", ignoreCase = true) },
+            )
 
             // 3-char prefix keeps static Slot 1 ("deep") and surfaces OOV "DeepKey" at Slot 2.
             val dee = predictor.suggest("dee")
@@ -596,16 +578,19 @@ class EnglishPredictorTest {
             assertEquals(listOf("“lgt”", "lgtm"), predictor.suggest("lgt").map { it.label })
             assertEquals(listOf("“deepk”", "DeepKey", "deep"), predictor.suggest("deepk").map { it.label })
 
-            // Bigram promotion reserves at least one slot for static continuations ("good morning").
-            repeat(2) {
+            // Repeated sequences after "good " never displace static next-word predictions.
+            repeat(3) {
                 now += 10
                 predictor.recordWordBefore("good DeepKey")
                 predictor.recordWordBefore("good zkSync")
                 predictor.recordWordBefore("good kote")
             }
             val afterGood = predictor.suggest("good ").map { it.label }
-            assertEquals(3, afterGood.size)
-            assertTrue("static continuation 'morning' must keep at least 1 slot: $afterGood", "morning" in afterGood)
+            assertEquals("morning", afterGood.first())
+            assertTrue(
+                "learned words must not appear in post-space predictions: $afterGood",
+                afterGood.none { it.equals("deepkey", true) || it.equals("zksync", true) || it == "kote" },
+            )
             history.close()
         } finally {
             file.delete()

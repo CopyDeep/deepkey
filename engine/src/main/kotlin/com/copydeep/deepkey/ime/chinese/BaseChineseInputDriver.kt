@@ -4,7 +4,6 @@ import com.copydeep.deepkey.core.spi.PackCustomEvent
 import com.copydeep.deepkey.core.spi.PackInputDriver
 import com.copydeep.deepkey.core.spi.PackKeyEvent
 import com.copydeep.deepkey.ime.ChineseInputController
-import com.copydeep.deepkey.ime.prediction.ChinesePredictor
 
 /**
  * Shared host contract implemented by `:app` for Chinese composing keyboard
@@ -14,14 +13,11 @@ interface ChineseDriverHost {
     val chineseInput: ChineseInputController
     fun canCompose(): Boolean
     fun isLearningAllowed(): Boolean
-    fun textBeforeCursor(maxChars: Int): CharSequence?
     fun commit(text: String)
     fun delete(isRepeat: Boolean): Boolean
     fun space()
     fun performReturn()
     fun moveCursor(direction: Int): Boolean
-    fun resetLearning()
-    fun onPredictionCommitted(text: String, contextBefore: CharSequence?)
     fun onBeforeCandidateSelect() = Unit
     fun exitKaomoji()
     fun openKaomojiStrip(): Boolean
@@ -60,7 +56,6 @@ abstract class BaseChineseInputDriver(
             if (chineseHost.chineseInput.inputChar(event.text, event.tapHint)) {
                 chineseHost.refreshSuggestions()
             } else {
-                chineseHost.resetLearning()
                 chineseHost.commit(event.text)
                 chineseHost.refreshSuggestions()
             }
@@ -76,7 +71,6 @@ abstract class BaseChineseInputDriver(
             } else {
                 chineseHost.chineseInput.commitPending()
             }
-            chineseHost.resetLearning()
             chineseHost.commit(event.text)
             chineseHost.refreshSuggestions()
             true
@@ -86,14 +80,23 @@ abstract class BaseChineseInputDriver(
             if (handleDeleteBeforeChinese(event.isRepeat)) {
                 chineseHost.refreshSuggestions()
                 true
-            } else if (chineseHost.chineseInput.delete(isRepeat = event.isRepeat)) {
-                chineseHost.refreshSuggestions()
-                true
             } else {
-                chineseHost.resetLearning()
-                val deleted = chineseHost.delete(event.isRepeat)
-                chineseHost.refreshSuggestions()
-                deleted
+                when (chineseHost.chineseInput.deleteWithResult(isRepeat = event.isRepeat)) {
+                    ChineseInputController.DeleteResult.CONSUMED -> {
+                        chineseHost.refreshSuggestions()
+                        true
+                    }
+                    ChineseInputController.DeleteResult.BLOCKED_AT_START -> {
+                        // Clamped at start of composing span: do not delete external
+                        // text, do not touch InputConnection, and stop hold-repeat.
+                        false
+                    }
+                    ChineseInputController.DeleteResult.NOT_COMPOSING -> {
+                        val deleted = chineseHost.delete(event.isRepeat)
+                        chineseHost.refreshSuggestions()
+                        deleted
+                    }
+                }
             }
         }
         PackKeyEvent.DeleteRepeatEnded -> {
@@ -106,7 +109,6 @@ abstract class BaseChineseInputDriver(
             if (chineseHost.chineseInput.space()) {
                 chineseHost.refreshSuggestions()
             } else {
-                chineseHost.resetLearning()
                 chineseHost.space()
                 chineseHost.refreshSuggestions()
             }
@@ -116,7 +118,6 @@ abstract class BaseChineseInputDriver(
             val wasComposing = chineseHost.chineseInput.isComposing
             finishPackTransientBeforeInput()
             val committedPinyin = chineseHost.chineseInput.commitTypedLetters()
-            chineseHost.resetLearning()
             if (wasComposing && committedPinyin) {
                 chineseHost.refreshSuggestions()
             } else {
@@ -127,15 +128,23 @@ abstract class BaseChineseInputDriver(
         }
         is PackKeyEvent.MoveCursor -> {
             finishPackTransientBeforeInput()
-            val committedPinyin = chineseHost.chineseInput.commitTypedLetters()
-            chineseHost.resetLearning()
-            val moved = chineseHost.moveCursor(event.direction)
-            if (committedPinyin || moved) {
-                chineseHost.refreshSuggestions()
+            when (chineseHost.chineseInput.moveCursorInComposing(event.direction)) {
+                ChineseInputController.MoveInComposingResult.MOVED -> true
+                ChineseInputController.MoveInComposingResult.CLAMPED -> false
+                ChineseInputController.MoveInComposingResult.NOT_HANDLED,
+                ChineseInputController.MoveInComposingResult.FALLBACK_COMMIT_AND_MOVE,
+                -> {
+                    val committedPinyin = chineseHost.chineseInput.commitTypedLetters()
+                    val moved = chineseHost.moveCursor(event.direction)
+                    if (committedPinyin || moved) {
+                        chineseHost.refreshSuggestions()
+                    }
+                    committedPinyin || moved
+                }
             }
-            committedPinyin || moved
         }
         PackKeyEvent.TrackpadEnded -> {
+            chineseHost.chineseInput.finishTrackpadCursorMove()
             chineseHost.refreshSuggestions()
             true
         }
@@ -150,14 +159,7 @@ abstract class BaseChineseInputDriver(
         }
         is PackKeyEvent.PredictionSelected -> {
             finishPackTransientBeforeInput()
-            val learningAllowed = chineseHost.isLearningAllowed()
-            val before = if (learningAllowed) {
-                chineseHost.textBeforeCursor(ChinesePredictor.CONTEXT_CHARS)
-            } else {
-                null
-            }
             chineseHost.commit(event.text)
-            chineseHost.onPredictionCommitted(event.text, before)
             chineseHost.refreshSuggestions()
             true
         }
@@ -173,7 +175,6 @@ abstract class BaseChineseInputDriver(
             }
         }
         is PackKeyEvent.KaomojiSelected -> {
-            chineseHost.resetLearning()
             if (chineseHost.isLearningAllowed()) {
                 chineseHost.recordKaomoji(event.text)
             }
@@ -204,11 +205,16 @@ abstract class BaseChineseInputDriver(
         }
     }
 
+    override fun onExternalComposingCancelled() {
+        chineseHost.exitKaomoji()
+        onAfterReset()
+        chineseHost.chineseInput.onExternalComposingCancelled()
+    }
+
     override fun onReset() {
         chineseHost.exitKaomoji()
         onAfterReset()
         chineseHost.chineseInput.reset()
-        chineseHost.resetLearning()
     }
 
     companion object {

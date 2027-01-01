@@ -41,6 +41,23 @@
             android:textColor="@color/ios_text_primary"
             android:textSize="17sp"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/subpage_action"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end|center_vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="8dp"
+            android:textColor="@color/text_ios_reset"
+            android:textSize="24sp"
+            android:visibility="gone" />
     </FrameLayout>
 
     <View

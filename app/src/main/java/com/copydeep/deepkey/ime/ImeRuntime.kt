@@ -1,9 +1,11 @@
 package com.copydeep.deepkey.ime
 
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import com.copydeep.deepkey.core.model.ClipboardTab
 import com.copydeep.deepkey.core.model.EmojiData
@@ -20,9 +22,8 @@ import com.copydeep.deepkey.ime.chinese.PendingChineseEngine
 import com.copydeep.deepkey.ime.clipboard.ClipboardCoordinator
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
-import com.copydeep.deepkey.ime.prediction.ChineseLearningTracker
+import com.copydeep.deepkey.ime.phrase.CustomPhraseStore
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
-import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.ime.prediction.Suggestion
 import com.copydeep.deepkey.keyboard.KeyboardUiState
@@ -108,15 +109,6 @@ internal class ImeRuntime(
         isChineseMode = { activeCapabilities.usesComposingEngine },
         canCompose = { chineseEligible() },
         textBeforeCursor = inputController::textBeforeCursor,
-        onWordCommitted = { committed, contextBefore ->
-            chineseLearning.onChineseCommitted(
-                committed = committed,
-                contextBeforeWord = contextBefore,
-                fromPrediction = false,
-                learningAllowed = allowsPersonalizedLearning(),
-            )
-        },
-        isLearningAllowed = ::allowsPersonalizedLearning,
         onComposingSpanEnded = composingSpan::reset,
     )
 
@@ -144,23 +136,6 @@ internal class ImeRuntime(
         },
     )
 
-    val chineseHistory: FileChineseUserHistory = FileChineseUserHistory.loadAsync(
-        file = StoragePaths.chinesePredictionHistoryFile(service),
-        executor = HistorySaveScheduler::execute,
-        onLoaded = {
-            handler.post {
-                if (!destroyed && activeCapabilities.usesComposingEngine && keyboardShown) {
-                    suggestions.refresh(refreshAutoCaps = false)
-                }
-            }
-        },
-    )
-
-    val chineseLearning: ChineseLearningTracker = ChineseLearningTracker(
-        history = chineseHistory,
-        matchedHeadProvider = { before -> resources.chinesePredictor?.matchedHead(before) },
-    )
-
     val emojiHistory: EmojiHistoryStore = EmojiHistoryStore.loadAsync(
         file = StoragePaths.emojiHistoryFile(service),
         executor = HistorySaveScheduler::execute,
@@ -180,6 +155,17 @@ internal class ImeRuntime(
             }
         },
     )
+
+    private val customPhrases: CustomPhraseStore = CustomPhraseStore.shared(service)
+
+    private val customPhraseListener = CustomPhraseStore.Listener { index ->
+        if (!destroyed) {
+            inputSession?.setCustomPhrases(index)
+            if (keyboardShown) {
+                suggestions.refresh(refreshAutoCaps = false)
+            }
+        }
+    }
 
     val clipboard: ClipboardCoordinator = ClipboardCoordinator(
         context = service,
@@ -255,7 +241,6 @@ internal class ImeRuntime(
         context = service,
         handler = handler,
         englishHistory = englishHistory,
-        chineseHistory = chineseHistory,
         kaomojiHistory = kaomojiHistory,
         rime = rime,
         host = createResourceHost(),
@@ -296,11 +281,11 @@ internal class ImeRuntime(
 
     private val userDataBridge = UserDataServiceBridge(
         englishHistory = englishHistory,
-        chineseHistory = chineseHistory,
         emojiHistory = emojiHistory,
         kaomojiHistory = kaomojiHistory,
         clipboard = clipboard,
         rime = rime,
+        legacyChineseHistoryFile = StoragePaths.chinesePredictionHistoryFile(service),
         host = createUserDataBridgeHost(),
     )
 
@@ -309,10 +294,26 @@ internal class ImeRuntime(
         modeManager.register()
         clipboard.attach()
         modeManager.syncFromStore(persistResolved = true, refreshView = false)
+        // Scrub any legacy idle Chinese prediction history file left by earlier versions.
+        val legacyChineseHistory = StoragePaths.chinesePredictionHistoryFile(service)
+        HistorySaveScheduler.execute {
+            StoragePaths.deleteFileAndTemp(legacyChineseHistory)
+        }
         inputSession = InputSession(
             predictor = null,
             chinese = PendingChineseEngine(activeCapabilities.chineseSchema),
-        )
+        ).apply {
+            setCustomPhrases(customPhrases.currentIndex)
+        }
+        customPhrases.addListener(customPhraseListener)
+        customPhrases.ensureHydratedAsync { index ->
+            if (!destroyed) {
+                inputSession?.setCustomPhrases(index)
+                if (keyboardShown) {
+                    suggestions.refresh(refreshAutoCaps = false)
+                }
+            }
+        }
         if (currentSettings.chineseEnabled) {
             rime.ensureAssets()
             if (activeCapabilities.usesComposingEngine) {
@@ -364,8 +365,12 @@ internal class ImeRuntime(
         capsuleInsets.computeInsets(outInsets = outInsets, surface = currentView)
     }
 
+    fun shouldSuppressFinishComposingForRotation(): Boolean =
+        chineseInput.isPreservingAcrossRotation
+
     fun destroy() {
         destroyed = true
+        customPhrases.removeListener(customPhraseListener)
         resources.destroy()
         modeManager.unregister()
         driversByPackId.values.forEach { it.onReset() }
@@ -378,7 +383,6 @@ internal class ImeRuntime(
         // detaching from UserDataManager so any subsequent offline inspect on
         // the same single-thread scheduler observes the flushed state.
         englishHistory.close(async = true)
-        chineseHistory.close(async = true)
         emojiHistory.close(async = true)
         kaomojiHistory.close(async = true)
         clipboard.close(async = true)
@@ -408,7 +412,7 @@ internal class ImeRuntime(
         override fun performReturn() = inputController.performReturn(editorInfo)
         override fun moveCursor(direction: Int): Boolean = inputController.moveCursor(direction, editorInfo)
         override fun onBeforeNonChineseInput() {
-            eventRouter.finishTransientInput(resetLearning = true)
+            eventRouter.finishTransientInput()
         }
         override fun refreshSuggestions(refreshAutoCaps: Boolean) {
             suggestions.refresh(refreshAutoCaps = refreshAutoCaps)
@@ -419,22 +423,11 @@ internal class ImeRuntime(
         override val chineseInput: ChineseInputController get() = this@ImeRuntime.chineseInput
         override fun canCompose(): Boolean = chineseEligible()
         override fun isLearningAllowed(): Boolean = allowsPersonalizedLearning()
-        override fun textBeforeCursor(maxChars: Int): CharSequence? =
-            service.currentInputConnection?.getTextBeforeCursor(maxChars, 0)
         override fun commit(text: String) = inputController.commit(text)
         override fun delete(isRepeat: Boolean): Boolean = inputController.delete(editorInfo, isRepeat = isRepeat)
         override fun space() = inputController.space()
         override fun performReturn() = inputController.performReturn(editorInfo)
         override fun moveCursor(direction: Int): Boolean = inputController.moveCursor(direction, editorInfo)
-        override fun resetLearning() = chineseLearning.reset()
-        override fun onPredictionCommitted(text: String, contextBefore: CharSequence?) {
-            chineseLearning.onChineseCommitted(
-                committed = text,
-                contextBeforeWord = contextBefore,
-                fromPrediction = true,
-                learningAllowed = allowsPersonalizedLearning(),
-            )
-        }
         override fun exitKaomoji() = resources.exitKaomojiTransient()
         override fun openKaomojiStrip(): Boolean = resources.openKaomojiStripAsync()
         override fun recordKaomoji(text: String) = kaomojiHistory.record(text)
@@ -496,7 +489,6 @@ internal class ImeRuntime(
         override fun syncClipboardEntriesToView() = clipboard.syncEntriesToView()
         override fun requestHideSelf() = service.requestHideSelf(0)
         override fun onEmojiSelected(text: String) {
-            chineseLearning.reset()
             if (allowsPersonalizedLearning()) {
                 emojiHistory.record(text)
                 currentView?.setEmojiHistory(emojiHistory.sorted())
@@ -504,7 +496,6 @@ internal class ImeRuntime(
             inputController.commit(text)
         }
         override fun onClipboardEntrySelected(text: String) {
-            chineseLearning.reset()
             clipboard.consumePendingCapsuleIfMatches(text)
             inputController.commit(text)
         }
@@ -516,13 +507,24 @@ internal class ImeRuntime(
         override fun commitDirect(text: String) = inputController.commit(text)
         override fun invalidateKaomojiRequest() = resources.invalidateKaomojiRequest()
         override fun exitKaomojiTransient() = resources.exitKaomojiTransient()
-        override fun resetLearning() = chineseLearning.reset()
         override fun refreshSuggestions() = suggestions.refresh()
+    }
+
+    private fun currentDisplayRotation(): Int {
+        val decorDisplay = service.window?.window?.decorView?.display
+        if (decorDisplay != null) return decorDisplay.rotation
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val display = runCatching { service.display }.getOrNull()
+            if (display != null) return display.rotation
+        }
+        @Suppress("DEPRECATION")
+        return service.getSystemService(WindowManager::class.java)?.defaultDisplay?.rotation ?: -1
     }
 
     private fun createLifecycleHost(): ImeLifecycleCoordinator.Host = object : ImeLifecycleCoordinator.Host {
         override val hasAttachedView: Boolean get() = currentView != null
         override val isDriverComposing: Boolean get() = activeDriver().isComposing
+        override fun currentDisplayRotation(): Int = this@ImeRuntime.currentDisplayRotation()
 
         override fun onSelectionChanged(selStart: Int, selEnd: Int) =
             inputController.onSelectionChanged(selStart, selEnd)
@@ -544,7 +546,6 @@ internal class ImeRuntime(
             candidatesStart,
             candidatesEnd,
         )
-        override fun resetChineseLearning() = chineseLearning.reset()
         override fun confirmAuxiliaryTransient() {
             activeDriver().onConfirmAuxiliaryTransient()
         }
@@ -587,9 +588,22 @@ internal class ImeRuntime(
             clipboard.syncFromSystem(fromListener = false)
             currentView?.let { capsuleInsets.syncVisibility(it, animate = false) }
         }
-        override fun cancelExternalComposing() {
-            activeDriver().onReset()
+        override fun cancelExternalComposing() = cancelExternalComposing(finishEditorSpan = false)
+        override fun cancelExternalComposing(finishEditorSpan: Boolean) {
+            if (finishEditorSpan) inputController.finishComposing()
+            activeDriver().onExternalComposingCancelled()
         }
+        override fun onComposingSelectionUpdated(
+            candidatesStart: Int,
+            candidatesEnd: Int,
+            selStart: Int,
+            selEnd: Int,
+        ): Boolean = chineseInput.onEditorSelectionInsideComposing(
+            candidatesStart = candidatesStart,
+            candidatesEnd = candidatesEnd,
+            selStart = selStart,
+            selEnd = selEnd,
+        )
         override fun onChineseInputFinishView() = chineseInput.onFinishInputView()
         override fun teardownTransientViewUi() {
             capsuleInsets.hide()
@@ -612,7 +626,6 @@ internal class ImeRuntime(
         override fun onFinishInputCleanup() {
             resources.exitKaomojiTransient()
             activeDriver().onResetAuxiliaryTransient()
-            chineseLearning.reset()
             chineseInput.onFinishInput()
         }
     }
@@ -678,7 +691,6 @@ internal class ImeRuntime(
                 // unselected candidate is discarded.
                 eventRouter.finishTransientInput(
                     chineseCommit = ImeEventRouter.ChineseCommit.TYPED_LETTERS,
-                    resetLearning = true,
                 )
             } else {
                 // Focus switched to another editor: discard old in-memory

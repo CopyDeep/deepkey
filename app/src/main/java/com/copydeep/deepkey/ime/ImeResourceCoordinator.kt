@@ -13,7 +13,6 @@ import com.copydeep.deepkey.ime.prediction.AssetLexicon
 import com.copydeep.deepkey.ime.prediction.ChineseAssetLexicon
 import com.copydeep.deepkey.ime.prediction.ChinesePredictor
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
-import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import java.util.concurrent.ExecutorService
@@ -30,7 +29,6 @@ internal class ImeResourceCoordinator(
     private val context: Context,
     handler: Handler,
     private val englishHistory: FileUserHistory,
-    private val chineseHistory: FileChineseUserHistory,
     private val kaomojiHistory: KaomojiHistoryStore,
     private val rime: RimeController,
     private val host: Host,
@@ -79,7 +77,7 @@ internal class ImeResourceCoordinator(
         logTag = "ChinesePredictionLoader",
         cacheResult = true,
         shouldCache = { it.isReady },
-        load = { app -> ChinesePredictor(ChineseAssetLexicon.load(app), chineseHistory) },
+        load = { app -> ChinesePredictor(ChineseAssetLexicon.load(app)) },
     )
 
     private val emojiLoader = AsyncResourceLoader(

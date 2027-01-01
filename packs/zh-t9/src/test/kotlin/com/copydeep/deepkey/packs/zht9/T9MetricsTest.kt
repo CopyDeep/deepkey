@@ -55,6 +55,22 @@ class T9MetricsTest {
             m.totalHeightPx <= (1920f * T9Metrics.MAX_PORTRAIT_T9_HEIGHT_RATIO + 2f),
         )
         assertTrue(m.scaleY < m.scaleX)
+
+        // 16:9 high-DPI with 3-button navigation bar (168px) must also stay within the 42% cap.
+        val button16x9 = KeyboardEnvironment.synthetic(
+            windowWidthPx = 1080,
+            density = 3.5f,
+            displayWidthPx = 1080,
+            displayHeightPx = 1920,
+            isButtonNavigation = true,
+            navigationBarBottomInsetPx = 168,
+        )
+        val mButton = T9Metrics.computePortrait(button16x9, suggestionBarVisible = true)
+        assertEquals(168, mButton.bottomExtensionPx)
+        assertTrue(
+            "3-button portrait T9 total height ${mButton.totalHeightPx} must stay within 42% cap",
+            mButton.totalHeightPx <= (1920f * T9Metrics.MAX_PORTRAIT_T9_HEIGHT_RATIO + 1f),
+        )
     }
 
     @Test

@@ -57,14 +57,80 @@ interface ClipboardViewGateway {
 }
 
 /**
+ * Outcome of a synchronous read-back verifying where the host editor's caret
+ * actually sits inside the active composing span (acting as a FIFO barrier
+ * behind prior asynchronous `InputConnection.setSelection` calls).
+ */
+sealed interface ComposingCaretVerification {
+    /** Host confirmed the caret landed at the expected offset. */
+    data class Verified(val caretIndex: Int) : ComposingCaretVerification
+
+    /** Host ignored or clamped `setSelection`; caret actually sits at [caretIndex]. */
+    data class Corrected(val caretIndex: Int) : ComposingCaretVerification
+
+    /** Host neither echoed selection updates nor exposed readable context. */
+    data object Unverified : ComposingCaretVerification
+}
+
+/**
+ * Outcome of replacing existing text with a composing span and optional
+ * mid-span caret position (e.g. during rotation restore).
+ */
+enum class ComposingReplaceResult {
+    /** Text mismatch against readable editor context; no span restored. */
+    FAILED,
+    /** InputConnection was null, inactive, or transiently rejected the write (e.g. stale IC during rotation). */
+    CONNECTION_UNAVAILABLE,
+    /** Composing text was replaced cleanly, with the editor caret left at the end of the span. */
+    REPLACED_AT_END,
+    /** Composing text was replaced and `setSelection` succeeded for a mid-span caret. */
+    REPLACED_AT_CARET,
+}
+
+/**
  * Narrow gateway encapsulating reads and writes against Android's
  * `InputConnection` so IME controllers and pack drivers remain JVM-testable.
  */
 interface EditorGateway {
     fun textBeforeCursor(maxChars: Int): CharSequence?
+    fun textAfterCursor(maxChars: Int): CharSequence? = null
     fun commit(text: String)
     fun batchEdit(block: () -> Unit)
     fun setComposingText(text: String)
+
+    /**
+     * Replaces the active composing span with [text] and positions the caret at
+     * [caretIndex] (`0..text.length`) inside the span. Defaults to
+     * [setComposingText] when [caretIndex] is at the end.
+     */
+    fun setComposingTextWithCaret(text: String, caretIndex: Int): Boolean {
+        setComposingText(text)
+        return true
+    }
+
+    /**
+     * Moves the editor selection to [caretIndex] inside the active composing
+     * span (matching [expectedText]) without re-emitting `setComposingText`.
+     * Returns `false` if the composing span bounds cannot be verified safely.
+     */
+    fun setSelectionInComposing(
+        caretIndex: Int,
+        expectedText: String,
+        previousCaretIndex: Int = expectedText.length,
+    ): Boolean = false
+
+    /**
+     * Performs a synchronous read-back against the host editor (acting as a
+     * FIFO barrier behind prior asynchronous `setSelection` IPCs) to verify
+     * whether the composing caret actually landed at [expectedCaret].
+     */
+    fun verifyComposingCaret(
+        expectedText: String,
+        expectedCaret: Int,
+        anchorCaret: Int = expectedText.length,
+    ): ComposingCaretVerification =
+        ComposingCaretVerification.Verified(expectedCaret.coerceIn(0, expectedText.length))
+
     fun replaceWithComposing(text: String, existingText: String = text)
 
     /**
@@ -78,6 +144,39 @@ interface EditorGateway {
     fun tryReplaceWithComposing(text: String, existingText: String = text): Boolean {
         replaceWithComposing(text, existingText)
         return true
+    }
+
+    /**
+     * Caret-aware variant of [tryReplaceWithComposing] used when restoring a
+     * composition whose caret sat inside the composing span across rotation.
+     */
+    fun tryReplaceWithComposingWithCaret(
+        text: String,
+        existingText: String,
+        caretIndex: Int,
+        existingCaretIndex: Int,
+    ): Boolean = tryReplaceWithComposing(text, existingText)
+
+    /**
+     * Structured variant of [tryReplaceWithComposingWithCaret] distinguishing
+     * replacement failure, end-of-span fallback (when `setSelection` failed or
+     * span bounds were unavailable), and confirmed mid-span caret positioning.
+     */
+    fun tryReplaceWithComposingWithCaretResult(
+        text: String,
+        existingText: String,
+        caretIndex: Int,
+        existingCaretIndex: Int,
+    ): ComposingReplaceResult {
+        if (!tryReplaceWithComposingWithCaret(text, existingText, caretIndex, existingCaretIndex)) {
+            return ComposingReplaceResult.FAILED
+        }
+        val clamped = caretIndex.coerceIn(0, text.length)
+        return if (clamped < text.length) {
+            ComposingReplaceResult.REPLACED_AT_CARET
+        } else {
+            ComposingReplaceResult.REPLACED_AT_END
+        }
     }
 
     fun clearComposing()
@@ -157,6 +256,14 @@ interface PackInputDriver {
     fun onResetAuxiliaryTransient() {}
     /** Synchronizes pack-owned auxiliary surface state whenever the host refreshes composing candidates. */
     fun onComposingStateChanged(state: ComposingState?) {}
+    /**
+     * Cancels active composing after the host editor externally cleared or
+     * escaped the composing span (e.g. tap elsewhere or rotation IC teardown).
+     * Defaults to [onReset] for drivers without rotation-aware preservation.
+     */
+    fun onExternalComposingCancelled() {
+        onReset()
+    }
     fun onReset()
 }
 

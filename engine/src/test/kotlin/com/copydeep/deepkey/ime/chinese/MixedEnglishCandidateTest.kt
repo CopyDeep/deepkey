@@ -4,12 +4,9 @@ import com.copydeep.deepkey.core.model.ChineseSchema
 import com.copydeep.deepkey.core.model.PinyinTapHint
 import com.copydeep.deepkey.ime.InputSession
 import com.copydeep.deepkey.ime.prediction.AssetLexicon
-import com.copydeep.deepkey.ime.prediction.ChineseLearningTracker
 import com.copydeep.deepkey.ime.prediction.EnglishPredictor
-import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.WordEntry
 import java.io.File
-import java.nio.file.Files
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
@@ -398,20 +395,21 @@ class MixedEnglishCandidateTest {
         for (ch in "wodeiphone") engine.input(ch)
         bridge.setInputCalls.clear()
 
-        // Pick prefix "我的" (RimeRaw); Rime session now holds confirmed prefix with remaining "iphone".
+        // Pick prefix "我的" (RimeRaw); QWERTY keeps "我的" inside composing (`我的iphone|`)
+        // while Rime session holds confirmed prefix with remaining "iphone".
         val prefixSel = engine.select(0)
         assertNotNull(prefixSel)
-        assertEquals("我的", prefixSel!!.committed)
-        assertEquals("iphone", prefixSel.state!!.text)
+        assertEquals("", prefixSel!!.committed)
+        assertEquals("我的iphone", prefixSel.state!!.text)
         assertEquals(listOf("iPhone", "爱"), prefixSel.state!!.candidates)
         assertFalse(
             "reuseSession path must not call setInput('iphone') when injecting mixed English: ${bridge.setInputCalls}",
             "iphone" in bridge.setInputCalls,
         )
 
-        // Picking "iPhone" finishes composing without writing mixed English into Rime userdb.
+        // Picking "iPhone" finishes composing and commits the full phrase without writing mixed English into Rime userdb.
         val tailSel = engine.select(0)
-        assertEquals("iPhone", tailSel!!.committed)
+        assertEquals("我的iPhone", tailSel!!.committed)
         assertNull(tailSel.state)
         assertEquals(listOf("wodeiphone" to 0), bridge.selectedPairs)
     }
@@ -499,28 +497,6 @@ class MixedEnglishCandidateTest {
         assertEquals("WiFi", engine.commit())
         assertNull(engine.composing)
         assertTrue(bridge.selectedPairs.isEmpty())
-    }
-
-    @Test
-    fun mixedEnglishCommitsNeverPolluteChinesePredictionHistory() {
-        val dir = Files.createTempDirectory("mixed-en-history-test").toFile()
-        try {
-            val history = FileChineseUserHistory.load(File(dir, "zh.tsv"))
-            val tracker = ChineseLearningTracker(history) { null }
-
-            tracker.onChineseCommitted("我的", "", fromPrediction = false, learningAllowed = true)
-            tracker.onChineseCommitted("WiFi", "我的", fromPrediction = false, learningAllowed = true)
-            tracker.onChineseCommitted("OK", "", fromPrediction = false, learningAllowed = true)
-            tracker.onChineseCommitted("Type-C", "我的", fromPrediction = false, learningAllowed = true)
-            tracker.onChineseCommitted("很好", "我的WiFi", fromPrediction = false, learningAllowed = true)
-
-            val snap = history.snapshot()
-            assertEquals(listOf("我的" to 1), snap.starters)
-            assertTrue("English words must not form Chinese bigrams: ${snap.bigrams}", snap.bigrams.isEmpty())
-            history.close()
-        } finally {
-            dir.deleteRecursively()
-        }
     }
 
     @Test
@@ -936,10 +912,10 @@ class MixedEnglishCandidateTest {
         for (ch in "jintianwodeiphone") engine.input(ch)
         val firstPick = engine.select(0)
         assertNotNull(firstPick)
-        assertEquals("今天", firstPick!!.committed)
-        assertEquals("wodeiphone", firstPick.state!!.text)
+        assertEquals("", firstPick!!.committed)
+        assertEquals("今天wodeiphone", firstPick.state!!.text)
         assertEquals("我的", firstPick.state!!.candidates.firstOrNull())
-        assertEquals("我的iPhone", engine.commit())
+        assertEquals("今天我的iPhone", engine.commit())
         assertNull(engine.composing)
     }
 

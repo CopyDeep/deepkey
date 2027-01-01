@@ -4,6 +4,7 @@ import com.copydeep.deepkey.keyboard.core.HorizontalStripHitTest
 import com.copydeep.deepkey.keyboard.style.StripMetrics
 import com.copydeep.deepkey.keyboard.theme.CellBounds
 import com.copydeep.deepkey.keyboard.theme.TextMeasurer
+import com.copydeep.deepkey.keyboard.theme.ellipsizeText
 import kotlin.math.max
 
 /**
@@ -22,14 +23,37 @@ internal class ChineseStripLayout(
 ) {
     private val widths = FloatArray(labels.size)
     private val inkOffsets = FloatArray(labels.size)
+    private val displayTexts = Array(labels.size) { "" }
 
     init {
         val doublePad = 2f * strip.cellPaddingPx
+        val maxCellWidthPx = if (viewportWidthPx > 0f) {
+            viewportWidthPx * MAX_CELL_WIDTH_RATIO
+        } else {
+            Float.POSITIVE_INFINITY
+        }
+        val maxTextWidthPx = maxCellWidthPx - doublePad
         for (i in labels.indices) {
             val label = labels[i]
             val measured = measurer.measure(label)
-            widths[i] = measured + doublePad
-            inkOffsets[i] = measurer.inkCenterOffsetX(label, measured)
+            if (maxTextWidthPx > 0f && measured > maxTextWidthPx) {
+                val display = ellipsizeText(
+                    text = label,
+                    maxWidth = maxTextWidthPx,
+                    measuredWidth = measured,
+                    trimEnd = false,
+                    measure = measurer::measure,
+                    breakText = measurer::breakText,
+                )
+                val displayWidth = if (display === label) measured else measurer.measure(display)
+                displayTexts[i] = display
+                widths[i] = (displayWidth + doublePad).coerceAtMost(maxCellWidthPx)
+                inkOffsets[i] = measurer.inkCenterOffsetX(display, displayWidth)
+            } else {
+                displayTexts[i] = label
+                widths[i] = measured + doublePad
+                inkOffsets[i] = measurer.inkCenterOffsetX(label, measured)
+            }
         }
     }
 
@@ -59,6 +83,8 @@ internal class ChineseStripLayout(
 
     fun inkOffsetX(index: Int): Float = inkOffsets[index]
 
+    fun displayText(index: Int): String = displayTexts[index]
+
     fun cellLeft(index: Int, scrollPx: Float): Float =
         contentLeftPx + leftInset + offsets[index] - scrollPx
 
@@ -86,5 +112,13 @@ internal class ChineseStripLayout(
     fun scrollForCandidate(index: Int): Float {
         if (index <= 0) return 0f
         return offsets[index.coerceAtMost(widths.size)]
+    }
+
+    companion object {
+        /**
+         * Caps single-item strip width at 78% of the strip viewport so long
+         * custom phrases truncate cleanly while keeping neighbor candidates visible.
+         */
+        const val MAX_CELL_WIDTH_RATIO = 0.78f
     }
 }

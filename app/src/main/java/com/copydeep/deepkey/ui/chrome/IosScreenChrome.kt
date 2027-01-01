@@ -22,8 +22,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.copydeep.deepkey.R
 import com.copydeep.deepkey.ime.StoragePaths
-import com.copydeep.deepkey.keyboard.style.KeyboardEnvironment
-import com.copydeep.deepkey.keyboard.style.KeyboardSettings
 import kotlin.math.max
 import kotlin.math.min
 
@@ -42,18 +40,24 @@ internal object IosScreenChrome {
     fun bindSubpageTopBar(activity: Activity, titleRes: Int) {
         val titleView = activity.findViewById<TextView>(R.id.subpage_title)
         val backView = activity.findViewById<View>(R.id.subpage_back)
+        val actionView = activity.findViewById<View>(R.id.subpage_action)
         titleView.setText(titleRes)
         backView.contentDescription = activity.getString(R.string.subpage_back_a11y)
         backView.setOnClickListener { activity.finish() }
 
         // Keep the title geometrically centered on normal screens while reserving
-        // symmetric horizontal margins matching the Back button so large fonts or
-        // long English titles ellipsize cleanly instead of overlapping Back.
+        // symmetric horizontal margins matching the Back / Action buttons so large
+        // fonts or long English titles ellipsize cleanly without overlapping them.
         val dp = activity.resources.displayMetrics.density
         val minMarginPx = (80 * dp).toInt()
         val gapPx = (8 * dp).toInt()
         fun syncTitleMargin() {
-            val sideMargin = max(minMarginPx, backView.width + gapPx)
+            val actionW = if (actionView != null && actionView.visibility == View.VISIBLE) {
+                actionView.width
+            } else {
+                0
+            }
+            val sideMargin = max(minMarginPx, max(backView.width, actionW) + gapPx)
             val lp = titleView.layoutParams as? FrameLayout.LayoutParams ?: return
             if (lp.marginStart != sideMargin || lp.marginEnd != sideMargin) {
                 lp.marginStart = sideMargin
@@ -62,9 +66,11 @@ internal object IosScreenChrome {
             }
         }
         syncTitleMargin()
-        backView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        val relayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             titleView.post { syncTitleMargin() }
         }
+        backView.addOnLayoutChangeListener(relayoutListener)
+        actionView?.addOnLayoutChangeListener(relayoutListener)
     }
 
     /**
@@ -165,27 +171,6 @@ internal object IosScreenChrome {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-
-    fun createIntroCard(context: Context, text: CharSequence): LinearLayout {
-        val dp = context.resources.displayMetrics.density
-        return createCardGroup(context).apply {
-            (layoutParams as LinearLayout.LayoutParams).topMargin = (16 * dp).toInt()
-            addView(
-                TextView(context).apply {
-                    this.text = text
-                    setTextColor(context.getColor(R.color.ios_text_secondary))
-                    textSize = 14f
-                    setLineSpacing(4f * dp, 1f)
-                    setPadding(
-                        (16 * dp).toInt(),
-                        (14 * dp).toInt(),
-                        (16 * dp).toInt(),
-                        (14 * dp).toInt(),
-                    )
-                },
-            )
-        }
-    }
 
     fun createCardDivider(context: Context, startMarginDp: Int = 16): View {
         val dp = context.resources.displayMetrics.density
@@ -322,12 +307,6 @@ internal object IosScreenChrome {
         dialog.show()
         return dialog
     }
-
-    fun hasCustomizedKeyboardSettings(
-        context: Context,
-        settings: KeyboardSettings,
-        isButtonNavigation: Boolean = KeyboardEnvironment.isButtonNavigation(context),
-    ): Boolean = settings.hasCustomizedSettings(isButtonNavigation = isButtonNavigation)
 
     fun appVersionName(context: Context): String =
         StoragePaths.appVersionName(context, fallback = "1.0.0")

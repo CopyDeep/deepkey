@@ -12,13 +12,10 @@
 
     <string name="settings_section_manage">通用</string>
     <string name="settings_section_about">关于</string>
-    <string name="keyboards_setting_title">键盘布局</string>
-    <string name="keyboards_badge_all">英 / 全拼 / 九宫格</string>
-    <string name="keyboards_badge_qwerty">英 / 全拼</string>
-    <string name="keyboards_badge_t9">英 / 九宫格</string>
-    <string name="keyboards_badge_en">英文</string>
-    <string name="keyboards_dialog_title">键盘布局</string>
-    <string name="keyboards_dialog_subtitle">英文全键盘默认启用；简体中文可按需启用一种或全部布局，点按地球键依次切换。</string>
+    <string name="keyboards_setting_title">内置键盘</string>
+    <string name="keyboards_badge_count">已启用 %d 个</string>
+    <string name="keyboards_dialog_title">内置键盘</string>
+    <string name="keyboards_dialog_subtitle">英文全键盘默认启用；简体中文可按需启用一种或全部，点按地球键依次切换。</string>
     <string name="keyboards_section_english">英文</string>
     <string name="keyboards_section_chinese">简体中文</string>
     <string name="english_keyboard_title">英文全键盘</string>
@@ -26,20 +23,16 @@
     <string name="chinese_qwerty_keyboard_title">中文全键盘</string>
     <string name="chinese_t9_keyboard_title">中文九宫格</string>
 
-    <string name="keyboard_settings_title">键盘设置</string>
-    <string name="keyboard_settings_default_badge">默认</string>
-    <string name="keyboard_settings_custom_badge">自定义</string>
+    <string name="keyboard_settings_title">偏好设置</string>
     <string name="personal_data_title">本地数据</string>
-    <string name="personal_data_recorded_badge">已记录</string>
 
     <string name="app_language_title">应用语言</string>
     <string name="app_language_badge_system">跟随系统</string>
     <string name="app_language_dialog_title">应用语言</string>
-    <string name="app_language_dialog_subtitle">仅影响应用界面，不改变键盘布局。</string>
+    <string name="app_language_dialog_subtitle">仅影响应用界面，不改变内置键盘。</string>
     <string name="app_language_follow_system">跟随系统</string>
 
     <string name="licenses_title">开源许可</string>
-    <string name="licenses_intro">遵循 GNU GPL v3.0 协议开源，点按条目可离线阅读完整协议。</string>
     <string name="licenses_section_project">项目与运行库</string>
     <string name="licenses_section_chinese">中文引擎与词库</string>
     <string name="licenses_section_datasets">数据集</string>
@@ -64,41 +57,56 @@
     <string name="license_item_ngram_desc">英文通用长尾词频与二元词组兜底数据</string>
     <string name="license_item_unicode_desc">标准 Emoji 目录数据</string>
 
-    <string name="keyboard_settings_intro">调整键盘反馈、功能、布局与字号，更改即时生效。</string>
     <string name="settings_reset">重置</string>
-    <string name="settings_section_feedback">键盘反馈</string>
+    <string name="settings_section_interaction">交互与反馈</string>
     <string name="setting_key_sound_title">声音</string>
     <string name="setting_haptic_feedback_title">触感</string>
-    <string name="settings_section_features">功能</string>
     <string name="setting_quick_paste_title">快捷粘贴</string>
     <string name="setting_quick_paste_sub">复制后在键盘上方显示胶囊，密码框隐藏</string>
+    <string name="settings_section_pinyin">拼音与输入</string>
     <string name="setting_fuzzy_pinyin_title">模糊拼音</string>
     <string name="setting_fuzzy_pinyin_sub">支持 zh/z、ch/c、sh/s 与 en/eng、in/ing</string>
     <string name="setting_pinyin_correction_title">拼音纠错</string>
     <string name="setting_pinyin_correction_sub">26 键全拼邻键按偏与连按纠错</string>
-    <string name="setting_mixed_english_title">英文短词候选</string>
-    <string name="setting_mixed_english_sub">26 键全拼中提供高频英文短词候选</string>
-    <string name="settings_section_layout">布局</string>
+    <string name="setting_mixed_english_title">中英混输</string>
+    <string name="setting_mixed_english_sub">26 键全拼时直接输入英文词与缩写</string>
+    <string name="settings_section_appearance">外观</string>
     <string name="portrait_key_height_title">按键高度</string>
     <string name="portrait_key_height_sub">仅竖屏，全键盘与九宫格</string>
-    <string name="bottom_spacing_title">底部留白</string>
-    <string name="bottom_spacing_portrait_sub">竖屏</string>
-    <string name="bottom_spacing_landscape_sub">横屏</string>
+    <string name="portrait_bottom_spacing_title">竖屏留白</string>
+    <string name="landscape_bottom_spacing_title">横屏留白</string>
     <string name="bottom_spacing_auto">自动 · %d pt</string>
 
-    <string name="settings_section_typography">字号</string>
-    <string name="key_font_scale_title">按键</string>
-    <string name="en_candidate_font_scale_title">英文候选</string>
-    <string name="zh_candidate_font_scale_title">中文候选</string>
+    <string name="key_font_scale_title">按键字号</string>
+    <string name="en_candidate_font_scale_title">英文候选字号</string>
+    <string name="zh_candidate_font_scale_title">中文候选字号</string>
     <string name="zh_candidate_font_scale_sub">含展开面板与颜文字</string>
     <string name="font_scale_default">默认 · %d%%</string>
 
-    <string name="settings_reset_all">恢复默认设置</string>
-    <string name="settings_reset_all_confirm">确定将键盘反馈、功能、布局与字号全部恢复为默认值吗？</string>
-    <string name="settings_reset_all_positive">恢复</string>
-    <string name="settings_reset_all_done">已恢复默认设置</string>
+    <string name="custom_phrases_title">自定义短语</string>
+    <string name="custom_phrases_add_a11y">添加自定义短语</string>
+    <string name="custom_phrases_empty_title">暂无自定义短语</string>
+    <string name="custom_phrases_empty_hint">点击右上角 + 添加</string>
+    <string name="custom_phrase_add_title">添加短语</string>
+    <string name="custom_phrase_edit_title">编辑短语</string>
+    <string name="custom_phrase_field_phrase">短语</string>
+    <string name="custom_phrase_hint_phrase">例如：alice@example.com</string>
+    <string name="custom_phrase_field_trigger">触发词</string>
+    <string name="custom_phrase_hint_trigger">例如：yx</string>
+    <string name="custom_phrase_save_action">保存</string>
+    <string name="custom_phrase_delete_action">删除</string>
+    <string name="custom_phrase_delete_title">删除短语</string>
+    <string name="custom_phrase_delete_confirm">确定删除这条自定义短语吗？</string>
+    <string name="custom_phrase_error_phrase_empty">请输入短语内容。</string>
+    <string name="custom_phrase_error_phrase_multiline">短语仅支持单行文本，不能包含换行符。</string>
+    <string name="custom_phrase_error_phrase_too_long">短语长度不能超过 %d 个字符。</string>
+    <string name="custom_phrase_error_trigger_empty">请输入触发词。</string>
+    <string name="custom_phrase_error_trigger_too_short">触发词至少需要 %d 位英文字母。</string>
+    <string name="custom_phrase_error_trigger_too_long">触发词不能超过 %d 位英文字母。</string>
+    <string name="custom_phrase_error_trigger_chars">触发词仅支持纯英文字母（a–z）。</string>
+    <string name="custom_phrase_error_duplicate">该触发词已存在。</string>
+    <string name="custom_phrase_error_limit">最多可保存 %d 条自定义短语。</string>
 
-    <string name="data_overview_intro">所有学习数据与历史记录仅保存在本机，点按条目可查看或重置；重置不影响内置词库与键盘设置。</string>
     <string name="data_english_title">英文词库</string>
     <string name="data_chinese_title">中文词库</string>
     <string name="data_emoji_title">表情记录</string>
@@ -110,14 +118,7 @@
     <plurals name="data_count_words">
         <item quantity="other">%d 词</item>
     </plurals>
-    <plurals name="data_count_pairs">
-        <item quantity="other">%d 词组</item>
-    </plurals>
     <string name="data_chinese_summary">约 %s</string>
-    <string name="data_chinese_summary_both">约 %1$s · %2$s</string>
-    <plurals name="data_count_predictions">
-        <item quantity="other">%d 条联想</item>
-    </plurals>
     <string name="data_emoji_summary">%d 个</string>
     <string name="data_kaomoji_summary">%d 个</string>
     <plurals name="data_clipboard_summary">
@@ -136,24 +137,16 @@
     <string name="data_detail_empty_badge">空</string>
     <string name="data_empty_headline">暂无记录</string>
     <string name="data_stat_en_words">常用词</string>
-    <string name="data_stat_en_bigrams">词对</string>
+    <string name="data_stat_en_total">累计使用</string>
     <string name="data_detail_en_words_header">高频词</string>
-    <string name="data_detail_en_bigrams_header">高频词对</string>
     <plurals name="data_detail_truncated_words">
         <item quantity="other">前 %1$d / 共 %2$d 词</item>
-    </plurals>
-    <plurals name="data_detail_truncated_bigrams">
-        <item quantity="other">前 %1$d / 共 %2$d 组</item>
     </plurals>
 
     <string name="data_detail_chinese_subtitle">约 %s</string>
     <string name="data_stat_zh_size">占用体积</string>
     <string name="data_stat_zh_format">存储格式</string>
-    <string name="data_stat_zh_predictions">联想记录</string>
-    <string name="data_stat_zh_starters">起手词</string>
-    <string name="data_detail_zh_starters_header">高频起手词</string>
-    <string name="data_detail_zh_bigrams_header">高频联想词对</string>
-    <string name="data_chinese_safe_note">Rime 二进制词库暂不支持逐条浏览；重置仅清除个人词库与联想记录，不影响内置词典。</string>
+    <string name="data_chinese_safe_note">Rime 二进制词库暂不支持逐条浏览；重置仅清除个人拼音词库，不影响内置词典。</string>
 
     <string name="data_detail_emoji_subtitle">%d 个表情</string>
     <string name="data_stat_emoji_unique">常用表情</string>
@@ -178,7 +171,7 @@
     <string name="data_clipboard_time_minutes_ago">%d 分钟前</string>
 
     <string name="data_english_clear">重置英文词库</string>
-    <string name="data_english_empty">英文输入学习的词频与词组会保存在这里。</string>
+    <string name="data_english_empty">英文输入学习的常用词会保存在这里。</string>
     <string name="data_english_confirm">确定重置英文个人词库吗？内置词典不受影响。</string>
 
     <string name="data_chinese_clear">重置中文词库</string>
@@ -204,7 +197,6 @@
     <string name="author_info_title">作者信息</string>
     <string name="author_info_subtitle">长按任意条目可复制。</string>
     <string name="author_info_name_label">作者名称</string>
-    <string name="author_info_email_label">邮箱</string>
     <string name="author_info_bilibili_label">哔哩哔哩</string>
     <string name="author_info_note_label">作者寄语</string>
     <string name="author_info_note_value">往事如烟，见字如面。</string>

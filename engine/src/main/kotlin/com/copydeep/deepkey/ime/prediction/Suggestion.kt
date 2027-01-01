@@ -12,6 +12,9 @@ enum class SuggestionKind {
 
     /** Predicts the next word from the previous one. */
     PREDICTION,
+
+    /** User-defined custom phrase matched exactly by trigger; commits verbatim without trailing space. */
+    CUSTOM_PHRASE,
 }
 
 /**
@@ -30,6 +33,5 @@ data class Suggestion(
     val appendSpace: Boolean = true,
     val leadingSpace: Boolean = false,
     val learnWord: String? = null,
-    val previousWord: String? = null,
     val learnDisplay: String? = null,
 )

@@ -329,6 +329,123 @@ class T9InputBufferTest {
     }
 
     @Test
+    fun displayCaretSyncMapsCommentOffsetsAndClampsAtStart() {
+        val buffer = T9InputBuffer()
+        "64426".forEach { assertTrue(buffer.append(it)) }
+        buffer.formatDisplayText("ni hao", 5)
+        assertEquals(6, buffer.caretIndex)
+
+        assertTrue(buffer.syncCaretFromEditor(1))
+        assertEquals(1, buffer.caretIndex)
+        assertEquals(1, buffer.rawCaretBoundary)
+        assertFalse(buffer.syncCaretFromEditor(1))
+
+        assertTrue(buffer.syncCaretFromEditor(2))
+        assertEquals(2, buffer.rawCaretBoundary)
+        assertTrue(buffer.syncCaretFromEditor(3))
+        assertEquals(2, buffer.rawCaretBoundary)
+
+        assertTrue(buffer.syncCaretFromEditor(0))
+        assertEquals(T9DeleteOutcome.BLOCKED_AT_START, buffer.deleteAtCaret())
+        assertEquals("64426", buffer.rawInput)
+        assertEquals(0, buffer.caretIndex)
+    }
+
+    @Test
+    fun midSpanInsertAndDeleteOperateAtCaretAndRequeryRawString() {
+        val buffer = T9InputBuffer()
+        "64426".forEach { assertTrue(buffer.append(it)) }
+        buffer.formatDisplayText("ni hao", 5)
+        assertTrue(buffer.syncCaretFromEditor(2))
+        assertEquals(2, buffer.rawCaretBoundary)
+
+        // Insert after "ni" -> raw token inserted at index 2.
+        assertTrue(buffer.append('3'))
+        assertEquals("643426", buffer.rawInput)
+        assertEquals(3, buffer.rawCaretBoundary)
+        assertEquals("643426", buffer.formatDisplayText(null, 0))
+        assertEquals(3, buffer.caretIndex)
+        assertEquals(3, buffer.rawCaretBoundary)
+
+        // Delete at that same caret removes the newly inserted token.
+        assertEquals(T9DeleteOutcome.CHANGED, buffer.deleteAtCaret())
+        assertEquals("64426", buffer.rawInput)
+        assertEquals(2, buffer.rawCaretBoundary)
+        assertEquals("64426", buffer.formatDisplayText(null, 0))
+        assertEquals(2, buffer.caretIndex)
+    }
+
+    @Test
+    fun midSpanEditInvalidatesIntersectedLocksButKeepsEarlierOnes() {
+        val buffer = T9InputBuffer()
+        "64426".forEach { assertTrue(buffer.append(it)) }
+        assertTrue(buffer.selectPinyin(0)) // lock "mi" over raw [0, 2)
+        assertEquals("mi' gao", buffer.formatDisplayText("mi gao", 6))
+        assertTrue(buffer.syncCaretFromEditor(2)) // after locked "mi", before delimiter
+        assertEquals(2, buffer.rawCaretBoundary)
+
+        // Insertion right after the lock keeps it intact.
+        assertTrue(buffer.append('3'))
+        assertEquals("643426", buffer.rawInput)
+        assertEquals("mi", buffer.lockedPinyinSpec)
+        assertEquals("mi'3426", buffer.rimeInput)
+        assertEquals(3, buffer.rawCaretBoundary)
+
+        // Deletion inside the locked syllable drops the lock and re-queries raw.
+        val inside = T9InputBuffer()
+        "64426".forEach { assertTrue(inside.append(it)) }
+        assertTrue(inside.selectPinyin(0))
+        assertEquals("mi' gao", inside.formatDisplayText("mi gao", 6))
+        assertTrue(inside.syncCaretFromEditor(2))
+        assertEquals(T9DeleteOutcome.CHANGED, inside.deleteAtCaret())
+        assertEquals("6426", inside.rawInput)
+        assertNull(inside.lockedPinyinSpec)
+        assertEquals(1, inside.rawCaretBoundary)
+    }
+
+    @Test
+    fun midSpanDeleteWithExplicitDelimiterMovesCaretWithoutDeletingTail() {
+        val buffer = T9InputBuffer()
+        "64'426".forEach { assertTrue(buffer.append(it)) }
+        buffer.formatDisplayText("ni hao", 6)
+        // Caret immediately after the syllable space is after raw token 2 (apostrophe).
+        assertTrue(buffer.syncCaretFromEditor(3))
+        assertEquals(3, buffer.rawCaretBoundary)
+        assertEquals(T9DeleteOutcome.CHANGED, buffer.deleteAtCaret())
+        assertEquals("64426", buffer.rawInput)
+        assertEquals(2, buffer.rawCaretBoundary)
+    }
+
+    @Test
+    fun trackpadCaretMoveStepsAcrossDisplayAndClampsBounds() {
+        val buffer = T9InputBuffer()
+        "64426".forEach { assertTrue(buffer.append(it)) }
+        buffer.formatDisplayText("ni hao", 5)
+        assertEquals(6, buffer.caretIndex)
+        assertNull(buffer.moveCaret(1))
+        val steps = ArrayList<Int>()
+        while (true) {
+            val next = buffer.moveCaret(-1) ?: break
+            steps.add(next)
+        }
+        assertEquals(listOf(5, 4, 3, 2, 1, 0), steps)
+        assertNull(buffer.moveCaret(-1))
+    }
+
+    @Test
+    fun consumeRimePrefixResetsCaretToEndOfRemainingSpan() {
+        val buffer = T9InputBuffer()
+        "64426".forEach { assertTrue(buffer.append(it)) }
+        buffer.formatDisplayText("ni hao", 5)
+        assertTrue(buffer.syncCaretFromEditor(1))
+        buffer.consumeRimePrefix(2)
+        assertEquals("426", buffer.rawInput)
+        assertEquals("426", buffer.formatDisplayText(null, 0))
+        assertEquals(3, buffer.caretIndex)
+        assertEquals(3, buffer.rawCaretBoundary)
+    }
+
+    @Test
     fun cyclePinyinAfterFullLengthCommittedLockStepsDownThroughShorterSyllablesWithoutJumping() {
         val buffer = T9InputBuffer()
         "64".forEach { buffer.append(it) }

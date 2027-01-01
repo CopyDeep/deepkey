@@ -108,6 +108,35 @@ class CandidateLayoutTest {
     }
 
     @Test
+    fun chineseStripCapsAndEllipsizesVeryLongCandidateWhileKeepingNeighborsReachable() {
+        val breakMeasurer = object : TextMeasurer {
+            override fun measure(text: String): Float = text.length * 10f
+            override fun breakText(text: String, maxWidth: Float): Int =
+                (maxWidth / 10f).toInt().coerceIn(0, text.length)
+        }
+        val longPhrase = "北京市朝阳区建国门外大街一号国贸大厦A座88层收件人张三"
+        val viewportWidth = 300f
+        val layout = ChineseStripLayout(
+            labels = listOf(longPhrase, "游戏"),
+            strip = metrics.strip,
+            contentLeftPx = 0f,
+            viewportWidthPx = viewportWidth,
+            measurer = breakMeasurer,
+        )
+
+        val cap = viewportWidth * ChineseStripLayout.MAX_CELL_WIDTH_RATIO
+        assertTrue("long candidate cell should be capped at 78% viewport", layout.cellWidth(0) <= cap + 0.01f)
+        assertTrue("long candidate should be ellipsized", layout.displayText(0).endsWith("…"))
+        assertTrue("truncated text should be shorter than raw", layout.displayText(0).length < longPhrase.length)
+        assertEquals("short neighbor stays untouched", "游戏", layout.displayText(1))
+        assertEquals(
+            "second candidate remains visible inside viewport",
+            1,
+            layout.indexAt(layout.cellLeft(1, 0f) + 5f, 0f),
+        )
+    }
+
+    @Test
     fun panelGridPutsShortCandidatesInTheHeaderAndWrapsLongOnes() {
         val labels = List(20) { "候选${it % 3}" }
         val layout = ChinesePanelLayout(

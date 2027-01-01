@@ -26,15 +26,11 @@
             android:paddingEnd="16dp"
             android:paddingBottom="32dp">
 
-            <TextView
-                style="@style/IosIntroCard"
-                android:text="@string/data_overview_intro" />
-
             <!-- Data categories grouped card -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="12dp"
                 android:background="@drawable/bg_ios_card"
                 android:orientation="vertical">
 

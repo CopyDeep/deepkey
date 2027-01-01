@@ -4,7 +4,6 @@ import com.copydeep.deepkey.core.model.ChineseSchema
 import com.copydeep.deepkey.core.model.ClipboardEntry
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
-import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.core.model.KeyboardCapabilities
 import com.copydeep.deepkey.packs.enqwerty.EnQwertyPack
@@ -63,7 +62,7 @@ class UserDataServiceBridgeTest {
         val dir = Files.createTempDirectory("bridge-zh-test").toFile()
         try {
             val english = FileUserHistory.load(File(dir, "en.tsv"))
-            val chinese = FileChineseUserHistory.load(File(dir, "zh.tsv"))
+            val legacyZh = File(dir, "zh.tsv").apply { writeText("v1\nS\t你好\t2\t100\n") }
             val emoji = EmojiHistoryStore.load(File(dir, "emoji.tsv"))
             val kaomoji = KaomojiHistoryStore.load(File(dir, "kaomoji.tsv"))
             val host = FakeHost(
@@ -74,7 +73,6 @@ class UserDataServiceBridgeTest {
             val rimeCalls = mutableListOf<RimeResetCall>()
             val bridge = UserDataServiceBridge(
                 englishHistory = english,
-                chineseHistory = chinese,
                 emojiHistory = emoji,
                 kaomojiHistory = kaomoji,
                 clipboardSnapshotProvider = { emptyList() },
@@ -84,21 +82,20 @@ class UserDataServiceBridgeTest {
                     rimeCalls += RimeResetCall(userDbDir, restartAfter, schema, fuzzy, correction, mixedEnglish)
                     onComplete(true)
                 },
+                legacyChineseHistoryFile = legacyZh,
                 host = host,
                 runIo = { task, onComplete -> onComplete(task()) },
             )
 
-            chinese.recordStarter("你好")
-            assertEquals(1, bridge.chineseHistorySnapshot().starters.size)
-
-            // Fullscreen settings (keyboard hidden): do NOT restart Rime immediately.
+            // Fullscreen settings (keyboard hidden): do NOT restart Rime immediately,
+            // and scrub any leftover legacy zh_history.tsv.
             val userDb = File(dir, "rime_user")
             var result = false
             bridge.clearChinese(userDb) { result = it }
             assertTrue(result)
+            assertFalse("legacy zh history file should be deleted", legacyZh.exists())
             assertEquals(1, host.preparedResets)
             assertEquals(0, host.refreshedSuggestions)
-            assertTrue(bridge.chineseHistorySnapshot().isEmpty)
             assertEquals(
                 listOf(
                     RimeResetCall(
@@ -113,7 +110,7 @@ class UserDataServiceBridgeTest {
                 rimeCalls,
             )
 
-            // Split-screen (keyboard shown in Chinese mode): restart Rime & refresh strip.
+            // Split-screen (keyboard shown in Chinese mode): restart Rime.
             host.isKeyboardShown = true
             host.activeCapabilities = ZhQwertyPack.capabilities
             host.fuzzyPinyinEnabled = true
@@ -121,7 +118,6 @@ class UserDataServiceBridgeTest {
             host.mixedEnglishEnabled = false
             bridge.clearChinese(userDb) { result = it }
             assertTrue(result)
-            assertEquals(1, host.refreshedSuggestions)
             assertEquals(
                 RimeResetCall(
                     userDb,
@@ -135,7 +131,6 @@ class UserDataServiceBridgeTest {
             )
 
             english.close()
-            chinese.close()
             emoji.close()
             kaomoji.close()
         } finally {
@@ -148,11 +143,10 @@ class UserDataServiceBridgeTest {
         val dir = Files.createTempDirectory("bridge-all-test").toFile()
         try {
             val english = FileUserHistory.load(File(dir, "en.tsv"))
-            val chinese = FileChineseUserHistory.load(File(dir, "zh.tsv"))
+            val legacyZh = File(dir, "zh.tsv").apply { writeText("v1\nS\t今天\t2\t100\n") }
             val emoji = EmojiHistoryStore.load(File(dir, "emoji.tsv"))
             val kaomoji = KaomojiHistoryStore.load(File(dir, "kaomoji.tsv"))
-            english.record(null, "hello")
-            chinese.recordStarter("今天")
+            english.record("hello")
             emoji.record("😀")
             kaomoji.record("(^_^)")
 
@@ -163,7 +157,6 @@ class UserDataServiceBridgeTest {
             val clip = ClipboardEntry(text = "abc", timestamp = 1L, favorite = false)
             val bridge = UserDataServiceBridge(
                 englishHistory = english,
-                chineseHistory = chinese,
                 emojiHistory = emoji,
                 kaomojiHistory = kaomoji,
                 clipboardSnapshotProvider = { listOf(clip) },
@@ -173,6 +166,7 @@ class UserDataServiceBridgeTest {
                 },
                 onClipboardClearedMain = { clipboardClearedMain++ },
                 resetRimeUserDb = { _, _, _, _, _, _, onComplete -> onComplete(rimeOk) },
+                legacyChineseHistoryFile = legacyZh,
                 host = host,
                 runIo = { task, onComplete -> onComplete(task()) },
             )
@@ -184,6 +178,7 @@ class UserDataServiceBridgeTest {
             var overallOk = true
             bridge.clearAll(File(dir, "rime_user")) { overallOk = it }
             assertFalse("Rime failure must make clearAll return false", overallOk)
+            assertFalse("legacy zh history file should be deleted", legacyZh.exists())
             assertEquals(1, clipboardClearedSync)
             assertEquals(1, clipboardClearedMain)
             assertEquals(1, host.preparedResets)
@@ -191,7 +186,6 @@ class UserDataServiceBridgeTest {
             assertEquals(1, host.refreshedKaomoji)
             assertEquals(1, host.refreshedSuggestions)
             assertTrue(bridge.englishSnapshot().isEmpty)
-            assertTrue(bridge.chineseHistorySnapshot().isEmpty)
             assertTrue(bridge.emojiSnapshot().isEmpty())
             assertTrue(bridge.kaomojiSnapshot().isEmpty())
 
@@ -200,7 +194,6 @@ class UserDataServiceBridgeTest {
             assertTrue(overallOk)
 
             english.close()
-            chinese.close()
             emoji.close()
             kaomoji.close()
         } finally {
@@ -213,7 +206,6 @@ class UserDataServiceBridgeTest {
         val dir = Files.createTempDirectory("bridge-clip-test").toFile()
         try {
             val english = FileUserHistory.load(File(dir, "en.tsv"))
-            val chinese = FileChineseUserHistory.load(File(dir, "zh.tsv"))
             val emoji = EmojiHistoryStore.load(File(dir, "emoji.tsv"))
             val kaomoji = KaomojiHistoryStore.load(File(dir, "kaomoji.tsv"))
             val host = FakeHost(isDestroyed = false)
@@ -223,7 +215,6 @@ class UserDataServiceBridgeTest {
             val pendingMain = ArrayDeque<() -> Unit>()
             val bridge = UserDataServiceBridge(
                 englishHistory = english,
-                chineseHistory = chinese,
                 emojiHistory = emoji,
                 kaomojiHistory = kaomoji,
                 clipboardSnapshotProvider = { emptyList() },
@@ -260,7 +251,6 @@ class UserDataServiceBridgeTest {
             assertEquals(true, secondResult)
 
             english.close()
-            chinese.close()
             emoji.close()
             kaomoji.close()
         } finally {

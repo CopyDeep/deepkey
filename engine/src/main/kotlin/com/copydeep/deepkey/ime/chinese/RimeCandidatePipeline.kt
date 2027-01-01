@@ -3,6 +3,7 @@ package com.copydeep.deepkey.ime.chinese
 import com.copydeep.deepkey.core.model.CandidateSource
 import com.copydeep.deepkey.core.model.PinyinTapHint
 import com.copydeep.deepkey.core.model.ResolvedCandidate
+import com.copydeep.deepkey.ime.phrase.CustomPhraseIndex
 import com.copydeep.deepkey.ime.prediction.Lexicon
 
 /**
@@ -196,6 +197,7 @@ internal class RimeCandidatePipeline {
         strategy: QueryStrategy,
         onSessionQueryUpdated: (String) -> Unit,
         menuLimit: Int = MENU_LIMIT,
+        customPhrases: CustomPhraseIndex = CustomPhraseIndex.EMPTY,
     ): QueryResult {
         val effectiveLimit = menuLimit.coerceIn(1, MENU_LIMIT)
         val commentsArg = if (t9) nativeMenuComments else null
@@ -244,7 +246,7 @@ internal class RimeCandidatePipeline {
             menuLimit = effectiveLimit,
             hasMoreCandidates = effectiveLimit < MENU_LIMIT && raw.size >= effectiveLimit,
         )
-        return when (strategy) {
+        val strategyResult = when (strategy) {
             QueryStrategy.RawOnly -> rawResult
             is QueryStrategy.MixedExact -> mergeMixedEnglish(query, rawResult, strategy.match)
             is QueryStrategy.ShadowCorrection -> {
@@ -256,7 +258,12 @@ internal class RimeCandidatePipeline {
                     plan = strategy.plan,
                     onSessionQueryUpdated = onSessionQueryUpdated,
                 )
-                val fallback = strategy.englishFallback ?: return corrected
+                val fallback = strategy.englishFallback ?: return overlayCustomPhrases(
+                    rawQuery = query,
+                    t9 = t9,
+                    baseResult = corrected,
+                    customPhrases = customPhrases,
+                )
                 val effective = if (corrected === rawResult) {
                     fallback.copy(placement = MixedEnglishCatalog.Placement.TOP)
                 } else {
@@ -281,6 +288,95 @@ internal class RimeCandidatePipeline {
                 mergeMixedEnglish(query, rawResult, effective)
             }
         }
+        return overlayCustomPhrases(
+            rawQuery = query,
+            t9 = t9,
+            baseResult = strategyResult,
+            customPhrases = customPhrases,
+        )
+    }
+
+    /**
+     * Pure-Kotlin overlay for user-defined custom phrases without mutating
+     * native Rime state (preserving confirmed-prefix reuse and keeping custom
+     * phrases out of Rime's userdb):
+     * - QWERTY 26-key: exact ASCII trigger match promoted to Slot 0 (above
+     *   Rime, mixed-English, and shadow-correction candidates).
+     * - T9 9-key: exact T9 sequence match(es) inserted at Slot 1 so Space keeps
+     *   committing Rime's top Chinese candidate (falling back to Slot 0 only
+     *   when Rime returned no candidates).
+     */
+    private fun overlayCustomPhrases(
+        rawQuery: String,
+        t9: Boolean,
+        baseResult: QueryResult,
+        customPhrases: CustomPhraseIndex,
+    ): QueryResult {
+        if (customPhrases.isEmpty || rawQuery.isEmpty()) return baseResult
+        if (!t9) {
+            val phrase = customPhrases.matchExact(rawQuery) ?: return baseResult
+            val phraseItem = ResolvedCandidate(
+                text = phrase,
+                consumedRawLength = rawQuery.length,
+                source = CandidateSource.CustomPhrase,
+            )
+            val capacity = (baseResult.candidates.size + 1).coerceAtMost(MENU_LIMIT)
+            val mergedCandidates = ArrayList<ResolvedCandidate>(capacity)
+            val mergedTexts = ArrayList<String>(capacity)
+            mergedCandidates.add(phraseItem)
+            mergedTexts.add(phrase)
+            for (item in baseResult.candidates) {
+                if (mergedCandidates.size >= capacity) break
+                if (item.text == phrase) continue
+                mergedCandidates.add(item)
+                mergedTexts.add(item.text)
+            }
+            return QueryResult(
+                candidates = mergedCandidates,
+                texts = mergedTexts,
+                firstComment = baseResult.firstComment,
+                firstEnd = baseResult.firstEnd,
+                menuLimit = baseResult.menuLimit,
+                hasMoreCandidates = baseResult.hasMoreCandidates,
+            )
+        }
+
+        val phrases = customPhrases.matchT9(rawQuery)
+        if (phrases.isEmpty()) return baseResult
+        val capacity = (baseResult.candidates.size + phrases.size).coerceAtMost(MENU_LIMIT)
+        val mergedCandidates = ArrayList<ResolvedCandidate>(capacity)
+        val mergedTexts = ArrayList<String>(capacity)
+        val seen = HashSet<String>(capacity * 2)
+        fun append(item: ResolvedCandidate) {
+            if (mergedCandidates.size >= capacity) return
+            if (!seen.add(item.text)) return
+            mergedCandidates.add(item)
+            mergedTexts.add(item.text)
+        }
+        val base = baseResult.candidates
+        if (base.isNotEmpty()) {
+            append(base[0])
+        }
+        for (phrase in phrases) {
+            append(
+                ResolvedCandidate(
+                    text = phrase,
+                    consumedRawLength = rawQuery.length,
+                    source = CandidateSource.CustomPhrase,
+                ),
+            )
+        }
+        for (i in 1 until base.size) {
+            append(base[i])
+        }
+        return QueryResult(
+            candidates = mergedCandidates,
+            texts = mergedTexts,
+            firstComment = baseResult.firstComment,
+            firstEnd = baseResult.firstEnd,
+            menuLimit = baseResult.menuLimit,
+            hasMoreCandidates = baseResult.hasMoreCandidates,
+        )
     }
 
     private fun hasStrongFullChineseForPrefix(query: String, rawResult: QueryResult): Boolean {

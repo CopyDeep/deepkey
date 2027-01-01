@@ -17,12 +17,9 @@
     <string name="settings_section_manage">General</string>
     <string name="settings_section_about">About</string>
     <string name="keyboards_setting_title">Keyboards</string>
-    <string name="keyboards_badge_all">EN / QWERTY / 9-Key</string>
-    <string name="keyboards_badge_qwerty">EN / QWERTY</string>
-    <string name="keyboards_badge_t9">EN / 9-Key</string>
-    <string name="keyboards_badge_en">English</string>
+    <string name="keyboards_badge_count">%d enabled</string>
     <string name="keyboards_dialog_title">Keyboards</string>
-    <string name="keyboards_dialog_subtitle">English QWERTY stays enabled. Enable any Simplified Chinese layouts to cycle with the Globe key.</string>
+    <string name="keyboards_dialog_subtitle">English QWERTY stays enabled. Enable any Simplified Chinese keyboards to cycle with the Globe key.</string>
     <string name="keyboards_section_english">English</string>
     <string name="keyboards_section_chinese">Simplified Chinese</string>
     <string name="english_keyboard_title">English (QWERTY)</string>
@@ -30,24 +27,20 @@
     <string name="chinese_qwerty_keyboard_title">Chinese Pinyin (QWERTY)</string>
     <string name="chinese_t9_keyboard_title">Chinese Pinyin (9-Key)</string>
 
-    <string name="keyboard_settings_title">Keyboard Settings</string>
-    <string name="keyboard_settings_default_badge">Default</string>
-    <string name="keyboard_settings_custom_badge">Custom</string>
+    <string name="keyboard_settings_title">Preferences</string>
     <string name="personal_data_title">Local Data</string>
-    <string name="personal_data_recorded_badge">Saved</string>
 
     <string name="app_language_title">App Language</string>
     <string name="app_language_badge_system">Follow System</string>
     <string name="app_language_badge_zh" translatable="false">简体中文</string>
     <string name="app_language_badge_en" translatable="false">English</string>
     <string name="app_language_dialog_title">App Language</string>
-    <string name="app_language_dialog_subtitle">Applies to app screens only; keyboard layouts stay unchanged.</string>
+    <string name="app_language_dialog_subtitle">Applies to app screens only; built-in keyboards stay unchanged.</string>
     <string name="app_language_follow_system">Follow System</string>
     <string name="app_language_chinese" translatable="false">简体中文</string>
     <string name="app_language_english" translatable="false">English</string>
 
     <string name="licenses_title">Open Source Licenses</string>
-    <string name="licenses_intro">Open source under GNU GPL v3.0. Tap any item to read its full license offline.</string>
     <string name="licenses_section_project">Project &amp; Runtime</string>
     <string name="licenses_section_chinese">Chinese Engine &amp; Dictionaries</string>
     <string name="licenses_section_datasets">Datasets</string>
@@ -85,43 +78,58 @@
     <string name="license_item_unicode_title" translatable="false">Unicode 17.0 Emoji</string>
     <string name="license_item_unicode_desc">Standard emoji catalog</string>
 
-    <string name="keyboard_settings_intro">Adjust keyboard feedback, features, layout, and font sizes. Changes apply immediately.</string>
     <string name="settings_reset">Reset</string>
-    <string name="settings_section_feedback">Keyboard Feedback</string>
+    <string name="settings_section_interaction">Interaction &amp; Feedback</string>
     <string name="setting_key_sound_title">Sound</string>
     <string name="setting_haptic_feedback_title">Haptic</string>
-    <string name="settings_section_features">Features</string>
     <string name="setting_quick_paste_title">Quick Paste</string>
     <string name="setting_quick_paste_sub">Show paste capsule above keyboard; hidden in passwords</string>
+    <string name="settings_section_pinyin">Pinyin &amp; Input</string>
     <string name="setting_fuzzy_pinyin_title">Fuzzy Pinyin</string>
     <string name="setting_fuzzy_pinyin_sub">Match zh/z, ch/c, sh/s, and en/eng, in/ing</string>
     <string name="setting_pinyin_correction_title">Pinyin Correction</string>
     <string name="setting_pinyin_correction_sub">Correct adjacent-key and double-tap typos in 26-key Pinyin</string>
-    <string name="setting_mixed_english_title">English Words in Pinyin</string>
-    <string name="setting_mixed_english_sub">Suggest frequent short English words in 26-key Pinyin</string>
-    <string name="settings_section_layout">Layout</string>
+    <string name="setting_mixed_english_title">Mixed English Input</string>
+    <string name="setting_mixed_english_sub">Type English words and acronyms directly in 26-key Pinyin</string>
+    <string name="settings_section_appearance">Appearance</string>
     <string name="portrait_key_height_title">Key Height</string>
     <string name="portrait_key_height_sub">Portrait only, QWERTY &amp; T9</string>
-    <string name="bottom_spacing_title">Bottom Spacing</string>
-    <string name="bottom_spacing_portrait_sub">Portrait</string>
-    <string name="bottom_spacing_landscape_sub">Landscape</string>
+    <string name="portrait_bottom_spacing_title">Portrait Bottom Spacing</string>
+    <string name="landscape_bottom_spacing_title">Landscape Bottom Spacing</string>
     <string name="bottom_spacing_auto">Auto · %d pt</string>
     <string name="bottom_spacing_custom" translatable="false">%d pt</string>
 
-    <string name="settings_section_typography">Font Size</string>
-    <string name="key_font_scale_title">Key Labels</string>
-    <string name="en_candidate_font_scale_title">English Candidates</string>
-    <string name="zh_candidate_font_scale_title">Chinese Candidates</string>
+    <string name="key_font_scale_title">Key Font Size</string>
+    <string name="en_candidate_font_scale_title">English Candidate Font</string>
+    <string name="zh_candidate_font_scale_title">Chinese Candidate Font</string>
     <string name="zh_candidate_font_scale_sub">Includes panel &amp; kaomoji</string>
     <string name="font_scale_default">Default · %d%%</string>
     <string name="font_scale_custom" translatable="false">%d%%</string>
 
-    <string name="settings_reset_all">Reset Keyboard Settings</string>
-    <string name="settings_reset_all_confirm">Reset feedback, features, layout, and font sizes to defaults?</string>
-    <string name="settings_reset_all_positive">Reset</string>
-    <string name="settings_reset_all_done">Keyboard settings reset</string>
+    <string name="custom_phrases_title">Text Replacement</string>
+    <string name="custom_phrases_add_a11y">Add phrase</string>
+    <string name="custom_phrases_empty_title">No Custom Phrases</string>
+    <string name="custom_phrases_empty_hint">Tap + to add</string>
+    <string name="custom_phrase_add_title">New Phrase</string>
+    <string name="custom_phrase_edit_title">Edit Phrase</string>
+    <string name="custom_phrase_field_phrase">Phrase</string>
+    <string name="custom_phrase_hint_phrase">e.g. On my way!</string>
+    <string name="custom_phrase_field_trigger">Shortcut</string>
+    <string name="custom_phrase_hint_trigger">e.g. omw</string>
+    <string name="custom_phrase_save_action">Save</string>
+    <string name="custom_phrase_delete_action">Delete</string>
+    <string name="custom_phrase_delete_title">Delete Phrase</string>
+    <string name="custom_phrase_delete_confirm">Delete this custom phrase?</string>
+    <string name="custom_phrase_error_phrase_empty">Enter a phrase.</string>
+    <string name="custom_phrase_error_phrase_multiline">Phrase must be a single line with no line breaks.</string>
+    <string name="custom_phrase_error_phrase_too_long">Phrase cannot exceed %d characters.</string>
+    <string name="custom_phrase_error_trigger_empty">Enter a shortcut.</string>
+    <string name="custom_phrase_error_trigger_too_short">Shortcut must be at least %d letters.</string>
+    <string name="custom_phrase_error_trigger_too_long">Shortcut cannot exceed %d letters.</string>
+    <string name="custom_phrase_error_trigger_chars">Shortcut must contain English letters (a–z) only.</string>
+    <string name="custom_phrase_error_duplicate">This shortcut is already in use.</string>
+    <string name="custom_phrase_error_limit">Up to %d custom phrases can be saved.</string>
 
-    <string name="data_overview_intro">All learned data and history stay on this device. Tap an item to inspect or reset; resetting keeps built-in dictionaries and settings intact.</string>
     <string name="data_english_title">English Dictionary</string>
     <string name="data_chinese_title">Chinese Dictionary</string>
     <string name="data_emoji_title">Emoji History</string>
@@ -134,17 +142,7 @@
         <item quantity="one">%d word</item>
         <item quantity="other">%d words</item>
     </plurals>
-    <plurals name="data_count_pairs">
-        <item quantity="one">%d pair</item>
-        <item quantity="other">%d pairs</item>
-    </plurals>
-    <string name="data_english_summary" translatable="false">%1$s · %2$s</string>
     <string name="data_chinese_summary">~%s</string>
-    <string name="data_chinese_summary_both">~%1$s · %2$s</string>
-    <plurals name="data_count_predictions">
-        <item quantity="one">%d prediction</item>
-        <item quantity="other">%d predictions</item>
-    </plurals>
     <string name="data_emoji_summary">%d</string>
     <string name="data_kaomoji_summary">%d</string>
     <plurals name="data_clipboard_summary">
@@ -164,28 +162,18 @@
 
     <string name="data_detail_empty_badge">Empty</string>
     <string name="data_empty_headline">No Data</string>
-    <string name="data_detail_english_subtitle" translatable="false">%1$s · %2$s</string>
     <string name="data_stat_en_words">Words</string>
-    <string name="data_stat_en_bigrams">Pairs</string>
+    <string name="data_stat_en_total">Uses</string>
     <string name="data_detail_en_words_header">Frequent Words</string>
-    <string name="data_detail_en_bigrams_header">Frequent Pairs</string>
     <plurals name="data_detail_truncated_words">
         <item quantity="one">Top %1$d of %2$d word</item>
         <item quantity="other">Top %1$d of %2$d words</item>
-    </plurals>
-    <plurals name="data_detail_truncated_bigrams">
-        <item quantity="one">Top %1$d of %2$d pair</item>
-        <item quantity="other">Top %1$d of %2$d pairs</item>
     </plurals>
 
     <string name="data_detail_chinese_subtitle">~%s</string>
     <string name="data_stat_zh_size">Size</string>
     <string name="data_stat_zh_format">Format</string>
-    <string name="data_stat_zh_predictions">Predictions</string>
-    <string name="data_stat_zh_starters">Starters</string>
-    <string name="data_detail_zh_starters_header">Frequent Starters</string>
-    <string name="data_detail_zh_bigrams_header">Frequent Associations</string>
-    <string name="data_chinese_safe_note">Rime binary entries cannot be previewed individually. Resetting clears personal pinyin data and learned predictions only, keeping the built-in dictionary intact.</string>
+    <string name="data_chinese_safe_note">Rime binary entries cannot be previewed individually. Resetting clears personal pinyin data only, keeping the built-in dictionary intact.</string>
 
     <string name="data_detail_emoji_subtitle">%d emoji</string>
     <string name="data_stat_emoji_unique">Unique</string>
@@ -212,7 +200,7 @@
     <string name="data_clipboard_time_minutes_ago">%dm ago</string>
 
     <string name="data_english_clear">Reset English Dictionary</string>
-    <string name="data_english_empty">Learned English words and phrases will appear here.</string>
+    <string name="data_english_empty">Learned English words will appear here.</string>
     <string name="data_english_confirm">Reset learned English words? Built-in dictionary is unaffected.</string>
 
     <string name="data_chinese_clear">Reset Chinese Dictionary</string>
@@ -239,8 +227,6 @@
     <string name="author_info_subtitle">Long-press any item to copy.</string>
     <string name="author_info_name_label">Author</string>
     <string name="author_info_name_value" translatable="false">CopyDeep</string>
-    <string name="author_info_email_label">Email</string>
-    <string name="author_info_email_value" translatable="false">realchiny57733@icloud.com</string>
     <string name="author_info_github_label" translatable="false">GitHub</string>
     <string name="author_info_github_value" translatable="false">https://github.com/CopyDeep</string>
     <string name="author_info_bilibili_label">Bilibili</string>

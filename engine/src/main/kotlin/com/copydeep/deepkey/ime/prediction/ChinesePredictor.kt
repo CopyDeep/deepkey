@@ -1,39 +1,19 @@
 package com.copydeep.deepkey.ime.prediction
 
-/** Scored entry returned by [ChineseUserHistory] for tiered fusion. */
-data class ChineseHistoryEntry(
-    val text: String,
-    val count: Int,
-)
-
-/**
- * Optional local-learning hook for [ChinesePredictor], kept parallel to
- * [UserHistory].
- */
-interface ChineseUserHistory {
-    fun starters(limit: Int): List<ChineseHistoryEntry> = emptyList()
-    fun continuations(head: String, limit: Int): List<ChineseHistoryEntry> = emptyList()
-    fun hasContinuations(head: String): Boolean = continuations(head, 1).isNotEmpty()
-    fun recordStarter(word: String) {}
-    fun recordPair(previous: String, next: String) {}
-}
-
 /**
  * Lightweight offline Simplified Chinese next-word predictor for idle (non-composing)
- * candidate strips.
+ * candidate strips, backed purely by the static offline [ChineseLexicon].
  *
  * Context rules:
  * - Empty field, newline, terminal punctuation (`。！？；!?;`), or opening quote/bracket
- *   -> sentence starters (learned starters with count >= 2 promoted to front, capped).
- * - Clause punctuation (`，、：,:`) -> natural clause continuations.
- * - Contiguous trailing Han characters -> longest-suffix lookup (3 -> 2 -> 1 char),
- *   fusing learned pairs gently: count >= 2 promoted to front (capped), count == 1
- *   inserted after the top 2 static candidates so core associations stay stable.
+ *   -> static sentence starters.
+ * - Clause punctuation (`，、：,:`) -> static clause continuations.
+ * - Contiguous trailing Han characters -> longest-suffix lookup (3 -> 2 -> 1 char)
+ *   from the static continuation table.
  * - Trailing Latin letters, digits, symbols, emoji, or spaces after non-punctuation -> empty.
  */
 class ChinesePredictor(
     private val lexicon: ChineseLexicon,
-    private val history: ChineseUserHistory? = null,
 ) {
 
     val isReady: Boolean get() = !lexicon.isEmpty
@@ -44,54 +24,11 @@ class ChinesePredictor(
     ): List<String> {
         if (limit <= 0 || lexicon.isEmpty) return emptyList()
         return when (classifyContext(before)) {
-            ContextKind.START -> collectStarters(limit)
+            ContextKind.START -> collectUnique(lexicon.starters, limit)
             ContextKind.COMMA -> collectUnique(lexicon.commaContinuations, limit)
             ContextKind.CJK -> collectCjkContinuations(before!!, limit)
             ContextKind.NONE -> emptyList()
         }
-    }
-
-    /**
-     * Returns the longest 1..3-character trailing Han head in [before] that has
-     * predictions in either local history or the static lexicon, or null if
-     * [before] does not end with Han characters. Used when a user taps a
-     * prediction after moving the cursor without a prior tracked commit.
-     */
-    fun matchedHead(before: CharSequence?): String? {
-        if (before.isNullOrEmpty() || classifyContext(before) != ContextKind.CJK) return null
-        val starts = IntArray(MAX_HEAD_LENGTH)
-        val count = trailingCjkStartOffsets(before, starts)
-        if (count <= 0) return null
-        for (len in count downTo 1) {
-            val head = before.subSequence(starts[len - 1], before.length).toString()
-            if (history?.hasContinuations(head) == true ||
-                lexicon.continuations(head).isNotEmpty()
-            ) {
-                return head
-            }
-        }
-        return before.subSequence(starts[0], before.length).toString()
-    }
-
-    private fun collectStarters(limit: Int): List<String> {
-        val out = ArrayList<String>(limit)
-        val seen = HashSet<String>(limit * 2)
-        val promotedLimit = minOf(limit, MAX_HISTORY_TOP_SLOTS)
-        history?.starters(promotedLimit * 2)?.let { entries ->
-            var promoted = 0
-            for (entry in entries) {
-                if (promoted >= promotedLimit || out.size >= limit) break
-                if (entry.count >= STARTER_PROMOTE_MIN_COUNT &&
-                    entry.text.isNotEmpty() &&
-                    seen.add(entry.text)
-                ) {
-                    out.add(entry.text)
-                    promoted++
-                }
-            }
-        }
-        appendUnique(out, seen, lexicon.starters, limit)
-        return out
     }
 
     private fun collectCjkContinuations(before: CharSequence, limit: Int): List<String> {
@@ -101,12 +38,11 @@ class ChinesePredictor(
 
         val out = ArrayList<String>(limit)
         val seen = HashSet<String>(limit * 2)
-        var promotedUsed = 0
 
         for (len in count downTo 2) {
             if (out.size >= limit) break
             val head = before.subSequence(starts[len - 1], before.length).toString()
-            promotedUsed += appendTieredHead(head, out, seen, limit, MAX_HISTORY_TOP_SLOTS - promotedUsed)
+            appendUnique(out, seen, lexicon.continuations(head), limit)
         }
 
         // Use the single-character suffix directly for 1-char context, or only as a
@@ -114,73 +50,9 @@ class ChinesePredictor(
         // compounds from polluting rich 2-char phrases like 今天 / 手机).
         if (out.size < limit && (count == 1 || out.size < SINGLE_CHAR_BACKFILL_THRESHOLD)) {
             val head1 = before.subSequence(starts[0], before.length).toString()
-            appendTieredHead(head1, out, seen, limit, MAX_HISTORY_TOP_SLOTS - promotedUsed)
+            appendUnique(out, seen, lexicon.continuations(head1), limit)
         }
         return out
-    }
-
-    /**
-     * Merges history and static continuations for one [head]:
-     *   1. Strong learned pairs (`count >= 2`) up to [remainingTopSlots].
-     *   2. Top [STATIC_LEAD_BEFORE_SINGLE_HIT] static items.
-     *   3. Single-hit learned pairs (`count == 1`) so newly taught words surface quickly.
-     *   4. Remaining static items.
-     */
-    private fun appendTieredHead(
-        head: String,
-        out: MutableList<String>,
-        seen: MutableSet<String>,
-        limit: Int,
-        remainingTopSlots: Int,
-    ): Int {
-        val learned = history?.continuations(head, limit).orEmpty()
-        val staticItems = lexicon.continuations(head)
-        if (learned.isEmpty()) {
-            appendUnique(out, seen, staticItems, limit)
-            return 0
-        }
-
-        var promoted = 0
-        val topCap = remainingTopSlots.coerceAtLeast(0)
-        for (entry in learned) {
-            if (out.size >= limit || promoted >= topCap) break
-            if (entry.count >= PAIR_PROMOTE_MIN_COUNT &&
-                entry.text.isNotEmpty() &&
-                seen.add(entry.text)
-            ) {
-                out.add(entry.text)
-                promoted++
-            }
-        }
-
-        var staticIndex = 0
-        var staticLeadAdded = 0
-        while (staticIndex < staticItems.size &&
-            staticLeadAdded < STATIC_LEAD_BEFORE_SINGLE_HIT &&
-            out.size < limit
-        ) {
-            val item = staticItems[staticIndex++]
-            if (item.isNotEmpty() && seen.add(item)) {
-                out.add(item)
-                staticLeadAdded++
-            }
-        }
-
-        // Remaining learned items (single-hit entries plus any strong items past topCap).
-        for (entry in learned) {
-            if (out.size >= limit) break
-            if (entry.count >= 1 && entry.text.isNotEmpty() && seen.add(entry.text)) {
-                out.add(entry.text)
-            }
-        }
-
-        while (staticIndex < staticItems.size && out.size < limit) {
-            val item = staticItems[staticIndex++]
-            if (item.isNotEmpty() && seen.add(item)) {
-                out.add(item)
-            }
-        }
-        return promoted
     }
 
     /**
@@ -234,10 +106,6 @@ class ChinesePredictor(
         const val CONTEXT_CHARS = 32
         private const val MAX_HEAD_LENGTH = 3
         private const val SINGLE_CHAR_BACKFILL_THRESHOLD = 6
-        private const val STARTER_PROMOTE_MIN_COUNT = 2
-        private const val PAIR_PROMOTE_MIN_COUNT = 2
-        private const val MAX_HISTORY_TOP_SLOTS = 4
-        private const val STATIC_LEAD_BEFORE_SINGLE_HIT = 2
 
         private const val TERMINAL_PUNCTUATION = "。！？；!?;"
         private const val CLAUSE_PUNCTUATION = "，、：,:"
@@ -265,24 +133,10 @@ class ChinesePredictor(
             }
         }
 
-        fun isSentenceStartContext(before: CharSequence?): Boolean =
-            classifyContext(before) == ContextKind.START
-
         private fun isHorizontalSpace(ch: Char): Boolean =
             ch == ' ' || ch == '\t' || ch == '\u3000'
 
         internal fun isHanCodePoint(codePoint: Int): Boolean =
             Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN
-
-        internal fun isPureCjk(text: CharSequence): Boolean {
-            if (text.isEmpty()) return false
-            var index = 0
-            while (index < text.length) {
-                val cp = Character.codePointAt(text, index)
-                if (!isHanCodePoint(cp)) return false
-                index += Character.charCount(cp)
-            }
-            return true
-        }
     }
 }

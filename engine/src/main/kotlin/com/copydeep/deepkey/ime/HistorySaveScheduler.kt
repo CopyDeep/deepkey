@@ -50,8 +50,7 @@ object HistorySaveScheduler {
 
 /**
  * Shared debounced-save state machine for local history stores
- * ([FrequencyHistoryStore], [ClipboardHistoryStore], [FileUserHistory],
- * [FileChineseUserHistory]).
+ * ([FrequencyHistoryStore], [ClipboardHistoryStore], and [FileUserHistory]).
  *
  * Snapshots are captured under [lock] in microseconds and serialized/written
  * outside [lock] under an internal I/O lock so background disk writes never

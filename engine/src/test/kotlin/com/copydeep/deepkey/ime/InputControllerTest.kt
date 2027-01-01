@@ -838,4 +838,160 @@ class InputControllerTest {
         controller.armCommitSelectionEcho()
         assertFalse(controller.consumeExpectedSelectionEcho(6, 6, -1, -1))
     }
+
+    @Test
+    fun tryReplaceWithComposingWithCaretResultDistinguishesCaretSuccessAndEndFallback() {
+        fun buildController(setSelectionResult: Boolean): InputController {
+            val buffer = StringBuilder("abnihao")
+            var cursor = 4 // `abni|hao`
+            val connection = Proxy.newProxyInstance(
+                InputConnection::class.java.classLoader,
+                arrayOf(InputConnection::class.java),
+            ) { _, method, args ->
+                when (method.name) {
+                    "beginBatchEdit", "endBatchEdit", "finishComposingText" -> true
+                    "getTextBeforeCursor" -> {
+                        val n = args[0] as Int
+                        buffer.substring((cursor - n).coerceAtLeast(0), cursor)
+                    }
+                    "getTextAfterCursor" -> {
+                        val n = args[0] as Int
+                        buffer.substring(cursor, (cursor + n).coerceAtMost(buffer.length))
+                    }
+                    "deleteSurroundingText" -> {
+                        val beforeLen = args[0] as Int
+                        val afterLen = args[1] as Int
+                        val start = (cursor - beforeLen).coerceAtLeast(0)
+                        val end = (cursor + afterLen).coerceAtMost(buffer.length)
+                        buffer.delete(start, end)
+                        cursor = start
+                        true
+                    }
+                    "setComposingText" -> {
+                        val text = (args[0] as CharSequence).toString()
+                        buffer.insert(cursor, text)
+                        cursor += text.length
+                        true
+                    }
+                    "setSelection" -> {
+                        if (setSelectionResult) {
+                            cursor = args[0] as Int
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            } as InputConnection
+            return InputController(connectionProvider = { connection })
+        }
+
+        // Known selection + setSelection succeeds -> REPLACED_AT_CARET.
+        val okController = buildController(setSelectionResult = true)
+        okController.onSelectionChanged(4, 4)
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.REPLACED_AT_CARET,
+            okController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "nihao",
+                caretIndex = 2,
+                existingCaretIndex = 2,
+            ),
+        )
+
+        // Known selection + setSelection returns false -> text replaced, caret fell back to end.
+        val rejectedController = buildController(setSelectionResult = false)
+        rejectedController.onSelectionChanged(4, 4)
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.REPLACED_AT_END,
+            rejectedController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "nihao",
+                caretIndex = 2,
+                existingCaretIndex = 2,
+            ),
+        )
+
+        // Unknown selection (spanStart < 0 on JVM/pre-S) -> text replaced, caret fell back to end.
+        val unknownSpanController = buildController(setSelectionResult = true)
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.REPLACED_AT_END,
+            unknownSpanController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "nihao",
+                caretIndex = 2,
+                existingCaretIndex = 2,
+            ),
+        )
+
+        // Mismatched editor text -> FAILED.
+        val mismatchController = buildController(setSelectionResult = true)
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.FAILED,
+            mismatchController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "wohao",
+                caretIndex = 2,
+                existingCaretIndex = 2,
+            ),
+        )
+
+        // Null InputConnection -> CONNECTION_UNAVAILABLE.
+        val nullIcController = InputController(connectionProvider = { null })
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.CONNECTION_UNAVAILABLE,
+            nullIcController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "nihao",
+                caretIndex = 5,
+                existingCaretIndex = 5,
+            ),
+        )
+
+        // Inactive InputConnection returning null from getTextBeforeCursor -> CONNECTION_UNAVAILABLE.
+        val inactiveReadIc = Proxy.newProxyInstance(
+            InputConnection::class.java.classLoader,
+            arrayOf(InputConnection::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "beginBatchEdit", "endBatchEdit", "finishComposingText" -> true
+                "getTextBeforeCursor", "getTextAfterCursor" -> null
+                else -> false
+            }
+        } as InputConnection
+        val inactiveReadController = InputController(connectionProvider = { inactiveReadIc })
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.CONNECTION_UNAVAILABLE,
+            inactiveReadController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "nihao",
+                caretIndex = 5,
+                existingCaretIndex = 5,
+            ),
+        )
+
+        // Inactive InputConnection rejecting deleteSurroundingText -> CONNECTION_UNAVAILABLE.
+        val inactiveWriteIc = Proxy.newProxyInstance(
+            InputConnection::class.java.classLoader,
+            arrayOf(InputConnection::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "beginBatchEdit", "endBatchEdit", "finishComposingText" -> true
+                "getTextBeforeCursor" -> "nihao"
+                "deleteSurroundingText", "deleteSurroundingTextInCodePoints", "setComposingText" -> false
+                else -> false
+            }
+        } as InputConnection
+        val inactiveWriteController = InputController(connectionProvider = { inactiveWriteIc })
+        assertEquals(
+            com.copydeep.deepkey.core.spi.ComposingReplaceResult.CONNECTION_UNAVAILABLE,
+            inactiveWriteController.tryReplaceWithComposingWithCaretResult(
+                text = "nihao",
+                existingText = "nihao",
+                caretIndex = 5,
+                existingCaretIndex = 5,
+            ),
+        )
+    }
 }

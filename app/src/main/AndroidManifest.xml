@@ -18,7 +18,9 @@
 
         <activity
             android:name=".SetupActivity"
-            android:exported="true">
+            android:exported="true"
+            android:screenOrientation="portrait"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -28,17 +30,30 @@
         <activity
             android:name=".LicensesActivity"
             android:exported="false"
-            android:parentActivityName=".SetupActivity" />
+            android:parentActivityName=".SetupActivity"
+            android:screenOrientation="portrait"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
 
         <activity
             android:name=".KeyboardSettingsActivity"
             android:exported="false"
-            android:parentActivityName=".SetupActivity" />
+            android:parentActivityName=".SetupActivity"
+            android:screenOrientation="portrait"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+
+        <activity
+            android:name=".CustomPhrasesActivity"
+            android:exported="false"
+            android:parentActivityName=".KeyboardSettingsActivity"
+            android:screenOrientation="portrait"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
 
         <activity
             android:name=".PersonalDataActivity"
             android:exported="false"
-            android:parentActivityName=".SetupActivity" />
+            android:parentActivityName=".SetupActivity"
+            android:screenOrientation="portrait"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
 
         <service
             android:name=".ime.DeepKeyService"

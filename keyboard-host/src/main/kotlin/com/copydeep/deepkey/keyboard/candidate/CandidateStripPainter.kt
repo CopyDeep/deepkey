@@ -210,7 +210,7 @@ internal class CandidateStripPainter(private val paints: KeyboardPaints) {
             val cellWidth = layout.cellWidth(i)
             val right = left + cellWidth
             if (right <= contentLeft) continue
-            val label = suggestions[i]
+            val label = layout.displayText(i)
             canvas.save()
             canvas.clipRect(max(contentLeft, left), 0f, min(contentRight, right), barHeight)
             paints.text.color = theme.text

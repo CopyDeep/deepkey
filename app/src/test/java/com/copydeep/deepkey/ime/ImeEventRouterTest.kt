@@ -68,7 +68,6 @@ class ImeEventRouterTest {
         override fun commitDirect(text: String) { log += "commit:$text" }
         override fun invalidateKaomojiRequest() { log += "invalidateKaomoji" }
         override fun exitKaomojiTransient() { log += "exitKaomoji" }
-        override fun resetLearning() { log += "resetLearning" }
         override fun refreshSuggestions() { log += "refresh" }
     }
 
@@ -162,7 +161,7 @@ class ImeEventRouterTest {
         assertEquals(listOf(false), host.driver.committedTransient)
         assertEquals(1, host.driver.auxiliaryConfirmations)
         assertEquals(
-            listOf("consumeCapsule", "hideCapsule", "exitKaomoji", "resetLearning", "commit:pasted", "refresh"),
+            listOf("consumeCapsule", "hideCapsule", "exitKaomoji", "commit:pasted", "refresh"),
             host.log,
         )
 

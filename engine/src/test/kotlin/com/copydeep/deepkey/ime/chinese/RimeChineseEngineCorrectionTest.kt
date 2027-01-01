@@ -126,11 +126,11 @@ class RimeChineseEngineCorrectionTest {
         for (ch in "nihso") engine.input(ch)
         assertEquals(listOf("你好", "你和是哦", "你"), engine.composing!!.candidates)
 
-        // Pick raw prefix candidate "你" (index 2).
+        // Pick raw prefix candidate "你" (index 2): stays inside composing (`你hso|`).
         val selection = engine.select(2)
         assertNotNull(selection)
-        assertEquals("你", selection!!.committed)
-        assertEquals("hso", selection.state!!.text)
+        assertEquals("", selection!!.committed)
+        assertEquals("你hso", selection.state!!.text)
         // Rime must have switched back to "nihso" before selecting raw index 1.
         assertEquals(listOf("nihso" to 1), bridge.selectedPairs)
     }
@@ -328,11 +328,12 @@ class RimeChineseEngineCorrectionTest {
         assertEquals(listOf("雾凇", "无"), engine.composing!!.candidates)
         assertTrue("wusongzhon" !in bridge.setInputCalls)
 
-        // Selecting prefix "雾凇" consumes raw "wusonh" (6), learns under "wusong", and leaves "zhon".
+        // Selecting prefix "雾凇" consumes raw "wusonh" (6), learns under "wusong",
+        // keeps "雾凇" inside composing (`雾凇zhon|`), and queries remaining "zhon".
         val selection = engine.select(0)
         assertNotNull(selection)
-        assertEquals("雾凇", selection!!.committed)
-        assertEquals("zhon", selection.state!!.text)
+        assertEquals("", selection!!.committed)
+        assertEquals("雾凇zhon", selection.state!!.text)
         assertEquals(listOf("中"), selection.state!!.candidates)
         assertEquals(listOf("wusong" to 0), bridge.selectedPairs)
     }

@@ -5,7 +5,6 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -23,6 +22,15 @@ internal object AuthorInfoDialog {
     @SuppressLint("InflateParams")
     fun show(context: Context): Dialog {
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_author_info, null)
+        var activeToast: Toast? = null
+        val showCopiedToast: (Context, String) -> Unit = { ctx, label ->
+            activeToast?.cancel()
+            activeToast = Toast.makeText(
+                ctx,
+                ctx.getString(R.string.author_info_copied, label),
+                Toast.LENGTH_SHORT,
+            ).also { it.show() }
+        }
 
         clipRoundedSurface(view.findViewById(R.id.author_info_card))
 
@@ -31,30 +39,28 @@ internal object AuthorInfoDialog {
             rowId = R.id.author_row_name,
             labelRes = R.string.author_info_name_label,
             valueRes = R.string.author_info_name_value,
-        )
-        bindLongPressCopy(
-            view = view,
-            rowId = R.id.author_row_email,
-            labelRes = R.string.author_info_email_label,
-            valueRes = R.string.author_info_email_value,
+            onCopied = showCopiedToast,
         )
         bindLongPressCopy(
             view = view,
             rowId = R.id.author_row_github,
             labelRes = R.string.author_info_github_label,
             valueRes = R.string.author_info_github_value,
+            onCopied = showCopiedToast,
         )
         bindLongPressCopy(
             view = view,
             rowId = R.id.author_row_bilibili,
             labelRes = R.string.author_info_bilibili_label,
             valueRes = R.string.author_info_bilibili_value,
+            onCopied = showCopiedToast,
         )
         bindLongPressCopy(
             view = view,
             rowId = R.id.author_row_note,
             labelRes = R.string.author_info_note_label,
             valueRes = R.string.author_info_note_value,
+            onCopied = showCopiedToast,
         )
 
         val dialog = IosScreenChrome.createIosCardDialog(
@@ -83,6 +89,7 @@ internal object AuthorInfoDialog {
         @IdRes rowId: Int,
         @StringRes labelRes: Int,
         @StringRes valueRes: Int,
+        onCopied: (Context, String) -> Unit,
     ) {
         val row = view.findViewById<View>(rowId)
         row.setOnLongClickListener {
@@ -94,8 +101,8 @@ internal object AuthorInfoDialog {
             val copied = runCatching {
                 clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
             }.isSuccess
-            if (copied && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                Toast.makeText(ctx, ctx.getString(R.string.author_info_copied, label), Toast.LENGTH_SHORT).show()
+            if (copied) {
+                onCopied(ctx, label)
             }
             true
         }

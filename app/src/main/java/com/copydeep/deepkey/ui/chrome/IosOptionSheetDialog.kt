@@ -3,11 +3,11 @@ package com.copydeep.deepkey.ui.chrome
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.CheckBox
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
@@ -18,9 +18,10 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.copydeep.deepkey.R
 
 /**
- * Shared iOS-styled modal option sheet supporting both single-select
- * ([SelectionMode.SINGLE], RadioButton a11y semantics) and multi-select
- * ([SelectionMode.MULTI], CheckBox a11y semantics) option lists.
+ * Shared iOS 18 inset-grouped modal option sheet supporting both single-select
+ * ([SelectionMode.SINGLE], blue vector checkmark, RadioButton a11y semantics)
+ * and multi-select ([SelectionMode.MULTI], circular check indicator, CheckBox
+ * a11y semantics) option lists.
  *
  * Used by [AppLanguageDialog] and [KeyboardLanguagesDialog].
  */
@@ -34,13 +35,18 @@ internal object IosOptionSheetDialog {
         val isEnabled: () -> Boolean = { true },
         @param:StringRes val sectionTitleRes: Int? = null,
         @param:StringRes val subtitleRes: Int? = null,
+        @param:StringRes val trailingLabelRes: Int? = null,
         val onClick: (Dialog, sync: () -> Unit) -> Unit,
+    )
+
+    private class SectionGroup(
+        @param:StringRes val headerRes: Int?,
+        val entries: MutableList<Pair<Int, OptionSpec>>,
     )
 
     private class OptionViews(
         val row: LinearLayout,
-        val title: TextView,
-        val check: TextView,
+        val indicator: ImageView?,
         var checked: Boolean = false,
     )
 
@@ -71,30 +77,46 @@ internal object IosOptionSheetDialog {
             SelectionMode.SINGLE -> RadioButton::class.java.name
             SelectionMode.MULTI -> CheckBox::class.java.name
         }
-        val rows = options.mapIndexed { index, spec ->
-            spec.sectionTitleRes?.let { headerRes ->
+
+        val groups = groupOptions(options)
+        val rows = arrayOfNulls<OptionViews>(options.size)
+
+        groups.forEachIndexed { groupIdx, group ->
+            group.headerRes?.let { headerRes ->
                 container.addView(
                     createSectionHeader(
                         activity = activity,
                         titleRes = headerRes,
-                        topGap = index > 0,
+                        topGap = groupIdx > 0,
                     ),
                 )
             }
-            createOptionRow(
+            val card = createGroupCard(
                 activity = activity,
-                titleRes = spec.titleRes,
-                subtitleRes = spec.subtitleRes,
-                topGap = index > 0 && spec.sectionTitleRes == null,
-                roleClassName = roleClassName,
-            ).also { container.addView(it.row) }
+                topGap = groupIdx > 0 && group.headerRes == null,
+            )
+            group.entries.forEachIndexed { itemIdx, (globalIdx, spec) ->
+                if (itemIdx > 0) {
+                    card.addView(createSheetDivider(activity))
+                }
+                val optionViews = createOptionRow(
+                    activity = activity,
+                    spec = spec,
+                    mode = mode,
+                    rippleRes = sheetRowRippleRes(itemIdx, group.entries.size),
+                    roleClassName = roleClassName,
+                )
+                rows[globalIdx] = optionViews
+                card.addView(optionViews.row)
+            }
+            container.addView(card)
         }
 
         fun sync() {
             for (i in options.indices) {
                 applyOptionState(
-                    activity = activity,
-                    option = rows[i],
+                    option = rows[i] ?: continue,
+                    mode = mode,
                     checked = options[i].isChecked(),
                     enabled = options[i].isEnabled(),
                 )
@@ -103,14 +125,32 @@ internal object IosOptionSheetDialog {
 
         for (i in options.indices) {
             val spec = options[i]
-            rows[i].row.setOnClickListener {
-                spec.onClick(dialog, ::sync)
+            val row = rows[i]?.row ?: continue
+            if (spec.isEnabled()) {
+                row.setOnClickListener {
+                    spec.onClick(dialog, ::sync)
+                }
             }
         }
 
         sync()
         dialog.show()
         return dialog
+    }
+
+    private fun groupOptions(options: List<OptionSpec>): List<SectionGroup> {
+        val groups = mutableListOf<SectionGroup>()
+        for ((index, spec) in options.withIndex()) {
+            if (groups.isEmpty() || spec.sectionTitleRes != null) {
+                groups += SectionGroup(
+                    headerRes = spec.sectionTitleRes,
+                    entries = mutableListOf(index to spec),
+                )
+            } else {
+                groups.last().entries += index to spec
+            }
+        }
+        return groups
     }
 
     private fun createSectionHeader(
@@ -124,7 +164,7 @@ internal object IosOptionSheetDialog {
             textSize = 12f
             typeface = IosScreenChrome.MEDIUM_TYPEFACE
             setTextColor(activity.getColor(R.color.ios_text_secondary))
-            setPadding((4 * dp).toInt(), 0, (4 * dp).toInt(), (6 * dp).toInt())
+            setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), (6 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -134,27 +174,66 @@ internal object IosOptionSheetDialog {
         }
     }
 
-    private fun createOptionRow(
+    private fun createGroupCard(
         activity: Activity,
-        @StringRes titleRes: Int,
-        @StringRes subtitleRes: Int?,
         topGap: Boolean,
-        roleClassName: String,
-    ): OptionViews {
+    ): LinearLayout {
         val dp = activity.resources.displayMetrics.density
-        val row = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = true
-            minimumHeight = (48 * dp).toInt()
-            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_ios_detail_surface)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                if (topGap) topMargin = (8 * dp).toInt()
+                if (topGap) topMargin = (12 * dp).toInt()
             }
+        }
+    }
+
+    private fun createSheetDivider(activity: Activity): View {
+        val dp = activity.resources.displayMetrics.density
+        return View(activity).apply {
+            setBackgroundColor(activity.getColor(R.color.ios_sheet_divider))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1,
+            ).apply {
+                marginStart = (16 * dp).toInt()
+            }
+        }
+    }
+
+    private fun sheetRowRippleRes(index: Int, total: Int): Int = when {
+        total <= 1 -> R.drawable.bg_ios_sheet_card_single_ripple
+        index == 0 -> R.drawable.bg_ios_sheet_card_top_ripple
+        index == total - 1 -> R.drawable.bg_ios_sheet_card_bottom_ripple
+        else -> R.drawable.bg_ios_sheet_card_middle_ripple
+    }
+
+    private fun createOptionRow(
+        activity: Activity,
+        spec: OptionSpec,
+        mode: SelectionMode,
+        rippleRes: Int,
+        roleClassName: String,
+    ): OptionViews {
+        val dp = activity.resources.displayMetrics.density
+        val interactive = spec.isEnabled()
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = interactive
+            isFocusable = interactive
+            minimumHeight = (50 * dp).toInt()
+            setPadding((16 * dp).toInt(), (13 * dp).toInt(), (16 * dp).toInt(), (13 * dp).toInt())
+            if (interactive) {
+                setBackgroundResource(rippleRes)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
 
         val textColumn = LinearLayout(activity).apply {
@@ -163,16 +242,17 @@ internal object IosOptionSheetDialog {
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f,
-            ).apply { marginEnd = (10 * dp).toInt() }
+            ).apply { marginEnd = (12 * dp).toInt() }
         }
         val title = TextView(activity).apply {
-            setText(titleRes)
+            setText(spec.titleRes)
             textSize = 15f
+            setTextColor(activity.getColor(R.color.ios_text_primary))
         }
         textColumn.addView(title)
-        if (subtitleRes != null) {
+        if (spec.subtitleRes != null) {
             val subtitle = TextView(activity).apply {
-                setText(subtitleRes)
+                setText(spec.subtitleRes)
                 textSize = 12f
                 setTextColor(activity.getColor(R.color.ios_text_secondary))
                 layoutParams = LinearLayout.LayoutParams(
@@ -182,61 +262,80 @@ internal object IosOptionSheetDialog {
             }
             textColumn.addView(subtitle)
         }
-        val check = TextView(activity).apply {
-            text = "✓"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            textSize = 16f
-            typeface = IosScreenChrome.MEDIUM_TYPEFACE
-            setTextColor(activity.getColor(R.color.ios_accent))
-        }
         row.addView(textColumn)
-        row.addView(check)
 
-        val option = OptionViews(row = row, title = title, check = check)
-        ViewCompat.setAccessibilityDelegate(
-            row,
-            object : AccessibilityDelegateCompat() {
-                override fun onInitializeAccessibilityNodeInfo(
-                    host: View,
-                    info: AccessibilityNodeInfoCompat,
-                ) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = roleClassName
-                    info.isCheckable = true
-                    info.setChecked(
-                        if (option.checked) {
-                            AccessibilityNodeInfoCompat.CHECKED_STATE_TRUE
-                        } else {
-                            AccessibilityNodeInfoCompat.CHECKED_STATE_FALSE
-                        },
-                    )
+        val indicator: ImageView?
+        if (spec.trailingLabelRes != null) {
+            indicator = null
+            row.addView(
+                TextView(activity).apply {
+                    setText(spec.trailingLabelRes)
+                    textSize = 14f
+                    setTextColor(activity.getColor(R.color.ios_text_secondary))
+                },
+            )
+        } else {
+            val iconSizePx = when (mode) {
+                SelectionMode.MULTI -> (22 * dp).toInt()
+                SelectionMode.SINGLE -> (20 * dp).toInt()
+            }
+            indicator = ImageView(activity).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                layoutParams = LinearLayout.LayoutParams(iconSizePx, iconSizePx)
+                if (mode == SelectionMode.SINGLE) {
+                    setImageResource(R.drawable.ic_ios_checkmark)
                 }
-            },
-        )
+            }
+            row.addView(indicator)
+        }
+
+        val option = OptionViews(row = row, indicator = indicator)
+        if (interactive) {
+            ViewCompat.setAccessibilityDelegate(
+                row,
+                object : AccessibilityDelegateCompat() {
+                    override fun onInitializeAccessibilityNodeInfo(
+                        host: View,
+                        info: AccessibilityNodeInfoCompat,
+                    ) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = roleClassName
+                        info.isCheckable = true
+                        info.setChecked(
+                            if (option.checked) {
+                                AccessibilityNodeInfoCompat.CHECKED_STATE_TRUE
+                            } else {
+                                AccessibilityNodeInfoCompat.CHECKED_STATE_FALSE
+                            },
+                        )
+                    }
+                },
+            )
+        }
         return option
     }
 
     private fun applyOptionState(
-        activity: Activity,
         option: OptionViews,
+        mode: SelectionMode,
         checked: Boolean,
         enabled: Boolean,
     ) {
         option.checked = checked
         option.row.isSelected = checked
         option.row.isEnabled = enabled
-        option.row.alpha = if (enabled) 1f else 0.72f
-        option.row.setBackgroundResource(
-            if (checked) {
-                R.drawable.bg_ios_detail_surface_accent_ripple
-            } else {
-                R.drawable.bg_ios_detail_surface_ripple
-            },
-        )
-        option.title.typeface = if (checked) IosScreenChrome.MEDIUM_TYPEFACE else Typeface.DEFAULT
-        option.title.setTextColor(
-            activity.getColor(if (checked) R.color.ios_accent else R.color.ios_text_primary),
-        )
-        option.check.visibility = if (checked) View.VISIBLE else View.INVISIBLE
+        val indicator = option.indicator ?: return
+        when (mode) {
+            SelectionMode.MULTI -> {
+                indicator.setImageResource(
+                    if (checked) R.drawable.ic_ios_toggle_on else R.drawable.ic_ios_toggle_off,
+                )
+                indicator.visibility = View.VISIBLE
+            }
+            SelectionMode.SINGLE -> {
+                indicator.visibility = if (checked) View.VISIBLE else View.INVISIBLE
+            }
+        }
     }
 }

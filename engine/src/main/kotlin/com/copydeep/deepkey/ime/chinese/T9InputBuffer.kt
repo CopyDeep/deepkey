@@ -1,6 +1,14 @@
 package com.copydeep.deepkey.ime.chinese
 
 import com.copydeep.deepkey.core.model.ChineseEngine
+import com.copydeep.deepkey.core.text.GraphemeText
+
+/** Outcome of a caret-aware T9 Delete request. */
+enum class T9DeleteOutcome {
+    NOT_COMPOSING,
+    BLOCKED_AT_START,
+    CHANGED,
+}
 
 /**
  * Stateful buffer for Chinese 9-key (T9) composing input.
@@ -13,9 +21,15 @@ import com.copydeep.deepkey.core.model.ChineseEngine
  * - **Tapping「选拼音」** ([cyclePinyin]) cycles a highlighted selection within
  *   the current pinyin bar (`0 -> 1 -> ... -> last -> 0`) without wrapping back
  *   to unlocked.
- * - **Pressing Delete** ([backspace]) unwinds the most recent pinyin lock step
- *   first (clearing an active「选拼音」cycle or popping the last tapped lock
- *   made at the current raw length) before deleting raw input tokens.
+ * - **Pressing Delete** ([deleteAtCaret]) unwinds the most recent pinyin lock
+ *   step first at the tail (clearing an active「选拼音」cycle or popping the
+ *   last tapped lock made at the current raw length) before deleting raw input
+ *   tokens; inside the span it deletes the raw token before the caret, clamps
+ *   at the start boundary, and lets the caller re-query the whole string.
+ * - **Caret-aware editing** converts display-text offsets (Rime comment pinyin
+ *   such as `"ni hao"` or raw fallback `"64426"`) to raw token boundaries via
+ *   a lightweight display map, supports inserting at the caret, and resets the
+ *   caret to the end after candidate selection.
  * - **Prefix candidate selection** ([consumeRimePrefix]) maps librime's UTF-8
  *   byte offset cleanly back across locked syllables and synthetic `'`
  *   delimiters to the remaining raw tokens.
@@ -29,6 +43,11 @@ class T9InputBuffer {
         val rawLengthAtLock: Int,
     )
 
+    private data class DisplayAtom(
+        val rawStart: Int,
+        val rawEnd: Int,
+    )
+
     private var raw = ""
     private val committedLocks = ArrayList<LockedStep>()
     private var cycledLock: LockedStep? = null
@@ -39,6 +58,12 @@ class T9InputBuffer {
     private var cachedLockedPinyinSpecValid: Boolean = false
     private var cachedLockedPinyinSpec: String? = null
 
+    private var displayText: String = ""
+    private var displayAtoms: List<DisplayAtom> = emptyList()
+    private var displayRawSnapshot: String = ""
+    private var caretDisplayOffset: Int = 0
+    private var caretRawBoundary: Int = 0
+
     private fun invalidateCache() {
         cachedPinyinOptions = null
         cachedSelectedPinyinIndex = UNSET_INDEX
@@ -46,6 +71,17 @@ class T9InputBuffer {
         cachedLockedPinyinSpecValid = false
         cachedLockedPinyinSpec = null
     }
+
+    /** Current display-text caret offset (`0..displayText.length`). */
+    val caretIndex: Int
+        get() = caretDisplayOffset
+
+    /** Raw-token boundary corresponding to the current display caret. */
+    val rawCaretBoundary: Int
+        get() = caretRawBoundary.coerceIn(0, raw.length)
+
+    /** True when the caret sits at the tail of the current raw input. */
+    fun isCaretAtTail(): Boolean = caretRawBoundary >= raw.length
 
     /** Raw input tokens (`2`–`9`, `a`–`z`, `'`), independent of any pinyin locks. */
     val rawInput: String
@@ -187,49 +223,128 @@ class T9InputBuffer {
         }
 
     /**
-     * Appends one T9 input character (`2`–`9`, `a`–`z`, or `'`).
-     * Promotes any active「选拼音」selection into [committedLocks] so the chosen
-     * syllable stays locked as the user continues typing.
+     * Inserts one T9 input character (`2`–`9`, `a`–`z`, or `'`).
+     * At the caret tail this preserves the classic append semantics (promoting
+     * any active「选拼音」selection into [committedLocks]); in the middle of the
+     * span it inserts at the caret's raw boundary and invalidates locks that
+     * the edit intersects.
      */
     fun append(ch: Char): Boolean {
         val normalized = ch.lowercaseChar()
         if (!T9SyllableTable.isT9InputChar(normalized)) return false
-        if (normalized == '\'' && (raw.isEmpty() || raw.endsWith('\''))) return false
         if (raw.length >= ChineseEngine.MAX_BUFFER) return false
+        val insertPos = caretRawBoundary.coerceIn(0, raw.length)
+        if (insertPos < raw.length) {
+            if (normalized == '\'') {
+                if (insertPos <= 0) return false
+                if (raw[insertPos - 1] == '\'' || raw[insertPos] == '\'') return false
+            }
+            return insertAtRawPosition(normalized, insertPos)
+        }
+        if (normalized == '\'' && (raw.isEmpty() || raw.endsWith('\''))) return false
         cycledLock?.let { active ->
             committedLocks.add(active)
             cycledLock = null
         }
         raw += normalized
         invalidateCache()
+        caretRawBoundary = raw.length
+        return true
+    }
+
+    private fun insertAtRawPosition(ch: Char, pos: Int): Boolean {
+        // Mid-span edits invalidate any transient「选拼音」highlight and every
+        // committed lock that starts/extends across the insertion point.
+        cycledLock = null
+        var dropping = false
+        val kept = ArrayList<LockedStep>(committedLocks.size)
+        for (lock in committedLocks) {
+            if (dropping || pos < lock.rawEnd) {
+                dropping = true
+                continue
+            }
+            kept.add(lock)
+        }
+        committedLocks.clear()
+        committedLocks.addAll(kept)
+        raw = raw.substring(0, pos) + ch + raw.substring(pos)
+        invalidateCache()
+        caretRawBoundary = pos + 1
         return true
     }
 
     /**
-     * Unwinds one step:
-     * 1. Clears an active「选拼音」selection (restoring unlocked state without deleting digits).
+     * Unwinds one step at the tail (kept for compatibility with callers/tests):
+     * 1. Clears an active「选拼音」selection (without deleting digits).
      * 2. Pops the latest pinyin-bar lock if no new tokens were typed after it.
      * 3. Otherwise deletes the last raw token and trims any lock that no longer fits.
      */
-    fun backspace(): Boolean {
-        if (raw.isEmpty()) return false
-        if (cycledLock != null) {
-            cycledLock = null
+    fun backspace(): Boolean = when (deleteAtCaret()) {
+        T9DeleteOutcome.CHANGED -> true
+        T9DeleteOutcome.NOT_COMPOSING,
+        T9DeleteOutcome.BLOCKED_AT_START,
+        -> false
+    }
+
+    /**
+     * Caret-aware Delete: at the start of the span it clamps without touching
+     * the raw buffer; at the tail it preserves the classic lock-unwind / trim
+     * behavior; in the middle it deletes the raw token before the caret and
+     * drops any lock intersected by the deletion.
+     */
+    fun deleteAtCaret(): T9DeleteOutcome {
+        if (raw.isEmpty()) return T9DeleteOutcome.NOT_COMPOSING
+        if (isCaretAtTail()) {
+            if (cycledLock != null) {
+                cycledLock = null
+                invalidateCache()
+                caretRawBoundary = raw.length
+                return T9DeleteOutcome.CHANGED
+            }
+            val lastCommitted = committedLocks.lastOrNull()
+            if (lastCommitted != null && lastCommitted.rawLengthAtLock == raw.length) {
+                committedLocks.removeAt(committedLocks.lastIndex)
+                invalidateCache()
+                caretRawBoundary = raw.length
+                return T9DeleteOutcome.CHANGED
+            }
+            raw = raw.dropLast(1)
+            while (committedLocks.isNotEmpty() && committedLocks.last().rawEnd > raw.length) {
+                committedLocks.removeAt(committedLocks.lastIndex)
+            }
             invalidateCache()
-            return true
+            caretRawBoundary = raw.length
+            return T9DeleteOutcome.CHANGED
         }
-        val lastCommitted = committedLocks.lastOrNull()
-        if (lastCommitted != null && lastCommitted.rawLengthAtLock == raw.length) {
-            committedLocks.removeAt(committedLocks.lastIndex)
-            invalidateCache()
-            return true
+        val boundary = caretRawBoundary.coerceIn(0, raw.length)
+        if (boundary <= 0) return T9DeleteOutcome.BLOCKED_AT_START
+        val deleteIndex = boundary - 1
+        deleteRawAt(deleteIndex)
+        caretRawBoundary = deleteIndex
+        return T9DeleteOutcome.CHANGED
+    }
+
+    private fun deleteRawAt(index: Int) {
+        cycledLock = null
+        var dropping = false
+        val kept = ArrayList<LockedStep>(committedLocks.size)
+        for (lock in committedLocks) {
+            if (dropping || index < lock.rawEnd) {
+                dropping = true
+                continue
+            }
+            kept.add(lock)
         }
-        raw = raw.dropLast(1)
-        while (committedLocks.isNotEmpty() && committedLocks.last().rawEnd > raw.length) {
-            committedLocks.removeAt(committedLocks.lastIndex)
+        raw = raw.removeRange(index, index + 1)
+        committedLocks.clear()
+        committedLocks.addAll(kept)
+        for (i in committedLocks.indices) {
+            val lock = committedLocks[i]
+            if (lock.rawLengthAtLock > raw.length) {
+                committedLocks[i] = lock.copy(rawLengthAtLock = raw.length)
+            }
         }
         invalidateCache()
-        return true
     }
 
     /**
@@ -305,6 +420,139 @@ class T9InputBuffer {
     }
 
     /**
+     * Installs the current display text (Rime comment pinyin, raw fallback, or
+     * provisional echo) and rebuilds the lightweight display-offset ↔ raw-token
+     * map. When the model changed, the caret is re-anchored to its logical raw
+     * boundary; when text and raw are unchanged, the exact caret offset is kept.
+     */
+    fun installDisplayText(text: String) {
+        val sameModel = text == displayText && raw == displayRawSnapshot
+        if (sameModel) {
+            caretDisplayOffset = caretDisplayOffset.coerceIn(0, text.length)
+            caretRawBoundary = rawBoundaryForDisplayOffset(caretDisplayOffset)
+            return
+        }
+        val targetRaw = caretRawBoundary.coerceIn(0, raw.length)
+        displayText = text
+        displayRawSnapshot = raw
+        displayAtoms = buildDisplayAtoms(text, raw)
+        if (text.isEmpty() || raw.isEmpty()) {
+            caretDisplayOffset = 0
+            caretRawBoundary = 0
+        } else {
+            val targetOffset = displayOffsetForRawBoundary(targetRaw)
+            caretDisplayOffset = targetOffset
+            caretRawBoundary = rawBoundaryForDisplayOffset(targetOffset)
+        }
+    }
+
+    /** Synchronizes the caret after the user taps inside the composing span. */
+    fun syncCaretFromEditor(newCaret: Int): Boolean {
+        if (raw.isEmpty() || displayText.isEmpty()) return false
+        val clamped = newCaret.coerceIn(0, displayText.length)
+        if (clamped == caretDisplayOffset) return false
+        caretDisplayOffset = clamped
+        caretRawBoundary = rawBoundaryForDisplayOffset(clamped)
+        return true
+    }
+
+    /**
+     * Steps the display caret by one grapheme cluster during a spacebar
+     * trackpad drag. T9 has no prefix query, so moving alone does not refresh
+     * candidates; returns the new display offset or `null` at a boundary.
+     */
+    fun moveCaret(direction: Int): Int? {
+        if (direction == 0 || raw.isEmpty() || displayText.isEmpty()) return null
+        val len = displayText.length
+        val current = caretDisplayOffset.coerceIn(0, len)
+        if ((direction < 0 && current <= 0) || (direction > 0 && current >= len)) return null
+        val step = if (direction < 0) {
+            GraphemeText.lastClusterLength(displayText.substring(0, current))
+        } else {
+            GraphemeText.firstClusterLength(displayText.substring(current))
+        }.coerceAtLeast(1)
+        val next = (current + if (direction < 0) -step else step).coerceIn(0, len)
+        if (next == current) return null
+        caretDisplayOffset = next
+        caretRawBoundary = rawBoundaryForDisplayOffset(next)
+        return next
+    }
+
+    private fun buildDisplayAtoms(text: String, raw: String): List<DisplayAtom> {
+        if (text.isEmpty()) return emptyList()
+        val tokens = ArrayList<Int>(raw.length)
+        for (i in raw.indices) {
+            if (raw[i] != '\'') tokens.add(i)
+        }
+        val assigned = arrayOfNulls<DisplayAtom>(text.length)
+        var tokenCursor = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch == ' ' || ch == '\'') continue
+            if (tokenCursor < tokens.size) {
+                val rawIndex = tokens[tokenCursor++]
+                assigned[i] = DisplayAtom(rawIndex, rawIndex + 1)
+            } else {
+                assigned[i] = DisplayAtom(raw.length, raw.length)
+            }
+        }
+        val result = ArrayList<DisplayAtom>(text.length)
+        var previousEnd = 0
+        for (i in text.indices) {
+            val atom = assigned[i]
+            if (atom != null) {
+                result.add(atom)
+                previousEnd = atom.rawEnd
+            } else {
+                var nextStart = raw.length
+                for (j in i + 1 until text.length) {
+                    val next = assigned[j]
+                    if (next != null) {
+                        nextStart = next.rawStart
+                        break
+                    }
+                }
+                val gapStart = previousEnd.coerceAtMost(nextStart)
+                val gapEnd = nextStart.coerceAtLeast(gapStart)
+                result.add(DisplayAtom(gapStart, gapEnd))
+                previousEnd = gapEnd
+            }
+        }
+        return result
+    }
+
+    private fun rawBoundaryForDisplayOffset(offset: Int): Int {
+        if (raw.isEmpty()) return 0
+        val len = displayText.length
+        if (offset <= 0) return 0
+        if (offset >= len) return raw.length
+        val limit = offset.coerceIn(0, displayAtoms.size)
+        var boundary = 0
+        for (i in 0 until limit) {
+            val end = displayAtoms[i].rawEnd
+            if (end > boundary) boundary = end
+        }
+        return boundary.coerceIn(0, raw.length)
+    }
+
+    private fun displayOffsetForRawBoundary(targetRaw: Int): Int {
+        val target = targetRaw.coerceIn(0, raw.length)
+        val len = displayText.length
+        if (len == 0) return 0
+        var bestOffset = 0
+        var bestDistance = Int.MAX_VALUE
+        for (offset in 0..len) {
+            val boundary = rawBoundaryForDisplayOffset(offset)
+            val distance = kotlin.math.abs(boundary - target)
+            if (distance < bestDistance || (distance == bestDistance && offset > bestOffset)) {
+                bestDistance = distance
+                bestOffset = offset
+            }
+        }
+        return bestOffset
+    }
+
+    /**
      * Advances the buffer after librime consumed [consumedBytes] of [rimeInput].
      * Preserves any locked syllables that lie strictly inside the unconsumed tail.
      */
@@ -338,6 +586,7 @@ class T9InputBuffer {
         committedLocks.addAll(surviving)
         cycledLock = null
         invalidateCache()
+        caretRawBoundary = raw.length
     }
 
     /**
@@ -350,6 +599,7 @@ class T9InputBuffer {
         val sanitized = sanitizeT9Buffer(rawBuffer)
         if (sanitized.isEmpty()) return false
         raw = sanitized
+        caretRawBoundary = raw.length
         invalidateCache()
         if (!locked.isNullOrEmpty()) {
             val parts = locked.split('\'').filter { it.isNotEmpty() }
@@ -385,6 +635,11 @@ class T9InputBuffer {
         committedLocks.clear()
         cycledLock = null
         invalidateCache()
+        displayText = ""
+        displayAtoms = emptyList()
+        displayRawSnapshot = ""
+        caretDisplayOffset = 0
+        caretRawBoundary = 0
     }
 
     /**
@@ -394,9 +649,15 @@ class T9InputBuffer {
      */
     fun formatDisplayText(firstComment: String?, firstEnd: Int): String {
         val query = rimeInput
-        if (query.isEmpty()) return ""
+        if (query.isEmpty()) {
+            installDisplayText("")
+            return ""
+        }
         val comment = firstComment?.trim().orEmpty()
-        if (comment.isEmpty()) return query
+        if (comment.isEmpty()) {
+            installDisplayText(query)
+            return query
+        }
 
         val locks = lockedSyllables
         var formatted = if (locks.isNotEmpty()) {
@@ -428,6 +689,7 @@ class T9InputBuffer {
         } else if (query.endsWith('\'') && !formatted.endsWith('\'')) {
             formatted = "$formatted'"
         }
+        installDisplayText(formatted)
         return formatted
     }
 

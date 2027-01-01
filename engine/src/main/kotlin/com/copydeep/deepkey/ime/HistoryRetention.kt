@@ -5,7 +5,7 @@ import kotlin.math.pow
 /**
  * Shared non-destructive exponential time-decay and quota-bounded probation
  * retention policy (SSOT) for on-device history stores ([FileUserHistory],
- * [FileChineseUserHistory], [FrequencyHistoryStore]).
+ * [FrequencyHistoryStore]).
  *
  * - Raw integer counts remain untouched for threshold gating (`count >= 2`)
  *   and Personal Data inspection.

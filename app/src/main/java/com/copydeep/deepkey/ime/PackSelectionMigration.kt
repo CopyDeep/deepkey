@@ -5,12 +5,11 @@ import com.copydeep.deepkey.core.model.KeyboardPackRegistry
 import com.copydeep.deepkey.core.model.KeyboardSelectionConfig
 import com.copydeep.deepkey.core.model.KeyboardSelectionPolicy
 import com.copydeep.deepkey.core.model.MultiSelectLayoutPolicy
-import com.copydeep.deepkey.core.model.StandardDualLayoutPolicy
 import com.copydeep.deepkey.keyboard.style.ChineseLayout
 
 /**
- * Pure-JVM bridge converting enabled [ChineseLayout] settings (and legacy
- * single-layout snapshots) into a normalized [KeyboardSelectionConfig].
+ * Pure-JVM bridge converting enabled [ChineseLayout] settings into a
+ * normalized [KeyboardSelectionConfig].
  */
 object PackSelectionMigration {
 
@@ -38,17 +37,4 @@ object PackSelectionMigration {
             policy,
         )
     }
-
-    /** Builds a normalized [KeyboardSelectionConfig] from legacy single-layout settings. */
-    fun fromLegacy(
-        chineseLayout: ChineseLayout?,
-        activePackId: KeyboardPackId,
-        registry: KeyboardPackRegistry = DefaultKeyboardPacks.coreRegistry,
-        policy: KeyboardSelectionPolicy = StandardDualLayoutPolicy,
-    ): KeyboardSelectionConfig = fromChineseLayouts(
-        chineseLayouts = chineseLayout?.let(::setOf).orEmpty(),
-        activePackId = activePackId,
-        registry = registry,
-        policy = policy,
-    )
 }

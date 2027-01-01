@@ -1,7 +1,7 @@
 package com.copydeep.deepkey.ime.prediction
 
 /**
- * Scored entry returned by [UserHistory] for completions and next-word recall.
+ * Scored entry returned by [UserHistory] for active-prefix word completions.
  * [count] is the raw integer occurrence count (used for `count >= 2` admission),
  * [score] is the time-decayed ranking weight, and [display] carries optional
  * AutoCaps-immune OOV casing (e.g. `DeepKey`, `ColorOS`, `LGTM`).
@@ -13,50 +13,38 @@ data class EnglishHistoryEntry(
     val display: String? = null,
 )
 
-/** Local, offline-only learning counts. */
+/** Local, offline-only unigram word learning counts for active English typing. */
 interface UserHistory {
 
     fun wordCount(word: String): Int
 
-    fun bigramCount(previousWord: String, word: String): Int
-
     /**
-     * Batch-fetches `(wordCount, bigramCount)` for [entries] into [outWordCounts]
-     * and [outBigramCounts] so synchronized implementations acquire their lock
-     * once per suggestion pass instead of twice per candidate.
+     * Batch-fetches `wordCount` for [entries] into [outWordCounts] so
+     * synchronized implementations acquire their lock once per suggestion pass.
      */
-    fun batchCounts(
-        lowerPreviousWord: String?,
+    fun batchWordCounts(
         entries: List<WordEntry>,
         outWordCounts: IntArray,
-        outBigramCounts: IntArray,
     ) {
-        val hasPrev = !lowerPreviousWord.isNullOrEmpty()
         for (i in entries.indices) {
-            val word = entries[i].word
-            outWordCounts[i] = wordCount(word)
-            outBigramCounts[i] = if (hasPrev) bigramCount(lowerPreviousWord!!, word) else 0
+            outWordCounts[i] = wordCount(entries[i].word)
         }
     }
 
     /**
-     * Batch-fetches time-decayed effective counts for [entries] so static
-     * candidate reranking reflects recency alongside frequency. Defaults to
-     * raw [batchCounts] for lightweight test doubles.
+     * Batch-fetches time-decayed effective word counts for [entries] so static
+     * prefix-completion reranking reflects recency alongside frequency.
+     * Defaults to raw [batchWordCounts] for lightweight test doubles.
      */
-    fun batchDecayedCounts(
-        lowerPreviousWord: String?,
+    fun batchDecayedWordCounts(
         entries: List<WordEntry>,
         outWordScores: DoubleArray,
-        outBigramScores: DoubleArray,
     ) {
         val n = entries.size
         val wc = IntArray(n)
-        val bc = IntArray(n)
-        batchCounts(lowerPreviousWord, entries, wc, bc)
+        batchWordCounts(entries, wc)
         for (i in 0 until n) {
             outWordScores[i] = wc[i].toDouble()
-            outBigramScores[i] = bc[i].toDouble()
         }
     }
 
@@ -67,34 +55,26 @@ interface UserHistory {
         minCount: Int = 2,
     ): List<EnglishHistoryEntry> = emptyList()
 
-    /** Learned words following [lowerPreviousWord] having raw `count >= minCount`, ranked by decayed score. */
-    fun nextWords(
-        lowerPreviousWord: String,
-        limit: Int,
-        minCount: Int = 2,
-    ): List<EnglishHistoryEntry> = emptyList()
-
     /** True when [lowerWord] has been learned at least [minCount] times. */
     fun isLearnedWord(
         lowerWord: String,
         minCount: Int = 2,
     ): Boolean = wordCount(lowerWord) >= minCount
 
-    fun record(previousWord: String?, word: String)
+    fun record(word: String)
 
     /**
-     * Records an occurrence with optional AutoCaps-immune OOV [display] casing.
-     * When [clearNonCamelDisplay] is true and [display] is null, clears any
-     * previously stored short ALL-CAPS display back to lowercase while preserving
-     * camelCase / internal-uppercase forms (e.g. `DeepKey`).
+     * Records a word occurrence with optional AutoCaps-immune OOV [display]
+     * casing. When [clearNonCamelDisplay] is true and [display] is null, clears
+     * any previously stored short ALL-CAPS display back to lowercase while
+     * preserving camelCase / internal-uppercase forms (e.g. `DeepKey`).
      */
     fun record(
-        previousWord: String?,
         word: String,
         display: String?,
         clearNonCamelDisplay: Boolean = false,
     ) {
-        record(previousWord, word)
+        record(word)
     }
 
     fun clear() {}

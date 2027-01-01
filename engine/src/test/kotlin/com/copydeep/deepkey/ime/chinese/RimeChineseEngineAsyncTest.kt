@@ -311,18 +311,19 @@ class RimeChineseEngineAsyncTest {
         main.drainAll()
         delivered.clear()
 
-        // Pick prefix candidate index 1 ("你", consumes 2 bytes -> "hao" remains).
+        // Pick prefix candidate index 1 ("你", consumes 2 bytes -> stays in composing as "你hao|").
         val sel = engine.select(1)
         assertNotNull(sel)
-        assertEquals("你", sel!!.committed)
+        assertEquals("", sel!!.committed)
         assertNotNull(sel.state)
-        assertEquals("hao", sel.state!!.text)
-        assertTrue("provisional remaining candidates must be empty after prefix commit", sel.state!!.candidates.isEmpty())
+        assertEquals("你hao", sel.state!!.text)
+        assertEquals(4, sel.state!!.caretIndex)
+        assertTrue("provisional remaining candidates must be empty after partial selection", sel.state!!.candidates.isEmpty())
 
         worker.drainAll()
         main.drainAll()
         assertEquals(1, delivered.size)
-        assertEquals("hao", engine.composing?.text)
+        assertEquals("你hao", engine.composing?.text)
         assertEquals(listOf("好"), engine.composing?.candidates)
     }
 
@@ -609,15 +610,15 @@ class RimeChineseEngineAsyncTest {
         main.drainAll()
         bridge.setInputCalls.clear()
 
-        // Pick prefix "你" -> queues async query with reuseSession = true.
+        // Pick prefix "你" -> keeps "你" in composing (`你hao|`) and queues async query with reuseSession = true.
         val first = engine.select(1)
-        assertEquals("你", first?.committed)
-        assertEquals("hao", first?.state?.text)
+        assertEquals("", first?.committed)
+        assertEquals("你hao", first?.state?.text)
 
         // Immediately select remaining candidate before worker runs: barrier must
         // reuse the session instead of calling setInput("hao") and wiping prefix learning.
         val second = engine.select(0)
-        assertEquals("好", second?.committed)
+        assertEquals("你好", second?.committed)
         assertNull(second?.state)
         assertTrue("expected session reuse without setInput", bridge.setInputCalls.isEmpty())
     }
@@ -701,13 +702,13 @@ class RimeChineseEngineAsyncTest {
         for (ch in "ninihso") engine.input(ch)
         bridge.setInputCalls.clear()
 
-        // Pick prefix "你" (raw candidate) -> remaining "nihso" reuses session
+        // Pick prefix "你" (raw candidate) -> keeps "你" in composing (`你nihso|`), reuses session,
         // and must NOT call setInput("nihao") which would clear librime's confirmed prefix.
         val rawIndex = engine.composing!!.candidates.indexOf("你")
         assertTrue(rawIndex >= 0)
         val selection = engine.select(rawIndex)
-        assertEquals("你", selection?.committed)
-        assertEquals("nihso", selection?.state?.text)
+        assertEquals("", selection?.committed)
+        assertEquals("你nihso", selection?.state?.text)
         assertTrue(
             "shadow setInput('nihao') must not overwrite a reused confirmed-prefix session: ${bridge.setInputCalls}",
             "nihao" !in bridge.setInputCalls,
@@ -937,5 +938,225 @@ class RimeChineseEngineAsyncTest {
         assertNotNull(state)
         assertEquals(listOf("你"), state!!.candidates)
         assertTrue(bridge.selectSchemaCalls.isEmpty())
+    }
+
+    @Test
+    fun qwertyTrackpadDeferQueryUntilFinishAndSwitchesBackToFullQueryOnMidEdit() {
+        val worker = ManualExecutor()
+        val main = ManualExecutor()
+        val delivered = ArrayList<ComposingState>()
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "zhngguo" to listOf(CandidateRow("这能过", 7)),
+                "zh" to listOf(CandidateRow("这", 2), CandidateRow("知", 2)),
+                "zhongguo" to listOf(CandidateRow("中国", 8), CandidateRow("中", 5)),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.QWERTY,
+            initialPinyinCorrection = false,
+            initialMixedEnglish = false,
+            queryExecutor = worker,
+            mainExecutor = main,
+            onAsyncStateUpdated = { delivered.add(it) },
+            bridge = bridge,
+        )
+
+        for (ch in "zhngguo") engine.input(ch)
+        worker.drainAll()
+        main.drainAll()
+        bridge.setInputCalls.clear()
+        delivered.clear()
+
+        // Step caret left 5 times to `zh|ngguo` (caret = 2): ZERO queries fire mid-drag!
+        repeat(5) { assertNotNull(engine.moveComposingCaret(-1)) }
+        assertEquals(2, engine.composing?.caretIndex)
+        assertEquals(0, worker.pendingCount)
+        assertTrue(bridge.setInputCalls.isEmpty())
+
+        // Release trackpad -> fires ONE query for prefix "zh".
+        engine.finishTrackpadCursorMove()
+        assertTrue(engine.isPrefixQueryActive)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals(listOf("zh"), bridge.setInputCalls)
+        assertEquals(listOf("这", "知"), engine.composing?.candidates)
+
+        // Type 'o' at `zh|ngguo` -> `zho|ngguo` immediately switches back to full-string query "zhongguo"!
+        bridge.setInputCalls.clear()
+        engine.input('o')
+        assertFalse(engine.isPrefixQueryActive)
+        assertEquals("zhongguo", engine.composing?.text)
+        assertEquals(3, engine.composing?.caretIndex)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals(listOf("zhongguo"), bridge.setInputCalls)
+        assertEquals(listOf("中国", "中"), engine.composing?.candidates)
+    }
+
+    @Test
+    fun qwertyPartialSelectionUndoAndZeroNetTrackpadPreservationAndFullCommitFromPrefixMode() {
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "nihao" to listOf(CandidateRow("你好", 5), CandidateRow("你", 2)),
+                "ni" to listOf(CandidateRow("你", 2), CandidateRow("拟", 2)),
+                "hao" to listOf(CandidateRow("好", 3)),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.QWERTY,
+            initialPinyinCorrection = false,
+            initialMixedEnglish = false,
+            bridge = bridge,
+        )
+
+        for (ch in "nihao") engine.input(ch)
+        // Move to `ni|hao` -> prefix query "ni".
+        assertNotNull(engine.syncComposingCaret(2))
+        assertTrue(engine.isPrefixQueryActive)
+        assertEquals(listOf("你", "拟"), engine.composing?.candidates)
+
+        // Select "你" from prefix query -> stays in composing as `你hao|` (caret = 4), queries "hao" cleanly (no session reuse).
+        val partial = engine.select(0)
+        assertEquals("", partial?.committed)
+        assertEquals("你hao", partial?.state?.text)
+        assertEquals(4, partial?.state?.caretIndex)
+        assertFalse(engine.isPrefixQueryActive)
+        assertEquals(listOf("好"), partial?.state?.candidates)
+
+        // Zero-net-move trackpad drag (left 1 then back right 1) preserves undo memory!
+        assertEquals(3, engine.moveComposingCaret(-1))
+        assertEquals(4, engine.moveComposingCaret(1))
+        engine.finishTrackpadCursorMove()
+
+        // Immediate backspace undoes "你" -> restores `nihao|` with caret at end.
+        val undone = engine.backspaceWithResult()
+        assertTrue(undone is com.copydeep.deepkey.core.model.ComposingDeleteResult.Updated)
+        assertEquals("nihao", engine.composing?.text)
+        assertEquals(5, engine.composing?.caretIndex)
+        assertEquals(listOf("你好", "你"), engine.composing?.candidates)
+
+        // In prefixQueryMode (`ni|hao`), commit() (punctuation/capsule) exits prefix mode and commits full "你好".
+        assertNotNull(engine.syncComposingCaret(2))
+        assertTrue(engine.isPrefixQueryActive)
+        assertEquals("你好", engine.commit())
+        assertNull(engine.composing)
+    }
+
+    @Test
+    fun consecutiveTrackpadNudgeFromNToNiRequeriesAndConsumesFullNiInsteadOfStaleN() {
+        val worker = ManualExecutor()
+        val main = ManualExecutor()
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "nimenhaoya" to listOf(CandidateRow("你们好呀", 10), CandidateRow("你们", 5), CandidateRow("你", 2)),
+                "n" to listOf(CandidateRow("你", 1), CandidateRow("那", 1)),
+                "ni" to listOf(CandidateRow("你", 2), CandidateRow("拟", 2)),
+                "menhaoya" to listOf(CandidateRow("们好呀", 8)),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.QWERTY,
+            initialPinyinCorrection = false,
+            initialMixedEnglish = false,
+            queryExecutor = worker,
+            mainExecutor = main,
+            bridge = bridge,
+        )
+
+        for (ch in "nimenhaoya") engine.input(ch)
+        worker.drainAll()
+        main.drainAll()
+
+        // First trackpad move stops at `n|imenhaoya` (caret = 1): queries "n" where "你" has consumed = 1.
+        repeat(9) { assertNotNull(engine.moveComposingCaret(-1)) }
+        engine.finishTrackpadCursorMove()
+        worker.drainAll()
+        main.drainAll()
+        assertEquals(listOf("你", "那"), engine.composing?.candidates)
+
+        // Second trackpad move nudges right 1 step to `ni|menhaoya` (caret = 2):
+        // MUST re-query "ni" (NOT skip query) so selecting "你" consumes 2 bytes ("ni"), NOT 1 ("n")!
+        bridge.setInputCalls.clear()
+        assertEquals(2, engine.moveComposingCaret(1))
+        engine.finishTrackpadCursorMove()
+        worker.drainAll()
+        main.drainAll()
+        assertEquals(listOf("ni"), bridge.setInputCalls)
+        assertEquals(listOf("你", "拟"), engine.composing?.candidates)
+
+        val picked = engine.select(0)
+        assertNotNull(picked)
+        assertEquals("", picked!!.committed)
+        assertEquals("你menhaoya", picked.state!!.text)
+        assertEquals(9, picked.state!!.caretIndex)
+    }
+
+    @Test
+    fun t9MidSpanInsertDeleteRequeryWholeStringAndSelectionResetsCaretToEnd() {
+        val worker = ManualExecutor()
+        val main = ManualExecutor()
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "64426" to listOf(
+                    CandidateRow("你好", 5, comment = "ni hao"),
+                    CandidateRow("你", 2, comment = "ni"),
+                ),
+                "644426" to listOf(CandidateRow("你好啊", 6, comment = "ni hao a")),
+                "426" to listOf(CandidateRow("好", 3, comment = "hao")),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.T9,
+            queryExecutor = worker,
+            mainExecutor = main,
+            bridge = bridge,
+        )
+
+        for (ch in "64426") engine.input(ch)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("ni hao", engine.composing?.text)
+        assertEquals(6, engine.composing?.caretIndex)
+
+        // Tap after "ni" and insert a token: whole raw query is re-run, not appended to tail.
+        engine.syncComposingCaret(2)
+        assertEquals(2, engine.composing?.caretIndex)
+        val provisionalInsert = engine.input('4')
+        assertNotNull(provisionalInsert)
+        assertEquals("644426", provisionalInsert!!.rawBuffer)
+        assertEquals("644426", provisionalInsert.text)
+        assertEquals(3, provisionalInsert.caretIndex)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("ni hao a", engine.composing?.text)
+        assertEquals(4, engine.composing?.caretIndex)
+
+        // Delete at caret removes the inserted token instead of trimming the tail.
+        val provisionalDelete = engine.backspace()
+        assertNotNull(provisionalDelete)
+        assertEquals("64426", provisionalDelete!!.rawBuffer)
+        assertEquals("64426", provisionalDelete.text)
+        assertEquals(2, provisionalDelete.caretIndex)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("ni hao", engine.composing?.text)
+        assertEquals(3, engine.composing?.caretIndex)
+
+        // Selecting a prefix candidate resets the caret to the end of the remaining pinyin.
+        val picked = engine.select(1)
+        assertNotNull(picked)
+        assertEquals("你", picked!!.committed)
+        assertNotNull(picked.state)
+        assertEquals("426", picked.state!!.rawBuffer)
+        assertEquals(picked.state!!.text.length, picked.state!!.caretIndex)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("hao", engine.composing?.text)
+        assertEquals(3, engine.composing?.caretIndex)
     }
 }

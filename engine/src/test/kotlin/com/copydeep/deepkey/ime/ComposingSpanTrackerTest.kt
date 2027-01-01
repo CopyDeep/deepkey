@@ -67,4 +67,25 @@ class ComposingSpanTrackerTest {
         // Repeated collapsed span without re-observation must not trigger a second reset.
         assertFalse(tracker.onSelectionUpdate(hasLocalComposing = true, candidatesStart = 4, candidatesEnd = 4))
     }
+
+    @Test
+    fun selectionStayingInsideSpanKeepsComposingWhileEscapingOrRangeSelectionCancels() {
+        val tracker = ComposingSpanTracker()
+
+        // Editor acknowledges span [2, 7) with caret at 7, then user taps inside at 4 -> stays observed.
+        assertFalse(tracker.onSelectionUpdate(hasLocalComposing = true, candidatesStart = 2, candidatesEnd = 7, selStart = 7, selEnd = 7))
+        assertTrue(tracker.observedInEditor)
+        assertFalse(tracker.onSelectionUpdate(hasLocalComposing = true, candidatesStart = 2, candidatesEnd = 7, selStart = 4, selEnd = 4))
+        assertTrue(tracker.observedInEditor)
+
+        // Caret moves outside [2, 7) even while editor kept span markers -> signals cancel.
+        assertTrue(tracker.onSelectionUpdate(hasLocalComposing = true, candidatesStart = 2, candidatesEnd = 7, selStart = 9, selEnd = 9))
+        assertFalse(tracker.observedInEditor)
+
+        // Re-observe span [2, 7), then user creates a non-empty range selection [3, 5) -> signals cancel.
+        assertFalse(tracker.onSelectionUpdate(hasLocalComposing = true, candidatesStart = 2, candidatesEnd = 7, selStart = 7, selEnd = 7))
+        assertTrue(tracker.observedInEditor)
+        assertTrue(tracker.onSelectionUpdate(hasLocalComposing = true, candidatesStart = 2, candidatesEnd = 7, selStart = 3, selEnd = 5))
+        assertFalse(tracker.observedInEditor)
+    }
 }

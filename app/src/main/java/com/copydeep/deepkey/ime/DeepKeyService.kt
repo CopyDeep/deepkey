@@ -70,8 +70,11 @@ class DeepKeyService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        val suppressBefore = runtime?.shouldSuppressFinishComposingForRotation() == true
         runtime?.lifecycle?.onFinishInputView()
-        super.onFinishInputView(finishingInput)
+        if (!suppressBefore && runtime?.shouldSuppressFinishComposingForRotation() != true) {
+            super.onFinishInputView(finishingInput)
+        }
     }
 
     override fun onComputeInsets(outInsets: Insets) {
@@ -87,8 +90,11 @@ class DeepKeyService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        val suppressBefore = runtime?.shouldSuppressFinishComposingForRotation() == true
         runtime?.lifecycle?.onFinishInput()
-        super.onFinishInput()
+        if (!suppressBefore && runtime?.shouldSuppressFinishComposingForRotation() != true) {
+            super.onFinishInput()
+        }
     }
 
     override fun onDestroy() {

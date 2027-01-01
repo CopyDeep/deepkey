@@ -5,9 +5,7 @@ import com.copydeep.deepkey.ime.clipboard.ClipboardCoordinator
 import com.copydeep.deepkey.core.model.ClipboardEntry
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
-import com.copydeep.deepkey.ime.prediction.ChineseHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
-import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.core.model.KeyboardCapabilities
 import java.io.File
@@ -18,7 +16,6 @@ import java.io.File
  */
 internal class UserDataServiceBridge internal constructor(
     private val englishHistory: FileUserHistory,
-    private val chineseHistory: FileChineseUserHistory,
     private val emojiHistory: EmojiHistoryStore,
     private val kaomojiHistory: KaomojiHistoryStore,
     private val clipboardSnapshotProvider: () -> List<ClipboardEntry>,
@@ -34,21 +31,21 @@ internal class UserDataServiceBridge internal constructor(
         restartMixedEnglish: Boolean,
         onComplete: (Boolean) -> Unit,
     ) -> Unit,
+    private val legacyChineseHistoryFile: File? = null,
     private val host: Host,
     private val runIo: (task: () -> Boolean, onComplete: (Boolean) -> Unit) -> Unit = UserDataManager::runIo,
 ) : UserDataManager.LiveServiceHook {
 
     constructor(
         englishHistory: FileUserHistory,
-        chineseHistory: FileChineseUserHistory,
         emojiHistory: EmojiHistoryStore,
         kaomojiHistory: KaomojiHistoryStore,
         clipboard: ClipboardCoordinator,
         rime: RimeController,
+        legacyChineseHistoryFile: File? = null,
         host: Host,
     ) : this(
         englishHistory = englishHistory,
-        chineseHistory = chineseHistory,
         emojiHistory = emojiHistory,
         kaomojiHistory = kaomojiHistory,
         clipboardSnapshotProvider = clipboard::entriesSnapshot,
@@ -66,6 +63,7 @@ internal class UserDataServiceBridge internal constructor(
                 onComplete = onComplete,
             )
         },
+        legacyChineseHistoryFile = legacyChineseHistoryFile,
         host = host,
     )
 
@@ -84,9 +82,6 @@ internal class UserDataServiceBridge internal constructor(
 
     override fun englishSnapshot(): EnglishHistorySnapshot =
         englishHistory.snapshot()
-
-    override fun chineseHistorySnapshot(): ChineseHistorySnapshot =
-        chineseHistory.snapshot()
 
     override fun emojiSnapshot(): List<Pair<String, Int>> =
         emojiHistory.snapshot()
@@ -111,15 +106,17 @@ internal class UserDataServiceBridge internal constructor(
 
     override fun clearChinese(userDbDir: File, onComplete: (Boolean) -> Unit) {
         host.prepareChineseEngineReset()
-        runIo(
-            { chineseHistory.clearAndConfirm() },
-            { historyOk ->
-                if (!host.isDestroyed && host.activeCapabilities.usesComposingEngine && host.isKeyboardShown) {
-                    host.refreshSuggestions()
-                }
-                resetChineseUserDb(userDbDir, localOk = historyOk, onComplete = onComplete)
-            },
-        )
+        val legacyFile = legacyChineseHistoryFile
+        if (legacyFile != null) {
+            runIo(
+                { StoragePaths.deleteFileAndTemp(legacyFile) },
+                { legacyOk ->
+                    resetChineseUserDb(userDbDir, localOk = legacyOk, onComplete = onComplete)
+                },
+            )
+        } else {
+            resetChineseUserDb(userDbDir, localOk = true, onComplete = onComplete)
+        }
     }
 
     override fun clearEmoji(onComplete: (Boolean) -> Unit) {
@@ -169,11 +166,11 @@ internal class UserDataServiceBridge internal constructor(
         runIo(
             {
                 val englishOk = englishHistory.clearAndConfirm()
-                val chineseHistoryOk = chineseHistory.clearAndConfirm()
+                val legacyChineseOk = legacyChineseHistoryFile?.let(StoragePaths::deleteFileAndTemp) ?: true
                 val emojiOk = emojiHistory.clear()
                 val kaomojiOk = kaomojiHistory.clear()
                 val clipboardOk = clearClipboardSync()
-                englishOk && chineseHistoryOk && emojiOk && kaomojiOk && clipboardOk
+                englishOk && legacyChineseOk && emojiOk && kaomojiOk && clipboardOk
             },
             { localOk ->
                 if (!host.isDestroyed) {

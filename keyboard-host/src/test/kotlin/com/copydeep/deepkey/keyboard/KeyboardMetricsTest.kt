@@ -226,13 +226,21 @@ class KeyboardMetricsTest {
         assertEquals(108f * shortPortrait.appearance.visualPtPx, capsule.minWidthPx, 0.01f)
         assertEquals(34f * shortPortrait.appearance.visualPtPx, capsule.closeWidthPx, 0.01f)
 
-        // Unsanitized NaN/Infinity settings must not throw in hasCustomizedAppearance.
+        // Unsanitized NaN/Infinity settings sanitize cleanly and never produce non-finite metrics.
         val corrupted = com.copydeep.deepkey.keyboard.style.KeyboardSettings(
             portraitBottomAreaPt = Float.NaN,
             landscapeBottomAreaPt = Float.POSITIVE_INFINITY,
             keyFontScale = Float.NaN,
         )
-        assertEquals(false, corrupted.hasCustomizedAppearance(isButtonNavigation = false))
+        val sanitized = corrupted.sanitized()
+        assertEquals(null, sanitized.portraitBottomAreaPt)
+        assertEquals(null, sanitized.landscapeBottomAreaPt)
+        assertEquals(null, sanitized.keyFontScale)
+        val corruptedMetrics = KeyboardMetrics.compute(
+            KeyboardEnvironment.synthetic(1272, 3.5f, settings = corrupted),
+            suggestionBarVisible = true,
+        )
+        assertTrue(corruptedMetrics.totalHeightPx > 0 && corruptedMetrics.fontSizePx.isFinite())
 
         // NaN coordinates must never penetrate bounds and hit keyRects[0].
         val sampleKey = KeyRect(

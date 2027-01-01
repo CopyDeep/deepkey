@@ -205,12 +205,41 @@ object AdaptivePolicy {
         val contentWidthPx = kotlin.math.max(environment.windowWidthPx, 1).toFloat()
         val scaleX = contentWidthPx / referenceWidthPt
         val widthBasedKeyHeightPx = keyHeightPt * contentWidthPx / referenceWidthPt
-        val maxKeyHeightPx = maxPortraitKeyHeightPx(
-            displayHeightPx = kotlin.math.max(environment.displayHeightPx, 1).toFloat(),
+        val displayHeightPx = kotlin.math.max(environment.displayHeightPx, 1).toFloat()
+        val insetPx = environment.navigationBarBottomInsetPx.coerceAtLeast(0)
+        val bottomExtensionPx = navigationBarExtensionPx(
+            insetPx = insetPx,
+            isButtonNavigation = environment.isButtonNavigation,
+        )
+        val standardMaxKeyHeightPx = maxPortraitKeyHeightPx(
+            displayHeightPx = displayHeightPx,
             totalRefHeightPt = totalRefHeightPt,
             keyHeightPt = keyHeightPt,
             maxHeightRatio = maxHeightRatio,
         )
+        val maxHeightPx = displayHeightPx * maxHeightRatio
+        val bodyWithoutBottomPt = (totalRefHeightPt - defaultGestureBottomPt).coerceAtLeast(keyHeightPt)
+        // Bound the entire window (including any edge-to-edge navigation strip)
+        // to `maxHeightRatio`, mirroring LandscapeStyle:
+        // - 3-button / 2-button navigation uses BUTTON_NAV_PORTRAIT_BOTTOM_AREA_PT
+        //   above the appended strip, so the keyboard budget is
+        //   `(maxHeightPx - bottomExtensionPx)` over `bodyWithoutBottomPt + 12pt`.
+        // - Gesture navigation absorbs the inset into its bottom blank area, so
+        //   when the inset exceeds the scaled blank area `(maxHeightPx - insetPx)`
+        //   bounds the body above it.
+        val navAwareMaxKeyHeightPx = when {
+            bottomExtensionPx > 0 -> {
+                val buttonRefPt = bodyWithoutBottomPt + BUTTON_NAV_PORTRAIT_BOTTOM_AREA_PT
+                val keyboardBudgetPx = (maxHeightPx - bottomExtensionPx).coerceAtLeast(0f)
+                keyboardBudgetPx / (buttonRefPt / keyHeightPt)
+            }
+            insetPx > 0 -> {
+                val bodyBudgetPx = (maxHeightPx - insetPx).coerceAtLeast(0f)
+                bodyBudgetPx / (bodyWithoutBottomPt / keyHeightPt)
+            }
+            else -> standardMaxKeyHeightPx
+        }
+        val maxKeyHeightPx = kotlin.math.min(standardMaxKeyHeightPx, navAwareMaxKeyHeightPx)
         val baseKeyHeightPx = kotlin.math.max(1f, kotlin.math.min(widthBasedKeyHeightPx, maxKeyHeightPx))
         val capFactor = if (widthBasedKeyHeightPx > 0f) {
             (baseKeyHeightPx / widthBasedKeyHeightPx).coerceIn(0f, 1f)
@@ -233,13 +262,8 @@ object AdaptivePolicy {
             visualPtPx = visualPtPx,
             maxPt = MAX_PORTRAIT_BOTTOM_AREA_PT,
         )
-        val insetPx = environment.navigationBarBottomInsetPx
         val bottomAreaHeightPx = resolvedBottomAreaHeightPx(
             bottomAreaHeightPx = userBottomAreaPx,
-            insetPx = insetPx,
-            isButtonNavigation = environment.isButtonNavigation,
-        )
-        val bottomExtensionPx = navigationBarExtensionPx(
             insetPx = insetPx,
             isButtonNavigation = environment.isButtonNavigation,
         )

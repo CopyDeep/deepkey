@@ -11,9 +11,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import com.copydeep.deepkey.ime.KeyboardSettingsStore
-import com.copydeep.deepkey.ime.UserDataManager
 import com.copydeep.deepkey.ime.chinese.RimeAssets
-import com.copydeep.deepkey.keyboard.style.ChineseLayout
 import com.copydeep.deepkey.ui.chrome.AppLanguageDialog
 import com.copydeep.deepkey.ui.chrome.AppLanguageManager
 import com.copydeep.deepkey.ui.chrome.AppLocaleActivity
@@ -31,8 +29,6 @@ class SetupActivity : AppLocaleActivity() {
 
     private lateinit var settingsStore: KeyboardSettingsStore
     private lateinit var keyboardsSummary: TextView
-    private lateinit var keyboardSettingsSummary: TextView
-    private lateinit var personalDataSummary: TextView
     private lateinit var appLanguageSummary: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,8 +73,6 @@ class SetupActivity : AppLocaleActivity() {
         }
 
         keyboardsSummary = findViewById(R.id.keyboards_summary)
-        keyboardSettingsSummary = findViewById(R.id.keyboard_settings_summary)
-        personalDataSummary = findViewById(R.id.personal_data_summary)
         appLanguageSummary = findViewById(R.id.app_language_value)
 
         findViewById<View>(R.id.open_keyboards).setOnClickListener {
@@ -120,44 +114,13 @@ class SetupActivity : AppLocaleActivity() {
     override fun onResume() {
         super.onResume()
         if (isRecreatingForLocale) return
-        refreshManageSummaries()
-    }
-
-    private fun refreshManageSummaries() {
         refreshSettingsAndLanguageBadges()
-        UserDataManager.inspectAsync(this) { summary ->
-            if (isDestroyed || isFinishing) return@inspectAsync
-            personalDataSummary.setText(
-                if (summary.hasAnyData) {
-                    R.string.personal_data_recorded_badge
-                } else {
-                    R.string.data_empty_badge
-                },
-            )
-        }
     }
 
     private fun refreshSettingsAndLanguageBadges() {
         val settings = settingsStore.load()
-        val layouts = settings.chineseLayouts
-        val hasQwerty = ChineseLayout.QWERTY in layouts
-        val hasT9 = ChineseLayout.T9 in layouts
-        keyboardsSummary.setText(
-            when {
-                hasQwerty && hasT9 -> R.string.keyboards_badge_all
-                hasQwerty -> R.string.keyboards_badge_qwerty
-                hasT9 -> R.string.keyboards_badge_t9
-                else -> R.string.keyboards_badge_en
-            },
-        )
-
-        keyboardSettingsSummary.setText(
-            if (IosScreenChrome.hasCustomizedKeyboardSettings(this, settings)) {
-                R.string.keyboard_settings_custom_badge
-            } else {
-                R.string.keyboard_settings_default_badge
-            },
-        )
+        val enabledCount = settings.enabledPackIds().size
+        keyboardsSummary.text = getString(R.string.keyboards_badge_count, enabledCount)
 
         val selectedLanguage = AppLanguageManager.getSelected(this)
         appLanguageSummary.setText(selectedLanguage.badgeRes)

@@ -96,13 +96,16 @@ class EditorFieldProfileTest {
         assertTrue(classlessCapSentences.allowsAutoCaps)
         assertFalse(classlessCapSentences.isRawKeyInput)
 
-        // Malformed classless multiline + email keeps email SOFT fallback & suppresses suggestions/AutoCaps.
+        // Malformed classless multiline + email keeps email SOFT fallback & static QuickType
+        // while suppressing AutoCaps and English personal history.
         val classlessMultilineEmail = EditorFieldProfile.from(
             InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
         )
         assertEquals(EditorFieldProfile.FieldKind.IMPLICIT_TEXT, classlessMultilineEmail.kind)
         assertTrue(classlessMultilineEmail.isEmail)
-        assertFalse(classlessMultilineEmail.showsEnglishSuggestions)
+        assertTrue(classlessMultilineEmail.showsEnglishSuggestions)
+        assertFalse(classlessMultilineEmail.allowsEnglishLearning)
+        assertFalse(classlessMultilineEmail.usesEnglishPersonalHistory)
         assertFalse(classlessMultilineEmail.allowsAutoCaps)
         assertTrue(classlessMultilineEmail.allowsChinese)
         assertEquals(
@@ -267,8 +270,10 @@ class EditorFieldProfileTest {
         )
         for (profile in listOf(email, webEmail)) {
             assertTrue(profile.isEmail)
-            assertFalse(profile.showsEnglishSuggestions)
+            assertTrue(profile.showsEnglishSuggestions)
             assertFalse(profile.allowsEnglishLearning)
+            assertFalse(profile.usesEnglishPersonalHistory)
+            assertFalse(profile.allowsAutoCaps)
             assertTrue(profile.allowsPersonalizedLearning)
             assertTrue(profile.allowsChinese)
             assertEquals(
@@ -285,8 +290,10 @@ class EditorFieldProfileTest {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
         )
         assertTrue(uri.isUri)
-        assertFalse(uri.showsEnglishSuggestions)
+        assertTrue(uri.showsEnglishSuggestions)
         assertFalse(uri.allowsEnglishLearning)
+        assertFalse(uri.usesEnglishPersonalHistory)
+        assertFalse(uri.allowsAutoCaps)
         assertTrue(uri.allowsChinese)
         assertEquals(
             EditorFieldProfile.EnglishFallback.NONE,
@@ -303,6 +310,7 @@ class EditorFieldProfileTest {
         assertTrue(phonetic.isPhonetic)
         assertFalse(phonetic.showsEnglishSuggestions)
         assertFalse(phonetic.allowsEnglishLearning)
+        assertFalse(phonetic.usesEnglishPersonalHistory)
         assertTrue(phonetic.allowsChinese)
         assertEquals(
             EditorFieldProfile.EnglishFallback.NONE,

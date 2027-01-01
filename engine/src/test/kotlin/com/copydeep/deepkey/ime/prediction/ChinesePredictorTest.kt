@@ -137,52 +137,8 @@ class ChinesePredictorTest {
     }
 
     @Test
-    fun tieredHistoryFusionPromotesRepeatedItemsAndPlacesSingleHitsGently() {
-        val history = object : ChineseUserHistory {
-            override fun starters(limit: Int): List<ChineseHistoryEntry> = listOf(
-                ChineseHistoryEntry("报价", 2),
-                ChineseHistoryEntry("我", 3),
-                ChineseHistoryEntry("偶发", 1),
-            )
-
-            override fun continuations(head: String, limit: Int): List<ChineseHistoryEntry> =
-                if (head == "今天") {
-                    listOf(
-                        ChineseHistoryEntry("加班", 2),
-                        ChineseHistoryEntry("遛狗", 1),
-                        ChineseHistoryEntry("晚上", 2),
-                    )
-                } else {
-                    emptyList()
-                }
-        }
-        val predictor = ChinesePredictor(sampleLexicon, history)
-
-        // Starters: count >= 2 promoted to front and deduplicated; count == 1 does NOT hijack.
-        assertEquals(listOf("报价", "我", "你", "那", "好", "今天"), predictor.suggest(""))
-
-        // Pairs: count >= 2 promoted to front; count == 1 placed after top 2 static lead items.
-        assertEquals(
-            listOf("加班", "晚上", "下午", "上午", "遛狗", "早上", "天气", "是", "有"),
-            predictor.suggest("今天"),
-        )
-    }
-
-    @Test
-    fun matchedHeadFindsLongestActiveSuffix() {
-        val predictor = ChinesePredictor(sampleLexicon)
-        assertEquals("今天", predictor.matchedHead("我今天"))
-        assertEquals("为什么", predictor.matchedHead("他为什么"))
-        assertEquals("我", predictor.matchedHead("我"))
-        assertEquals(null, predictor.matchedHead("hello"))
-        assertEquals(null, predictor.matchedHead(""))
-    }
-
-    @Test
     fun cjkExtensionBSurrogatePairsRecognizedAsHan() {
         val extB = "\uD842\uDFB7" // 𠮷 (U+20BB7, CJK Extension B, 2 UTF-16 chars)
-        assertTrue(ChinesePredictor.isPureCjk(extB))
-        assertTrue(ChinesePredictor.isPureCjk("你$extB"))
         assertEquals(ChinesePredictor.ContextKind.CJK, ChinesePredictor.classifyContext(extB))
         assertEquals(ChinesePredictor.ContextKind.CJK, ChinesePredictor.classifyContext("你好$extB"))
 
@@ -195,16 +151,8 @@ class ChinesePredictorTest {
             ),
         )
         val predictor = ChinesePredictor(extLexicon)
-        assertEquals(extB, predictor.matchedHead(extB))
-        assertEquals("你好$extB", predictor.matchedHead("你好$extB"))
         assertEquals(listOf("祥"), predictor.suggest(extB))
         assertEquals(listOf("利", "祥"), predictor.suggest("你好$extB"))
-
-        // Unmatched Ext-B character must fall back to the intact surrogate pair, never a lone low surrogate.
-        val unknownExtB = "\uD840\uDC00"
-        assertEquals(unknownExtB, predictor.matchedHead(unknownExtB))
-        assertTrue(FileChineseUserHistory.isLearnableHead("你好$extB"))
-        assertTrue(FileChineseUserHistory.isLearnableWord("你好${extB}祥"))
     }
 
     private fun CharSequence?.inspect(): String =

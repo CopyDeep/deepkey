@@ -45,22 +45,6 @@
             <View style="@style/IosAuthorDivider" />
 
             <LinearLayout
-                android:id="@+id/author_row_email"
-                style="@style/IosAuthorRow">
-
-                <TextView
-                    style="@style/IosAuthorLabel"
-                    android:text="@string/author_info_email_label" />
-
-                <TextView
-                    android:id="@+id/author_value_email"
-                    style="@style/IosAuthorValue"
-                    android:text="@string/author_info_email_value" />
-            </LinearLayout>
-
-            <View style="@style/IosAuthorDivider" />
-
-            <LinearLayout
                 android:id="@+id/author_row_github"
                 style="@style/IosAuthorRow">
 

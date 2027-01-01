@@ -66,9 +66,6 @@ data class PercentScaleSpec(
         return ((percent - minPercent + stepPercent / 2) / stepPercent)
             .coerceIn(0, progressMax)
     }
-
-    fun isCustomized(scale: Float?): Boolean =
-        scale?.let { scaleToPercent(it) != defaultPercent } == true
 }
 
 /**
@@ -154,45 +151,6 @@ data class KeyboardSettings(
             keyFontScale == other.keyFontScale &&
             englishCandidateFontScale == other.englishCandidateFontScale &&
             chineseCandidateFontScale == other.chineseCandidateFontScale
-
-    /** True when either key-press feedback toggle differs from its built-in default. */
-    fun hasCustomizedFeedback(): Boolean =
-        keySoundEnabled != FeedbackSettings.DEFAULT_KEY_SOUND_ENABLED ||
-            hapticFeedbackEnabled != FeedbackSettings.DEFAULT_HAPTIC_FEEDBACK_ENABLED
-
-    /** True when any feature toggle (quick paste, fuzzy pinyin, pinyin correction, mixed English) differs from its default. */
-    fun hasCustomizedFeatures(): Boolean =
-        clipboardCapsuleEnabled != DEFAULT_CLIPBOARD_CAPSULE_ENABLED ||
-            fuzzyPinyinEnabled != DEFAULT_FUZZY_PINYIN_ENABLED ||
-            pinyinCorrectionEnabled != DEFAULT_PINYIN_CORRECTION_ENABLED ||
-            mixedEnglishEnabled != DEFAULT_MIXED_ENGLISH_ENABLED
-
-    /** True when any feedback or feature toggle differs from its default. */
-    fun hasCustomizedInteraction(): Boolean =
-        hasCustomizedFeedback() || hasCustomizedFeatures()
-
-    /** True when any setting managed by `KeyboardSettingsActivity` differs from its default. */
-    fun hasCustomizedSettings(isButtonNavigation: Boolean): Boolean =
-        hasCustomizedInteraction() || hasCustomizedAppearance(isButtonNavigation)
-
-    /**
-     * Returns true when any appearance preference differs from its effective
-     * built-in default (values manually dragged back to default count as default).
-     */
-    fun hasCustomizedAppearance(isButtonNavigation: Boolean): Boolean {
-        val clean = sanitized()
-        val portraitDefaultPt = PortraitStyle.autoBottomAreaPt(isButtonNavigation).roundToInt()
-        val landscapeDefaultPt = LandscapeStyle.autoBottomAreaPt().roundToInt()
-        val portraitKeyHeightCustom =
-            PORTRAIT_KEY_HEIGHT_SCALE_SPEC.isCustomized(clean.portraitKeyHeightScale)
-        val portraitCustom = clean.portraitBottomAreaPt?.roundToInt()?.let { it != portraitDefaultPt } == true
-        val landscapeCustom = clean.landscapeBottomAreaPt?.roundToInt()?.let { it != landscapeDefaultPt } == true
-        val keyFontCustom = FONT_SCALE_SPEC.isCustomized(clean.keyFontScale)
-        val enFontCustom = FONT_SCALE_SPEC.isCustomized(clean.englishCandidateFontScale)
-        val zhFontCustom = FONT_SCALE_SPEC.isCustomized(clean.chineseCandidateFontScale)
-        return portraitKeyHeightCustom || portraitCustom || landscapeCustom ||
-            keyFontCustom || enFontCustom || zhFontCustom
-    }
 
     fun sanitized(): KeyboardSettings = copy(
         portraitKeyHeightScale = portraitKeyHeightScale?.takeIf { it.isFinite() }?.let(::clampPortraitKeyHeightScale),

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.5.0-007AFF" alt="v1.5.0">
+  <img src="https://img.shields.io/badge/version-v1.5.1-007AFF" alt="v1.5.1">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 | Item | Details |
 |---|---|
-| **Version** | `v1.5.0` |
+| **Version** | `v1.5.1` |
 | **Package** | `com.copydeep.deepkey` |
 | **Android Support** | Android 9+ (`minSdk 28` / `targetSdk 36`) |
 | **ABI** | `arm64-v8a` (64-bit slab phones) |
@@ -42,29 +42,30 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 ### 100% Offline Privacy
 - **Zero network access**: no `INTERNET` permission; all input engines, local learning, and clipboard history run and stay entirely on-device.
 - **No cloud backup or transfer**: cloud backup and device-transfer extraction are disabled; password and incognito fields automatically opt out of learning and sensitive clipboard capture.
-- **Transparent local data**: inspect and clear English/Chinese dictionaries, emoji, kaomoji, and clipboard data individually or all at once in **Personal Data**.
+- **Transparent local data**: inspect and clear English/Chinese dictionaries, emoji, kaomoji, and clipboard data individually or all at once in **Local Data**.
 
 ### Bilingual English & Chinese Input
-- **English QWERTY**: letters / numbers / symbols planes with offline QuickType predictions, local learning, raw-token cell, apostrophe-free contraction suggestions (`dont → don't`, `im → I'm`), fallback 1-edit spelling suggestions, and smart auto-capitalization (never auto-rewrites unchosen words).
-- **Chinese Full Pinyin (QWERTY)**: powered by `librime 1.19.0` and precompiled `rime-ice` (ready out of the box with no on-device compile); supports bidirectional `zh/z`, `ch/c`, `sh/s` and `en/eng`, `in/ing` fuzzy pinyin, touch-aware 26-key pinyin correction (adjacent-key and double-tap typos), mixed English word & contraction suggestions (all toggleable independently in settings), expandable candidate grid, prefix commits, and offline next-word prediction.
-- **Chinese 9-Key (T9)**: independently toggleable alongside Chinese QWERTY in **Keyboards** (English stays enabled; enable 0–2 Chinese layouts); supports portrait and split-pane landscape layouts, cascading pinyin locking and syllable cycling, 4-way flicks and cross long-press popups, punctuation tap cycling, and a numeric More page.
+- **English QWERTY**: letters / numbers / symbols planes with offline QuickType predictions (strictly static on empty fields, after spaces, and in email/URL fields so personal history never surfaces or learns unprompted), active-typing local word learning, raw-token cell, apostrophe-free contraction suggestions (`dont → don't`, `im → I'm`), fallback 1-edit spelling suggestions, and smart auto-capitalization (never auto-rewrites unchosen words).
+- **Chinese Full Pinyin (QWERTY)**: powered by `librime 1.19.0` and precompiled `rime-ice` (ready out of the box with no on-device compile); supports in-composing cursor editing and partial-selection undo, bidirectional `zh/z`, `ch/c`, `sh/s` and `en/eng`, `in/ing` fuzzy pinyin, touch-aware 26-key pinyin correction (adjacent-key and double-tap typos), mixed English input (all toggleable independently in Preferences), expandable candidate grid, prefix commits, and strictly static offline next-word prediction.
+- **Chinese 9-Key (T9)**: independently toggleable alongside Chinese QWERTY in **Keyboards** (English stays enabled; enable 0–2 Chinese layouts); supports portrait and split-pane landscape layouts, cascading pinyin locking and syllable cycling, 4-way flicks and cross long-press popups, punctuation tap cycling, and a numeric More page; also supports in-composing cursor positioning via tap or Spacebar trackpad, caret-aware delete/insert with whole-string requery (start-boundary guard; candidate selection resets the caret to the remaining pinyin end).
 - **Field-aware adaptation**: adapts keyboard layout, capitalization, predictions, and Return actions cleanly across password, email, URL, numeric/phone, multiline, and terminal fields.
 
 ### Gestures & Built-in Tools
-- **Spacebar trackpad**: long-press Space on both QWERTY and T9 to glide the cursor smoothly by grapheme cluster without losing editor focus at text boundaries.
+- **Spacebar trackpad**: long-press Space on both QWERTY and T9 to glide the cursor smoothly by grapheme cluster without losing editor focus at text boundaries; in Chinese QWERTY composing, glides strictly within the pinyin underline with prefix candidate lookup; in Chinese T9 composing, moves the in-string caret while keeping whole-string candidates.
 - **Full gesture suite**: tap Globe to cycle enabled keyboards in fixed order (with a brief spacebar keyboard-name hint and smooth T9 merged-spacebar reveal on letter pages) or long-press for Clipboard / Emoji / Hide; Shift tap/Caps/chord/slide, temporary page slides and 2-finger chords, accelerating grapheme-safe Backspace, seamless rotation state continuity, and edge-to-edge background extension behind the system navigation bar (auto-syncing light/dark system bar icons).
 - **Emoji, Kaomoji & Local Clipboard**: full-page Unicode 17.0 emoji picker (filtered by system glyph support) and kaomoji strip; two-tab Favorites / Recent clipboard with full-text reader, inline delete confirmation, and a floating quick-paste capsule above the keyboard (automatically hidden in password fields).
-- **Dedicated Settings**: independent EN/ZH app UI language, keyboard layout selector, sound/haptic/quick-paste/fuzzy-pinyin/pinyin-correction/mixed-English toggles, live portrait key-height, portrait/landscape bottom-spacing, and font-size sliders, and offline open-source licenses.
+- **Text Replacement**: manage offline custom phrases in **Preferences → Text Replacement** (2–32 ASCII-letter shortcuts, single-line 1:1 mapping, instant sync, preserved across Local Data resets) across English, Chinese QWERTY, and Chinese 9-Key keyboards.
+- **Dedicated Settings**: independent EN/ZH app UI language, built-in keyboard manager, sound/haptic/quick-paste/fuzzy-pinyin/pinyin-correction/mixed-English toggles, custom phrase editor, live portrait key-height, portrait/landscape bottom-spacing, and font-size sliders, and offline open-source licenses.
 
 ---
 
 ## Installation & Setup
 
-1. Download the latest APK (`deepkey-v1.5.0-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
+1. Download the latest APK (`deepkey-v1.5.1-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
 2. Open **DeepKey**, tap **Enable Keyboard** in Android Settings, and select DeepKey in the input method picker.
 3. Optional `adb` install (`--no-streaming` is required on some OEM ROMs such as ColorOS):
    ```bash
-   adb install --no-streaming -r deepkey-v1.5.0-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.5.1-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```
@@ -90,6 +91,11 @@ python tools/build_apk.py
 With an unlocked `arm64-v8a` device connected (kept in the foreground), run instrumentation tests:
 ```bash
 ./gradlew :app:connectedDebugAndroidTest --console=plain
+```
+
+Optional: run cross-process real-device IME protocol regression via [KeySlate](https://github.com/CopyDeep/keyslate) (Protocol v1.0; requires KeySlate installed on the device, DeepKey active with English + Chinese Full Pinyin + Chinese 9-Key (T9) enabled, and default 100% portrait key height — gesture and 3-button navigation heights are calibrated automatically):
+```bash
+python tools/keyslate_regression.py --keyslate-dir ../keyslate
 ```
 
 ### Custom Keyboard Packs

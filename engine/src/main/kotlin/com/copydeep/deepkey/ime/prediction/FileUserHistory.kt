@@ -7,24 +7,23 @@ import com.copydeep.deepkey.ime.saturatingAdd
 import java.io.File
 import java.util.concurrent.Executor
 
-/** Read-only view of locally learned English words and word pairs. */
+/** Read-only view of locally learned English words. */
 data class EnglishHistorySnapshot(
     val words: List<Pair<String, Int>>,
-    val bigrams: List<Triple<String, String, Int>>,
 ) {
-    val isEmpty: Boolean get() = words.isEmpty() && bigrams.isEmpty()
+    val isEmpty: Boolean get() = words.isEmpty()
 
     companion object {
-        val Empty = EnglishHistorySnapshot(emptyList(), emptyList())
+        val Empty = EnglishHistorySnapshot(emptyList())
     }
 }
 
 /**
- * Compact on-device English history store. Words and word pairs keep frequency,
- * last-used timestamps, and optional AutoCaps-immune OOV display casing
- * (`DeepKey`, `ColorOS`, `LGTM`) in memory and flush atomically to TSV (`v2`,
- * backward-compatible with legacy `v1`) after a 2-second debounce. Nothing
- * leaves the device.
+ * Compact on-device English unigram history store. Learned words keep
+ * frequency, last-used timestamps, and optional AutoCaps-immune OOV display
+ * casing (`DeepKey`, `ColorOS`, `LGTM`) in memory and flush atomically to TSV
+ * (`v2`, backward-compatible with legacy `v1` and auto-scrubbing legacy `B`
+ * bigram lines on load) after a 2-second debounce. Nothing leaves the device.
  */
 class FileUserHistory private constructor(
     private val file: File,
@@ -38,14 +37,9 @@ class FileUserHistory private constructor(
         val display: String? = null,
     )
 
-    private data class BigramRecord(
-        val count: Int,
-        val lastUsedSec: Long,
-    )
-
     private data class LoadedData(
         val words: Map<String, WordRecord>,
-        val bigrams: Map<String, Map<String, BigramRecord>>,
+        val sawLegacyBigrams: Boolean,
     )
 
     private data class DiskWordEntry(
@@ -53,19 +47,11 @@ class FileUserHistory private constructor(
         val record: WordRecord,
     )
 
-    private data class DiskBigramEntry(
-        val previous: String,
-        val word: String,
-        val record: BigramRecord,
-    )
-
     private data class DiskSnapshot(
         val words: List<DiskWordEntry>,
-        val bigrams: List<DiskBigramEntry>,
     )
 
     private val words = HashMap<String, WordRecord>()
-    private val bigrams = HashMap<String, MutableMap<String, BigramRecord>>()
     private val persistence = FileHistoryPersistence(
         lock = this,
         file = file,
@@ -73,14 +59,16 @@ class FileUserHistory private constructor(
         initiallyHydrated = initiallyHydrated,
         clearInMemoryLocked = {
             words.clear()
-            bigrams.clear()
         },
         pruneLocked = ::prune,
         readLoadedFromDisk = {
             val loadedWords = HashMap<String, WordRecord>()
-            val loadedBigrams = HashMap<String, MutableMap<String, BigramRecord>>()
-            readInto(file, loadedWords, loadedBigrams, fallbackTimestampSec = clockSeconds())
-            if (loadedWords.isEmpty() && loadedBigrams.isEmpty()) null else LoadedData(loadedWords, loadedBigrams)
+            val sawLegacyBigrams = readInto(file, loadedWords, fallbackTimestampSec = clockSeconds())
+            if (loadedWords.isEmpty() && !sawLegacyBigrams) {
+                null
+            } else {
+                LoadedData(loadedWords, sawLegacyBigrams)
+            }
         },
         mergeLoadedLocked = ::mergeLoadedLocked,
         snapshotLocked = ::snapshotForDiskLocked,
@@ -91,44 +79,27 @@ class FileUserHistory private constructor(
     override fun wordCount(word: String): Int = words[asciiLower(word)]?.count ?: 0
 
     @Synchronized
-    override fun bigramCount(previousWord: String, word: String): Int =
-        bigrams[asciiLower(previousWord)]?.get(asciiLower(word))?.count ?: 0
-
-    @Synchronized
-    override fun batchCounts(
-        lowerPreviousWord: String?,
+    override fun batchWordCounts(
         entries: List<WordEntry>,
         outWordCounts: IntArray,
-        outBigramCounts: IntArray,
     ) {
-        val nextMap = if (lowerPreviousWord.isNullOrEmpty()) null else bigrams[asciiLower(lowerPreviousWord)]
         for (i in entries.indices) {
             val key = asciiLower(entries[i].word)
             outWordCounts[i] = words[key]?.count ?: 0
-            outBigramCounts[i] = nextMap?.get(key)?.count ?: 0
         }
     }
 
     @Synchronized
-    override fun batchDecayedCounts(
-        lowerPreviousWord: String?,
+    override fun batchDecayedWordCounts(
         entries: List<WordEntry>,
         outWordScores: DoubleArray,
-        outBigramScores: DoubleArray,
     ) {
         val now = clockSeconds()
-        val nextMap = if (lowerPreviousWord.isNullOrEmpty()) null else bigrams[asciiLower(lowerPreviousWord)]
         for (i in entries.indices) {
             val key = asciiLower(entries[i].word)
             val wordRec = words[key]
             outWordScores[i] = if (wordRec != null) {
                 HistoryRetention.decayedScore(wordRec.count, wordRec.lastUsedSec, now, HALF_LIFE_SECONDS)
-            } else {
-                0.0
-            }
-            val bigramRec = nextMap?.get(key)
-            outBigramScores[i] = if (bigramRec != null) {
-                HistoryRetention.decayedScore(bigramRec.count, bigramRec.lastUsedSec, now, HALF_LIFE_SECONDS)
             } else {
                 0.0
             }
@@ -162,42 +133,12 @@ class FileUserHistory private constructor(
         }
     }
 
-    @Synchronized
-    override fun nextWords(
-        lowerPreviousWord: String,
-        limit: Int,
-        minCount: Int,
-    ): List<EnglishHistoryEntry> {
-        if (limit <= 0 || lowerPreviousWord.isEmpty()) return emptyList()
-        val nextMap = bigrams[asciiLower(lowerPreviousWord)] ?: return emptyList()
-        if (nextMap.isEmpty()) return emptyList()
-        val now = clockSeconds()
-        val top = ArrayList<RankedHistoryEntry>(minOf(limit, nextMap.size))
-        for ((nextWord, rec) in nextMap) {
-            if (rec.count < minCount) continue
-            val score = HistoryRetention.decayedScore(rec.count, rec.lastUsedSec, now, HALF_LIFE_SECONDS)
-            val display = words[nextWord]?.display
-            top.insertTopK(
-                limit,
-                RankedHistoryEntry(nextWord, rec.count, rec.lastUsedSec, score, display),
-                ::isBetterRanked,
-            )
-        }
-        return ArrayList<EnglishHistoryEntry>(top.size).apply {
-            for (i in 0 until top.size) {
-                val item = top[i]
-                add(EnglishHistoryEntry(item.word, item.count, item.score, item.display))
-            }
-        }
-    }
-
-    override fun record(previousWord: String?, word: String) {
-        record(previousWord, word, display = null, clearNonCamelDisplay = false)
+    override fun record(word: String) {
+        record(word, display = null, clearNonCamelDisplay = false)
     }
 
     @Synchronized
     override fun record(
-        previousWord: String?,
         word: String,
         display: String?,
         clearNonCamelDisplay: Boolean,
@@ -217,15 +158,6 @@ class FileUserHistory private constructor(
             lastUsedSec = now,
             display = resolvedDisplay,
         )
-        val previous = previousWord?.let(::sanitizeKey)
-        if (previous != null) {
-            val next = bigrams.getOrPut(previous) { HashMap() }
-            val prevPair = next[normalized]
-            next[normalized] = BigramRecord(
-                count = saturatingAdd(prevPair?.count ?: 0, 1),
-                lastUsedSec = now,
-            )
-        }
         persistence.markDirtyLocked()
     }
 
@@ -236,28 +168,22 @@ class FileUserHistory private constructor(
     override fun clearAndConfirm(): Boolean = persistence.clearAndConfirm()
 
     @Synchronized
-    override fun snapshot(): EnglishHistorySnapshot = snapshotOf(words, bigrams)
+    override fun snapshot(): EnglishHistorySnapshot = snapshotOf(words)
 
     private fun snapshotForDiskLocked(): DiskSnapshot {
         prune()
-        if (words.isEmpty() && bigrams.isEmpty()) {
-            return DiskSnapshot(emptyList(), emptyList())
+        if (words.isEmpty()) {
+            return DiskSnapshot(emptyList())
         }
         val wordList = ArrayList<DiskWordEntry>(words.size)
         words.forEach { (word, rec) ->
             if (rec.count > 0) wordList += DiskWordEntry(word, rec)
         }
-        val bigramList = ArrayList<DiskBigramEntry>()
-        bigrams.forEach { (previous, nexts) ->
-            nexts.forEach { (word, rec) ->
-                if (rec.count > 0) bigramList += DiskBigramEntry(previous, word, rec)
-            }
-        }
-        return DiskSnapshot(wordList, bigramList)
+        return DiskSnapshot(wordList)
     }
 
     private fun writeDiskSnapshot(snapshot: DiskSnapshot): Boolean {
-        if (snapshot.words.isEmpty() && snapshot.bigrams.isEmpty()) {
+        if (snapshot.words.isEmpty()) {
             return StoragePaths.deleteFileAndTemp(file)
         }
         return StoragePaths.writeAtomically(file) { writer ->
@@ -269,10 +195,6 @@ class FileUserHistory private constructor(
                 } else {
                     writer.appendLine("W\t${entry.word}\t${rec.count}\t${rec.lastUsedSec}")
                 }
-            }
-            for (entry in snapshot.bigrams) {
-                val rec = entry.record
-                writer.appendLine("B\t${entry.previous}\t${entry.word}\t${rec.count}\t${rec.lastUsedSec}")
             }
         }
     }
@@ -301,33 +223,6 @@ class FileUserHistory private constructor(
                 words[item.word] = item.record
             }
         }
-        val pairCount = bigrams.values.sumOf { it.size }
-        if (pairCount > MAX_BIGRAMS) {
-            val scored = ArrayList<ScoredBigram>(pairCount)
-            bigrams.forEach { (previous, nexts) ->
-                nexts.forEach { (word, rec) ->
-                    scored += ScoredBigram(
-                        previous = previous,
-                        word = word,
-                        record = rec,
-                        score = HistoryRetention.decayedScore(rec.count, rec.lastUsedSec, now, HALF_LIFE_SECONDS),
-                    )
-                }
-            }
-            val kept = HistoryRetention.selectRetained(
-                items = scored,
-                maxEntries = MAX_BIGRAMS,
-                now = now,
-                graceWindow = GRACE_WINDOW_SECONDS,
-                lastUsedOf = { it.record.lastUsedSec },
-                scoreComparator = SCORED_BIGRAM_COMPARATOR,
-                recencyComparator = RECENT_BIGRAM_COMPARATOR,
-            )
-            bigrams.clear()
-            for (item in kept) {
-                bigrams.getOrPut(item.previous) { HashMap() }[item.word] = item.record
-            }
-        }
     }
 
     /** Cancels any pending debounce timer and flushes once if dirty. */
@@ -341,13 +236,8 @@ class FileUserHistory private constructor(
                 words[word] = mergeWordRecord(words[word], rec)
             }
         }
-        for ((previous, nexts) in loaded.bigrams) {
-            val target = bigrams.getOrPut(previous) { HashMap() }
-            for ((word, rec) in nexts) {
-                if (rec.count > 0) {
-                    target[word] = mergeBigramRecord(target[word], rec)
-                }
-            }
+        if (loaded.sawLegacyBigrams) {
+            persistence.markDirtyLocked()
         }
     }
 
@@ -365,16 +255,8 @@ class FileUserHistory private constructor(
         val score: Double,
     )
 
-    private data class ScoredBigram(
-        val previous: String,
-        val word: String,
-        val record: BigramRecord,
-        val score: Double,
-    )
-
     companion object {
         private const val MAX_WORDS = 2000
-        private const val MAX_BIGRAMS = 2000
         private const val SAVE_DELAY_SECONDS = 2L
         private const val SAVE_VERSION = 2
         private const val HALF_LIFE_SECONDS = HistoryRetention.DEFAULT_HALF_LIFE_SECONDS
@@ -386,16 +268,6 @@ class FileUserHistory private constructor(
 
         private val RECENT_WORD_COMPARATOR = compareByDescending<ScoredWord> { it.record.lastUsedSec }
             .thenByDescending { it.score }
-            .thenBy { it.word }
-
-        private val SCORED_BIGRAM_COMPARATOR = compareByDescending<ScoredBigram> { it.score }
-            .thenByDescending { it.record.lastUsedSec }
-            .thenBy { it.previous }
-            .thenBy { it.word }
-
-        private val RECENT_BIGRAM_COMPARATOR = compareByDescending<ScoredBigram> { it.record.lastUsedSec }
-            .thenByDescending { it.score }
-            .thenBy { it.previous }
             .thenBy { it.word }
 
         private fun isBetterRanked(a: RankedHistoryEntry, b: RankedHistoryEntry): Boolean {
@@ -432,13 +304,12 @@ class FileUserHistory private constructor(
         fun readSnapshot(file: File): EnglishHistorySnapshot {
             if (!file.isFile) return EnglishHistorySnapshot.Empty
             val words = HashMap<String, WordRecord>()
-            val bigrams = HashMap<String, MutableMap<String, BigramRecord>>()
             try {
-                readInto(file, words, bigrams, fallbackTimestampSec = 0L)
+                readInto(file, words, fallbackTimestampSec = 0L)
             } catch (_: Throwable) {
                 return EnglishHistorySnapshot.Empty
             }
-            return snapshotOf(words, bigrams)
+            return snapshotOf(words)
         }
 
         private fun resolveRecordedDisplay(
@@ -469,22 +340,12 @@ class FileUserHistory private constructor(
             )
         }
 
-        private fun mergeBigramRecord(existing: BigramRecord?, incoming: BigramRecord): BigramRecord =
-            if (existing == null) {
-                incoming
-            } else {
-                BigramRecord(
-                    count = saturatingAdd(existing.count, incoming.count),
-                    lastUsedSec = maxOf(existing.lastUsedSec, incoming.lastUsedSec),
-                )
-            }
-
         private fun readInto(
             file: File,
             words: MutableMap<String, WordRecord>,
-            bigrams: MutableMap<String, MutableMap<String, BigramRecord>>,
             fallbackTimestampSec: Long,
-        ) {
+        ): Boolean {
+            var sawLegacyBigrams = false
             file.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 var firstLine = true
                 lines.forEach { rawLine ->
@@ -505,19 +366,14 @@ class FileUserHistory private constructor(
                             val display = parts.getOrNull(4)?.let { sanitizeDisplay(it, word) }
                             words[word] = mergeWordRecord(words[word], WordRecord(count, ts, display))
                         }
-                        "B" -> if (parts.size >= 4) {
-                            val previous = sanitizeKey(parts[1]) ?: return@forEach
-                            val word = sanitizeKey(parts[2]) ?: return@forEach
-                            val count = parts[3].toIntOrNull() ?: return@forEach
-                            if (count <= 0) return@forEach
-                            val ts = parts.getOrNull(4)?.toLongOrNull()?.takeIf { it > 0L }
-                                ?: fallbackTimestampSec
-                            val next = bigrams.getOrPut(previous) { HashMap() }
-                            next[word] = mergeBigramRecord(next[word], BigramRecord(count, ts))
+                        "B" -> {
+                            // Ignore legacy bigram rows; callers mark dirty to scrub them on rewrite.
+                            sawLegacyBigrams = true
                         }
                     }
                 }
             }
+            return sawLegacyBigrams
         }
 
         private fun sanitizeKey(raw: String): String? {
@@ -539,7 +395,6 @@ class FileUserHistory private constructor(
 
         private fun snapshotOf(
             words: Map<String, WordRecord>,
-            bigrams: Map<String, Map<String, BigramRecord>>,
         ): EnglishHistorySnapshot {
             val sortedWords = words.entries
                 .asSequence()
@@ -551,22 +406,7 @@ class FileUserHistory private constructor(
                 )
                 .map { (it.value.display ?: it.key) to it.value.count }
                 .toList()
-            val sortedBigrams = bigrams.entries
-                .asSequence()
-                .flatMap { (prev, nexts) ->
-                    nexts.entries.asSequence()
-                        .filter { it.value.count > 0 }
-                        .map { DiskBigramEntry(prev, it.key, it.value) }
-                }
-                .sortedWith(
-                    compareByDescending<DiskBigramEntry> { it.record.count }
-                        .thenByDescending { it.record.lastUsedSec }
-                        .thenBy { it.previous }
-                        .thenBy { it.word },
-                )
-                .map { Triple(it.previous, it.word, it.record.count) }
-                .toList()
-            return EnglishHistorySnapshot(sortedWords, sortedBigrams)
+            return EnglishHistorySnapshot(sortedWords)
         }
     }
 }

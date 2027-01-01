@@ -30,63 +30,36 @@ internal object PersonalDataFormatter {
 
     fun englishSummary(context: Context, snapshot: EnglishHistorySnapshot): String {
         if (snapshot.isEmpty) return context.getString(R.string.data_empty_badge)
-        return formatEnglishCounts(context, R.string.data_english_summary, snapshot)
+        return formatEnglishWordCount(context, snapshot.words.size)
     }
 
     fun englishDetailSubtitle(context: Context, snapshot: EnglishHistorySnapshot): String {
         if (snapshot.isEmpty) return context.getString(R.string.data_detail_empty_badge)
-        return formatEnglishCounts(context, R.string.data_detail_english_subtitle, snapshot)
+        return formatEnglishWordCount(context, snapshot.words.size)
     }
 
-    private fun formatEnglishCounts(
+    private fun formatEnglishWordCount(
         context: Context,
-        formatRes: Int,
-        snapshot: EnglishHistorySnapshot,
-    ): String = context.getString(
-        formatRes,
-        context.resources.getQuantityString(
-            R.plurals.data_count_words,
-            snapshot.words.size,
-            snapshot.words.size,
-        ),
-        context.resources.getQuantityString(
-            R.plurals.data_count_pairs,
-            snapshot.bigrams.size,
-            snapshot.bigrams.size,
-        ),
+        wordCount: Int,
+    ): String = context.resources.getQuantityString(
+        R.plurals.data_count_words,
+        wordCount,
+        wordCount,
     )
 
     fun chineseSummary(context: Context, summary: UserDataSummary): String =
-        formatChineseCounts(context, summary, R.string.data_chinese_summary)
-            ?: context.getString(R.string.data_empty_badge)
+        if (summary.chineseUserDbBytes <= 0L) {
+            context.getString(R.string.data_empty_badge)
+        } else {
+            context.getString(R.string.data_chinese_summary, formatBytes(summary.chineseUserDbBytes))
+        }
 
     fun chineseDetailSubtitle(context: Context, summary: UserDataSummary): String =
-        formatChineseCounts(context, summary, R.string.data_detail_chinese_subtitle)
-            ?: context.getString(R.string.data_detail_empty_badge)
-
-    private fun formatChineseCounts(
-        context: Context,
-        summary: UserDataSummary,
-        dbOnlyFormatRes: Int,
-    ): String? {
-        val hasDb = summary.chineseUserDbBytes > 0L
-        val predCount = summary.chineseHistory.totalEntries
-        if (!hasDb && predCount <= 0) return null
-        val predText = if (predCount > 0) {
-            context.resources.getQuantityString(R.plurals.data_count_predictions, predCount, predCount)
+        if (summary.chineseUserDbBytes <= 0L) {
+            context.getString(R.string.data_detail_empty_badge)
         } else {
-            null
+            context.getString(R.string.data_detail_chinese_subtitle, formatBytes(summary.chineseUserDbBytes))
         }
-        return when {
-            hasDb && predText != null -> context.getString(
-                R.string.data_chinese_summary_both,
-                formatBytes(summary.chineseUserDbBytes),
-                predText,
-            )
-            hasDb -> context.getString(dbOnlyFormatRes, formatBytes(summary.chineseUserDbBytes))
-            else -> predText
-        }
-    }
 
     fun emojiSummary(context: Context, count: Int): String =
         if (count <= 0) {

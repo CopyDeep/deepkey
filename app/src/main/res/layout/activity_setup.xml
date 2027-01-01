@@ -201,10 +201,6 @@
                     style="@style/IosNavRowTitle"
                     android:text="@string/keyboard_settings_title" />
 
-                <TextView
-                    android:id="@+id/keyboard_settings_summary"
-                    style="@style/IosNavRowValue" />
-
                 <TextView style="@style/IosNavChevron" />
             </LinearLayout>
 
@@ -218,10 +214,6 @@
                 <TextView
                     style="@style/IosNavRowTitle"
                     android:text="@string/personal_data_title" />
-
-                <TextView
-                    android:id="@+id/personal_data_summary"
-                    style="@style/IosNavRowValue" />
 
                 <TextView style="@style/IosNavChevron" />
             </LinearLayout>

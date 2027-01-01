@@ -36,6 +36,7 @@ internal class RimeQueryScheduler(
 
     // Guarded by nativeLock.
     private var lastCompletedSeq = 0L
+    private var lastCompletedQuery: String? = null
     private var lastCompletedResult: RimeCandidatePipeline.QueryResult? = null
     var nativeSessionQuery: String? = null
 
@@ -96,26 +97,40 @@ internal class RimeQueryScheduler(
 
     fun invalidateNativeCacheLocked() {
         lastCompletedSeq = 0L
+        lastCompletedQuery = null
         lastCompletedResult = null
         nativeSessionQuery = null
     }
 
-    fun tryReuseCompletedLocked(targetSeq: Long): RimeCandidatePipeline.QueryResult? {
+    fun tryReuseCompletedLocked(
+        targetSeq: Long,
+        expectedQuery: String? = null,
+    ): RimeCandidatePipeline.QueryResult? {
         val cached = lastCompletedResult
-        return if (!deferredQueryPending && lastCompletedSeq == targetSeq && cached != null) {
+        return if (!deferredQueryPending &&
+            lastCompletedSeq == targetSeq &&
+            cached != null &&
+            (expectedQuery == null || lastCompletedQuery == expectedQuery)
+        ) {
             cached
         } else {
             null
         }
     }
 
-    fun recordCompletedLocked(seq: Long, result: RimeCandidatePipeline.QueryResult) {
+    fun recordCompletedLocked(
+        seq: Long,
+        query: String,
+        result: RimeCandidatePipeline.QueryResult,
+    ) {
         lastCompletedSeq = seq
+        lastCompletedQuery = query
         lastCompletedResult = result
     }
 
     fun enqueueAsyncQuery(
         seq: Long,
+        query: String,
         computeOutsideLock: () -> RimeCandidatePipeline.QueryStrategy,
         runLocked: (RimeCandidatePipeline.QueryStrategy) -> RimeCandidatePipeline.QueryResult?,
         deliverOnMain: (RimeCandidatePipeline.QueryResult) -> Unit,
@@ -130,7 +145,7 @@ internal class RimeQueryScheduler(
                     val strategy = computeOutsideLock()
                     val result = synchronized(nativeLock) {
                         if (closing.get() || seq != querySeq.get()) return@synchronized null
-                        runLocked(strategy)?.also { recordCompletedLocked(seq, it) }
+                        runLocked(strategy)?.also { recordCompletedLocked(seq, query, it) }
                     } ?: return@execute
                     if (closing.get() || seq <= resetEpochSeq.get()) return@execute
                     main.execute { deliverOnMain(result) }

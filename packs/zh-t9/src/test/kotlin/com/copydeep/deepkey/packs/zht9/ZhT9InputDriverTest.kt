@@ -138,14 +138,11 @@ class ZhT9InputDriverTest {
 
         override fun canCompose(): Boolean = true
         override fun isLearningAllowed(): Boolean = true
-        override fun textBeforeCursor(maxChars: Int): CharSequence = editor.textBeforeCursor(maxChars)
         override fun commit(text: String) = editor.commit(text)
         override fun delete(isRepeat: Boolean): Boolean = true
         override fun space() = editor.space()
         override fun performReturn() { returns++ }
         override fun moveCursor(direction: Int): Boolean = true
-        override fun resetLearning() = Unit
-        override fun onPredictionCommitted(text: String, contextBefore: CharSequence?) = Unit
         override fun onBeforeCandidateSelect() = Unit
         override fun exitKaomoji() = Unit
         override fun openKaomojiStrip(): Boolean = true

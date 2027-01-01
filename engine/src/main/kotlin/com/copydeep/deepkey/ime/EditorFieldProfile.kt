@@ -120,16 +120,26 @@ data class EditorFieldProfile(
 
     /**
      * True when English QuickType suggestions are shown. Stays out of
-     * passwords, non-text/raw fields, URI, email, and phonetic fields;
-     * `TYPE_TEXT_FLAG_NO_SUGGESTIONS` and `TYPE_TEXT_VARIATION_FILTER` remain
-     * eligible because DeepKey never performs automatic text replacement.
+     * passwords, non-text/raw fields, and phonetic fields; email, URI,
+     * `TYPE_TEXT_FLAG_NO_SUGGESTIONS`, and `TYPE_TEXT_VARIATION_FILTER`
+     * remain eligible because DeepKey never performs automatic text
+     * replacement (email and URI remain strictly static via
+     * [usesEnglishPersonalHistory] and [allowsEnglishLearning]).
      */
     val showsEnglishSuggestions: Boolean
-        get() = isTextLike && !isPassword && !isEmail && !isUri && !isPhonetic
+        get() = isTextLike && !isPassword && !isPhonetic
 
-    /** True when English word/bigram history may learn from this field. */
+    /** True when English word history may learn from this field. */
     val allowsEnglishLearning: Boolean
-        get() = showsEnglishSuggestions && allowsPersonalizedLearning
+        get() = showsEnglishSuggestions && allowsPersonalizedLearning && !isEmail && !isUri
+
+    /**
+     * True when English QuickType completions may consult locally learned word
+     * history. Disabled on email, URI, and `NO_PERSONALIZED_LEARNING` fields so
+     * they stay strictly static (offline lexicon + custom phrases only).
+     */
+    val usesEnglishPersonalHistory: Boolean
+        get() = allowsEnglishLearning
 
     /** True when English auto-capitalization is enabled for this field. */
     val allowsAutoCaps: Boolean

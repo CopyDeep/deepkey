@@ -40,6 +40,8 @@ class ImeLifecycleCoordinatorTest {
     private class FakeHost : ImeLifecycleCoordinator.Host {
         override var hasAttachedView: Boolean = true
         override var isDriverComposing: Boolean = false
+        var displayRotation: Int = -1
+        override fun currentDisplayRotation(): Int = displayRotation
 
         var currentSnapshot: KeyboardUiState? = null
         val restoredStates = mutableListOf<KeyboardUiState>()
@@ -47,6 +49,9 @@ class ImeLifecycleCoordinatorTest {
         var emojiLoadedCount = 0
         var kaomojiRestoreCount = 0
         var externalComposingCancels = 0
+        var externalComposingFinishEditorSpan = false
+        var composingCaretSyncResult = false
+        val composingSelectionUpdates = mutableListOf<List<Int>>()
         var suggestionRefreshes = 0
         var selectionUpdateRefreshes = 0
         var expectedEchoToConsume: Pair<Int, Int>? = null
@@ -60,10 +65,6 @@ class ImeLifecycleCoordinatorTest {
 
         override fun resetSelection() {
             events += "sel:reset"
-        }
-
-        override fun resetChineseLearning() {
-            events += "resetLearning"
         }
 
         override fun confirmAuxiliaryTransient() {
@@ -146,9 +147,22 @@ class ImeLifecycleCoordinatorTest {
             events += "syncClipSystem"
         }
 
-        override fun cancelExternalComposing() {
+        override fun cancelExternalComposing() = cancelExternalComposing(finishEditorSpan = false)
+
+        override fun cancelExternalComposing(finishEditorSpan: Boolean) {
             externalComposingCancels++
+            externalComposingFinishEditorSpan = finishEditorSpan
             isDriverComposing = false
+        }
+
+        override fun onComposingSelectionUpdated(
+            candidatesStart: Int,
+            candidatesEnd: Int,
+            selStart: Int,
+            selEnd: Int,
+        ): Boolean {
+            composingSelectionUpdates += listOf(candidatesStart, candidatesEnd, selStart, selEnd)
+            return composingCaretSyncResult
         }
 
         override fun onChineseInputFinishView() {
@@ -391,6 +405,88 @@ class ImeLifecycleCoordinatorTest {
         coordinator.onUpdateSelection(2, 2, candidatesStart = -1, candidatesEnd = -1)
         assertEquals(1, host.suggestionRefreshes)
         assertEquals(1, host.selectionUpdateRefreshes)
+    }
+
+    @Test
+    fun onUpdateSelectionInsideComposingSyncsCaretAndOutsideSpanCancelsWithFinishSpan() {
+        val host = FakeHost()
+        val scheduler = FakeScheduler()
+        val coordinator = ImeLifecycleCoordinator(host, scheduler, SETTLE_MS)
+
+        coordinator.onStartInputView(editor(1), restarting = false)
+        host.isDriverComposing = true
+        host.suggestionRefreshes = 0
+        host.selectionUpdateRefreshes = 0
+
+        // Observe span [0, 5) at end (echo -> sync returns false), then user taps at 2 (sync returns true).
+        host.composingCaretSyncResult = false
+        coordinator.onUpdateSelection(5, 5, candidatesStart = 0, candidatesEnd = 5)
+        assertEquals(1, host.selectionUpdateRefreshes)
+
+        host.composingCaretSyncResult = true
+        coordinator.onUpdateSelection(2, 2, candidatesStart = 0, candidatesEnd = 5)
+        assertEquals(listOf(0, 5, 2, 2), host.composingSelectionUpdates.last())
+        assertEquals(2, host.suggestionRefreshes)
+        assertEquals(1, host.selectionUpdateRefreshes)
+
+        // Cursor escapes outside [0, 5) while editor still reports span -> cancels with finishEditorSpan = true.
+        coordinator.onUpdateSelection(8, 8, candidatesStart = 0, candidatesEnd = 5)
+        assertEquals(1, host.externalComposingCancels)
+        assertTrue(host.externalComposingFinishEditorSpan)
+    }
+
+    @Test
+    fun displayRotationDetectedBeforeOnConfigurationChangedPreservesUiAndChineseSnapshots() {
+        val host = FakeHost()
+        val scheduler = FakeScheduler()
+        val coordinator = ImeLifecycleCoordinator(host, scheduler, SETTLE_MS)
+        val field1 = editor(0x7f050001)
+        val numbersState = KeyboardUiState(Plane.NUMBERS, pageId = KeyPageId.NUMBERS)
+
+        host.displayRotation = 0
+        coordinator.onStartInputView(field1, restarting = false)
+        host.currentSnapshot = numbersState
+        host.events.clear()
+
+        // Host finishes/restarts input BEFORE IME's onConfigurationChanged() arrives,
+        // while Display.rotation has already flipped 0 -> 1.
+        host.displayRotation = 1
+        coordinator.onFinishInputView()
+        assertTrue(
+            "early display rotation must notify ChineseInputController before finish",
+            host.events.indexOf("zhConfigChanged") in 0 until host.events.indexOf("zhFinishView"),
+        )
+        coordinator.onFinishInput()
+
+        // When onBeforeConfigurationChanged arrives after teardown, it must keep the
+        // pre-teardown UI snapshot instead of overwriting or clearing it.
+        host.currentSnapshot = KeyboardUiState(Plane.LETTERS)
+        coordinator.onBeforeConfigurationChanged()
+        coordinator.onAfterConfigurationChanged()
+
+        host.restoredStates.clear()
+        coordinator.onStartInputView(field1, restarting = false)
+        assertEquals(listOf(numbersState), host.restoredStates)
+    }
+
+    @Test
+    fun displayRotationFlipDuringExternalComposingCancelTriggersConfigChangedFirst() {
+        val host = FakeHost()
+        val scheduler = FakeScheduler()
+        val coordinator = ImeLifecycleCoordinator(host, scheduler, SETTLE_MS)
+        val field1 = editor(0x7f050001)
+
+        host.displayRotation = 0
+        coordinator.onStartInputView(field1, restarting = false)
+        host.isDriverComposing = true
+        coordinator.onUpdateSelection(5, 5, candidatesStart = 0, candidatesEnd = 5)
+        host.events.clear()
+
+        // Display rotates and host immediately sends (-1, -1) before onConfigurationChanged.
+        host.displayRotation = 1
+        coordinator.onUpdateSelection(5, 5, candidatesStart = -1, candidatesEnd = -1)
+        assertTrue("zhConfigChanged" in host.events)
+        assertEquals(1, host.externalComposingCancels)
     }
 
     private companion object {

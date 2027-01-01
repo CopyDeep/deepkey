@@ -9,9 +9,7 @@ import com.copydeep.deepkey.ime.clipboard.ClipboardHistoryStore
 import com.copydeep.deepkey.ime.clipboard.IgnoredClipMarker
 import com.copydeep.deepkey.ime.emoji.EmojiHistoryStore
 import com.copydeep.deepkey.ime.kaomoji.KaomojiHistoryStore
-import com.copydeep.deepkey.ime.prediction.ChineseHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
-import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import java.io.File
 
@@ -19,7 +17,6 @@ import java.io.File
 data class UserDataSummary(
     val english: EnglishHistorySnapshot,
     val chineseUserDbBytes: Long,
-    val chineseHistory: ChineseHistorySnapshot = ChineseHistorySnapshot.Empty,
     val emoji: List<Pair<String, Int>>,
     val kaomoji: List<Pair<String, Int>> = emptyList(),
     val clipboard: List<ClipboardEntry>,
@@ -27,7 +24,6 @@ data class UserDataSummary(
     val hasAnyData: Boolean
         get() = !english.isEmpty ||
             chineseUserDbBytes > 0L ||
-            !chineseHistory.isEmpty ||
             emoji.isNotEmpty() ||
             kaomoji.isNotEmpty() ||
             clipboard.isNotEmpty()
@@ -48,7 +44,6 @@ object UserDataManager {
      */
     interface LiveServiceHook {
         fun englishSnapshot(): EnglishHistorySnapshot?
-        fun chineseHistorySnapshot(): ChineseHistorySnapshot?
         fun emojiSnapshot(): List<Pair<String, Int>>
         fun kaomojiSnapshot(): List<Pair<String, Int>>
         fun clipboardSnapshot(): List<ClipboardEntry>
@@ -155,8 +150,6 @@ object UserDataManager {
         val hook = liveHook
         val english = hook?.englishSnapshot()
             ?: FileUserHistory.readSnapshot(StoragePaths.predictionHistoryFile(app))
-        val chineseHistory = hook?.chineseHistorySnapshot()
-            ?: FileChineseUserHistory.readSnapshot(StoragePaths.chinesePredictionHistoryFile(app))
         val emoji = hook?.emojiSnapshot()
             ?: EmojiHistoryStore.readSnapshot(StoragePaths.emojiHistoryFile(app))
         val kaomoji = hook?.kaomojiSnapshot()
@@ -167,7 +160,6 @@ object UserDataManager {
         return UserDataSummary(
             english = english,
             chineseUserDbBytes = chineseBytes,
-            chineseHistory = chineseHistory,
             emoji = emoji,
             kaomoji = kaomoji,
             clipboard = clipboard,

@@ -534,62 +534,17 @@ class KeyboardEnvironmentTest {
     }
 
     @Test
-    fun hasCustomizedAppearanceTreatsValuesEqualToDefaultsAsDefault() {
-        assertEquals(false, KeyboardSettings.Default.hasCustomizedAppearance(isButtonNavigation = false))
-        assertEquals(false, KeyboardSettings.Default.hasCustomizedAppearance(isButtonNavigation = true))
-
-        // Explicitly storing default values still counts as default.
-        val explicitDefaultsGesture = KeyboardSettings(
-            portraitKeyHeightScale = 1.0f,
-            portraitBottomAreaPt = 80f,
-            landscapeBottomAreaPt = 14f,
-            keyFontScale = 1.0f,
-            englishCandidateFontScale = 1.0f,
-            chineseCandidateFontScale = 1.0f,
-        )
-        assertEquals(false, explicitDefaultsGesture.hasCustomizedAppearance(isButtonNavigation = false))
-        assertEquals(true, explicitDefaultsGesture.hasCustomizedAppearance(isButtonNavigation = true))
-
-        val explicitDefaultsButton = KeyboardSettings(
-            portraitKeyHeightScale = 1.0f,
-            portraitBottomAreaPt = 12f,
-            landscapeBottomAreaPt = 14f,
-            keyFontScale = 1.0f,
-        )
-        assertEquals(false, explicitDefaultsButton.hasCustomizedAppearance(isButtonNavigation = true))
-        assertEquals(true, explicitDefaultsButton.hasCustomizedAppearance(isButtonNavigation = false))
-
-        assertEquals(
-            true,
-            KeyboardSettings(portraitKeyHeightScale = 1.10f).hasCustomizedAppearance(isButtonNavigation = false),
-        )
-        assertEquals(
-            true,
-            KeyboardSettings(landscapeBottomAreaPt = 20f).hasCustomizedAppearance(isButtonNavigation = false),
-        )
-        assertEquals(
-            true,
-            KeyboardSettings(keyFontScale = 1.05f).hasCustomizedAppearance(isButtonNavigation = false),
-        )
-    }
-
-    @Test
     fun feedbackSettingsDefaultsAndAppearanceIsolation() {
         val defaults = KeyboardSettings.Default
         assertEquals(false, defaults.keySoundEnabled)
         assertEquals(true, defaults.hapticFeedbackEnabled)
-        assertEquals(false, defaults.hasCustomizedFeedback())
         assertEquals(FeedbackSettings.Default, defaults.feedbackSettings)
 
         val soundOn = defaults.copy(keySoundEnabled = true)
-        assertEquals(true, soundOn.hasCustomizedFeedback())
         assertEquals(true, defaults.hasSameAppearance(soundOn))
-        assertEquals(false, soundOn.hasCustomizedAppearance(isButtonNavigation = false))
 
         val hapticOff = defaults.copy(hapticFeedbackEnabled = false)
-        assertEquals(true, hapticOff.hasCustomizedFeedback())
         assertEquals(true, defaults.hasSameAppearance(hapticOff))
-        assertEquals(false, hapticOff.hasCustomizedAppearance(isButtonNavigation = true))
 
         val fontChanged = defaults.copy(keyFontScale = 1.10f)
         assertEquals(false, defaults.hasSameAppearance(fontChanged))

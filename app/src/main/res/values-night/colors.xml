@@ -4,6 +4,12 @@
     <color name="ios_card">#1C1C1E</color>
     <color name="ios_card_pressed">#2C2C2E</color>
     <color name="ios_divider">#38383A</color>
+    <color name="ios_sheet_bg">#1C1C1E</color>
+    <color name="ios_sheet_surface">#2C2C2E</color>
+    <color name="ios_sheet_surface_pressed">#3A3A3C</color>
+    <color name="ios_sheet_divider">#3D3D41</color>
+    <color name="ios_sheet_chip_bg">#3A3A3C</color>
+    <color name="ios_check_ring">#48484A</color>
     <color name="ios_text_primary">#FFFFFF</color>
     <color name="ios_text_secondary">#AEAEB2</color>
     <color name="ios_text_tertiary">#8E8E93</color>

@@ -39,6 +39,7 @@ object StoragePaths {
     private const val KAOMOJI_HISTORY_REL = "kaomoji/history.tsv"
     private const val CLIPBOARD_HISTORY_REL = "clipboard/history.tsv"
     private const val CLIPBOARD_IGNORED_REL = "clipboard/ignored.tsv"
+    private const val CUSTOM_PHRASES_REL = "phrases/custom_phrases.tsv"
     private const val EMOJI_CATALOG_CACHE_REL = "emoji/filtered_v1.tsv"
     private const val ATOMIC_WRITE_BUFFER_SIZE = 16 * 1024
 
@@ -62,6 +63,9 @@ object StoragePaths {
 
     fun clipboardIgnoredFile(context: Context): File =
         File(context.applicationContext.filesDir, CLIPBOARD_IGNORED_REL)
+
+    fun customPhrasesFile(context: Context): File =
+        File(context.applicationContext.filesDir, CUSTOM_PHRASES_REL)
 
     fun emojiCatalogCacheFile(context: Context): File =
         File(context.applicationContext.cacheDir, EMOJI_CATALOG_CACHE_REL)

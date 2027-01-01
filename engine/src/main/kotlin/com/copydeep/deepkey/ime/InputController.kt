@@ -1,5 +1,7 @@
 package com.copydeep.deepkey.ime
 
+import com.copydeep.deepkey.core.spi.ComposingCaretVerification
+import com.copydeep.deepkey.core.spi.ComposingReplaceResult
 import com.copydeep.deepkey.core.spi.EditorGateway
 import com.copydeep.deepkey.core.text.GraphemeText
 
@@ -96,6 +98,9 @@ class InputController(
     override fun textBeforeCursor(maxChars: Int): CharSequence? =
         ic?.getTextBeforeCursor(maxChars, 0)
 
+    override fun textAfterCursor(maxChars: Int): CharSequence? =
+        ic?.getTextAfterCursor(maxChars, 0)
+
     override fun commit(text: String) {
         val connection = ic ?: return
         val prevStart = trackedSelectionStart
@@ -148,8 +153,217 @@ class InputController(
 
     /** Shows or replaces the pinyin buffer as marked text in the editor. */
     override fun setComposingText(text: String) {
-        resetSelection()
-        ic?.setComposingText(text, 1)
+        val connection = ic ?: return
+        val knownStart = knownComposingStartForRewrite()
+        clearExpectedSelectionEcho()
+        connection.setComposingText(text, 1)
+        if (knownStart >= 0) {
+            trackedCandidatesStart = knownStart
+            trackedCandidatesEnd = knownStart + text.length
+            trackedSelectionStart = knownStart + text.length
+            trackedSelectionEnd = knownStart + text.length
+        } else {
+            resetSelection()
+        }
+    }
+
+    override fun setComposingTextWithCaret(text: String, caretIndex: Int): Boolean {
+        val connection = ic ?: return false
+        val clampedCaret = caretIndex.coerceIn(0, text.length)
+        if (clampedCaret == text.length) {
+            setComposingText(text)
+            return true
+        }
+        val spanStart = knownComposingStartForRewrite()
+        clearExpectedSelectionEcho()
+        if (spanStart < 0) {
+            resetSelection()
+            connection.setComposingText(text, 1)
+            return false
+        }
+        val targetAbs = spanStart + clampedCaret
+        var selOk = false
+        connection.beginBatchEdit()
+        try {
+            connection.setComposingText(text, 1)
+            selOk = connection.setSelection(targetAbs, targetAbs)
+        } finally {
+            connection.endBatchEdit()
+        }
+        if (selOk) {
+            trackedCandidatesStart = spanStart
+            trackedCandidatesEnd = spanStart + text.length
+            trackedSelectionStart = targetAbs
+            trackedSelectionEnd = targetAbs
+        } else {
+            resetSelection()
+        }
+        return selOk
+    }
+
+    override fun setSelectionInComposing(
+        caretIndex: Int,
+        expectedText: String,
+        previousCaretIndex: Int,
+    ): Boolean {
+        val connection = ic ?: return false
+        val clampedCaret = caretIndex.coerceIn(0, expectedText.length)
+        val clampedPrev = previousCaretIndex.coerceIn(0, expectedText.length)
+        val spanStart = resolveComposingSpanStart(connection, expectedText, clampedPrev)
+        if (spanStart < 0) return false
+        val targetAbs = spanStart + clampedCaret
+        if (!connection.setSelection(targetAbs, targetAbs)) return false
+        clearExpectedSelectionEcho()
+        trackedCandidatesStart = spanStart
+        trackedCandidatesEnd = spanStart + expectedText.length
+        trackedSelectionStart = targetAbs
+        trackedSelectionEnd = targetAbs
+        return true
+    }
+
+    override fun verifyComposingCaret(
+        expectedText: String,
+        expectedCaret: Int,
+        anchorCaret: Int,
+    ): ComposingCaretVerification {
+        val connection = ic ?: return ComposingCaretVerification.Unverified
+        val len = expectedText.length
+        val clampedExpected = expectedCaret.coerceIn(0, len)
+        val clampedAnchor = anchorCaret.coerceIn(0, len)
+        if (len == 0) return ComposingCaretVerification.Verified(0)
+
+        var before: String? = null
+        var after: String? = null
+        var surroundingAbsCaret = -1
+        var usedSurrounding = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val surrounding = connection.getSurroundingText(len, len, 0)
+            if (surrounding != null) {
+                if (surrounding.selectionStart < 0 ||
+                    surrounding.selectionStart != surrounding.selectionEnd
+                ) {
+                    resetSelection()
+                    return ComposingCaretVerification.Unverified
+                }
+                val sel = surrounding.selectionStart.coerceIn(0, surrounding.text.length)
+                before = surrounding.text.subSequence(0, sel).toString()
+                after = surrounding.text.subSequence(sel, surrounding.text.length).toString()
+                if (surrounding.offset >= 0) {
+                    surroundingAbsCaret = surrounding.offset + sel
+                }
+                usedSurrounding = true
+            }
+        }
+        if (!usedSurrounding) {
+            val rawBefore = connection.getTextBeforeCursor(len, 0)
+            val rawAfter = connection.getTextAfterCursor(len, 0)
+            if (rawBefore == null && rawAfter == null) {
+                resetSelection()
+                return ComposingCaretVerification.Unverified
+            }
+            before = rawBefore?.toString()
+            after = rawAfter?.toString()
+        }
+
+        val resolved = matchVerifiedCaret(
+            expectedText = expectedText,
+            before = before,
+            after = after,
+            expectedCaret = clampedExpected,
+            anchorCaret = clampedAnchor,
+        )
+        if (resolved == null) {
+            resetSelection()
+            return ComposingCaretVerification.Unverified
+        }
+
+        if (surroundingAbsCaret >= 0) {
+            val spanStart = surroundingAbsCaret - resolved
+            if (spanStart >= 0) {
+                trackedCandidatesStart = spanStart
+                trackedCandidatesEnd = spanStart + len
+                trackedSelectionStart = surroundingAbsCaret
+                trackedSelectionEnd = surroundingAbsCaret
+            }
+        } else if (trackedCandidatesStart >= 0 &&
+            trackedCandidatesEnd - trackedCandidatesStart == len
+        ) {
+            val absCaret = trackedCandidatesStart + resolved
+            trackedSelectionStart = absCaret
+            trackedSelectionEnd = absCaret
+        } else if (resolved != clampedExpected) {
+            resetSelection()
+        }
+
+        return if (resolved == clampedExpected) {
+            ComposingCaretVerification.Verified(resolved)
+        } else {
+            ComposingCaretVerification.Corrected(resolved)
+        }
+    }
+
+    private fun knownComposingStartForRewrite(): Int = when {
+        trackedCandidatesStart >= 0 && trackedCandidatesEnd >= trackedCandidatesStart ->
+            trackedCandidatesStart
+        trackedSelectionStart >= 0 && trackedSelectionEnd >= 0 ->
+            min(trackedSelectionStart, trackedSelectionEnd)
+        else -> -1
+    }
+
+    private fun resolveComposingSpanStart(
+        connection: InputConnection,
+        expectedText: String,
+        previousCaretIndex: Int,
+    ): Int {
+        if (trackedCandidatesStart >= 0 &&
+            trackedCandidatesEnd - trackedCandidatesStart == expectedText.length
+        ) {
+            return trackedCandidatesStart
+        }
+        if (expectedText.isEmpty()) return -1
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val surrounding = connection.getSurroundingText(
+                expectedText.length,
+                expectedText.length,
+                0,
+            )
+            if (surrounding != null &&
+                surrounding.offset >= 0 &&
+                surrounding.selectionStart >= 0 &&
+                surrounding.selectionStart == surrounding.selectionEnd
+            ) {
+                val startInText = surrounding.selectionStart - previousCaretIndex
+                val endInText = startInText + expectedText.length
+                if (startInText >= 0 &&
+                    endInText <= surrounding.text.length &&
+                    surrounding.text.subSequence(startInText, endInText).toString() == expectedText
+                ) {
+                    return surrounding.offset + startInText
+                }
+            }
+        }
+        if (trackedSelectionStart >= 0 &&
+            trackedSelectionStart == trackedSelectionEnd &&
+            trackedSelectionStart >= previousCaretIndex
+        ) {
+            val expectedBefore = expectedText.substring(0, previousCaretIndex)
+            val expectedAfter = expectedText.substring(previousCaretIndex)
+            val before = if (previousCaretIndex > 0) {
+                connection.getTextBeforeCursor(previousCaretIndex, 0)?.toString()
+            } else {
+                ""
+            }
+            val after = if (expectedAfter.isNotEmpty()) {
+                connection.getTextAfterCursor(expectedAfter.length, 0)?.toString()
+            } else {
+                ""
+            }
+            if (before == expectedBefore && after == expectedAfter) {
+                return trackedSelectionStart - previousCaretIndex
+            }
+        }
+        return -1
     }
 
     /**
@@ -163,9 +377,47 @@ class InputController(
         tryReplaceWithComposing(text, existingText)
     }
 
-    override fun tryReplaceWithComposing(text: String, existingText: String): Boolean {
-        if (text.isEmpty()) return false
-        val connection = ic ?: return false
+    override fun tryReplaceWithComposing(text: String, existingText: String): Boolean =
+        tryReplaceWithComposingWithCaret(
+            text = text,
+            existingText = existingText,
+            caretIndex = text.length,
+            existingCaretIndex = existingText.length,
+        )
+
+    override fun tryReplaceWithComposingWithCaret(
+        text: String,
+        existingText: String,
+        caretIndex: Int,
+        existingCaretIndex: Int,
+    ): Boolean = when (
+        tryReplaceWithComposingWithCaretResult(
+            text = text,
+            existingText = existingText,
+            caretIndex = caretIndex,
+            existingCaretIndex = existingCaretIndex,
+        )
+    ) {
+        ComposingReplaceResult.REPLACED_AT_END,
+        ComposingReplaceResult.REPLACED_AT_CARET,
+        -> true
+        ComposingReplaceResult.FAILED,
+        ComposingReplaceResult.CONNECTION_UNAVAILABLE,
+        -> false
+    }
+
+    override fun tryReplaceWithComposingWithCaretResult(
+        text: String,
+        existingText: String,
+        caretIndex: Int,
+        existingCaretIndex: Int,
+    ): ComposingReplaceResult {
+        if (text.isEmpty()) return ComposingReplaceResult.FAILED
+        val connection = ic ?: return ComposingReplaceResult.CONNECTION_UNAVAILABLE
+        val clampedExistingCaret = existingCaretIndex.coerceIn(0, existingText.length)
+        val clampedNewCaret = caretIndex.coerceIn(0, text.length)
+        val prevSelStart = trackedSelectionStart
+        val prevSelEnd = trackedSelectionEnd
         resetSelection()
         connection.beginBatchEdit()
         try {
@@ -173,17 +425,56 @@ class InputController(
             // BaseInputConnection.deleteSurroundingText() skips the composing
             // span and would otherwise delete committed text preceding it.
             connection.finishComposingText()
+            val beforeLen = clampedExistingCaret
+            val afterLen = existingText.length - clampedExistingCaret
             if (existingText.isNotEmpty()) {
-                val before = connection.getTextBeforeCursor(existingText.length, 0)?.toString()
-                if (before != existingText) return false
-                val deleted = connection.deleteSurroundingText(existingText.length, 0) ||
+                val expectedBefore = existingText.substring(0, beforeLen)
+                val expectedAfter = existingText.substring(beforeLen)
+                if (beforeLen > 0) {
+                    val before = connection.getTextBeforeCursor(beforeLen, 0)?.toString()
+                        ?: return ComposingReplaceResult.CONNECTION_UNAVAILABLE
+                    if (before != expectedBefore) return ComposingReplaceResult.FAILED
+                }
+                if (afterLen > 0) {
+                    val after = connection.getTextAfterCursor(afterLen, 0)?.toString()
+                        ?: return ComposingReplaceResult.CONNECTION_UNAVAILABLE
+                    if (after != expectedAfter) return ComposingReplaceResult.FAILED
+                }
+                val deleted = connection.deleteSurroundingText(beforeLen, afterLen) ||
                     connection.deleteSurroundingTextInCodePoints(
-                        existingText.codePointCount(0, existingText.length),
-                        0,
+                        expectedBefore.codePointCount(0, expectedBefore.length),
+                        expectedAfter.codePointCount(0, expectedAfter.length),
                     )
-                if (!deleted) return false
+                if (!deleted) return ComposingReplaceResult.CONNECTION_UNAVAILABLE
             }
-            return connection.setComposingText(text, 1)
+            if (!connection.setComposingText(text, 1)) return ComposingReplaceResult.CONNECTION_UNAVAILABLE
+            if (clampedNewCaret < text.length) {
+                var spanStart = if (prevSelStart >= 0 && prevSelStart == prevSelEnd && prevSelStart >= beforeLen) {
+                    prevSelStart - beforeLen
+                } else {
+                    -1
+                }
+                if (spanStart < 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val surrounding = connection.getSurroundingText(text.length, 0, 0)
+                    if (surrounding != null &&
+                        surrounding.offset >= 0 &&
+                        surrounding.selectionStart >= text.length
+                    ) {
+                        spanStart = surrounding.offset + surrounding.selectionStart - text.length
+                    }
+                }
+                if (spanStart >= 0) {
+                    val targetAbs = spanStart + clampedNewCaret
+                    if (connection.setSelection(targetAbs, targetAbs)) {
+                        trackedCandidatesStart = spanStart
+                        trackedCandidatesEnd = spanStart + text.length
+                        trackedSelectionStart = targetAbs
+                        trackedSelectionEnd = targetAbs
+                        return ComposingReplaceResult.REPLACED_AT_CARET
+                    }
+                }
+            }
+            return ComposingReplaceResult.REPLACED_AT_END
         } finally {
             connection.endBatchEdit()
         }
@@ -776,5 +1067,58 @@ class InputController(
 
         private fun isRegionalIndicator(codePoint: Int): Boolean =
             codePoint in 0x1F1E6..0x1F1FF
+
+        /**
+         * Matches the editor's surrounding `(before, after)` text against
+         * [expectedText] to recover the true composing caret offset.
+         *
+         * Priority order resolves ambiguous repeated strings safely:
+         * 1. [expectedCaret] (host moved as requested; echo was merely in flight),
+         * 2. [anchorCaret] (host rejected `setSelection`; caret never moved),
+         * 3. `expectedText.length` (host rejected mid-span `setSelection` after `setComposingText`),
+         * 4. nearest matching offset to [expectedCaret] (host clamped `setSelection`).
+         */
+        internal fun matchVerifiedCaret(
+            expectedText: String,
+            before: String?,
+            after: String?,
+            expectedCaret: Int,
+            anchorCaret: Int,
+        ): Int? {
+            val len = expectedText.length
+            if (len == 0) return 0
+
+            fun matchesAt(k: Int): Boolean {
+                val beforePart = expectedText.substring(0, k)
+                val afterPart = expectedText.substring(k)
+                if (beforePart.isNotEmpty() && (before == null || !before.endsWith(beforePart))) {
+                    return false
+                }
+                if (afterPart.isNotEmpty() && (after == null || !after.startsWith(afterPart))) {
+                    return false
+                }
+                return true
+            }
+
+            val clampedExpected = expectedCaret.coerceIn(0, len)
+            val clampedAnchor = anchorCaret.coerceIn(0, len)
+            if (matchesAt(clampedExpected)) return clampedExpected
+            if (clampedAnchor != clampedExpected && matchesAt(clampedAnchor)) return clampedAnchor
+            if (len != clampedExpected && len != clampedAnchor && matchesAt(len)) return len
+
+            var best: Int? = null
+            var bestDist = Int.MAX_VALUE
+            for (k in 0..len) {
+                if (k == clampedExpected || k == clampedAnchor || k == len) continue
+                if (matchesAt(k)) {
+                    val dist = kotlin.math.abs(k - clampedExpected)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        best = k
+                    }
+                }
+            }
+            return best
+        }
     }
 }
