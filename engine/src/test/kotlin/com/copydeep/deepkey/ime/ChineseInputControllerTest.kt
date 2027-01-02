@@ -315,6 +315,86 @@ class ChineseInputControllerTest {
     }
 
     @Test
+    fun onEngineReadyPreservesT9MidSpanCaretWithoutPullingTailCaretBackward() {
+        val editor = FakeEditorGateway()
+        val scheduler = FakeScheduler()
+        val pending = PendingChineseEngine(ChineseSchema.T9)
+        val session = InputSession(chinese = pending)
+        val fieldKey = EditorFieldKey("com.app", 1, 1, null)
+        val controller = ChineseInputController(
+            editor = editor,
+            onClearCandidates = {},
+            sessionProvider = { session },
+            scheduler = scheduler,
+            settleMs = 1500L,
+            isChineseMode = { true },
+            canCompose = { true },
+        )
+        controller.onStartInputView(fieldKey)
+        for (digit in "64426") assertTrue(controller.inputT9Token(digit))
+        val bufferedTail = session.chineseComposing!!
+        assertEquals("64426", bufferedTail.text)
+        assertEquals(5, bufferedTail.caretIndex)
+
+        // Swap in a cursor-capable engine whose restored display expands to "ni hao" (len 6).
+        fun createExpandedT9Engine(): com.copydeep.deepkey.core.model.ChineseEngine {
+            var current: com.copydeep.deepkey.core.model.ComposingState? = null
+            return object : com.copydeep.deepkey.core.model.ChineseEngine {
+                override val schema = ChineseSchema.T9
+                override val composing get() = current
+                override val supportsInComposingCursor = true
+                override fun literalText(): String? = current?.text
+                override fun input(letter: Char) = current
+                override fun backspace() = current
+                override fun select(index: Int) = null
+                override fun commit(): String? = null
+                override fun syncComposingCaret(caretIndex: Int): com.copydeep.deepkey.core.model.ComposingState? {
+                    val state = current ?: return null
+                    val clamped = caretIndex.coerceIn(0, state.text.length)
+                    current = state.copy(caretIndex = clamped)
+                    return current
+                }
+                override fun restore(buffer: String, lockedPinyin: String?): com.copydeep.deepkey.core.model.ComposingState {
+                    val restored = com.copydeep.deepkey.core.model.ComposingState(
+                        text = "ni hao",
+                        candidates = listOf("你好"),
+                        rawBuffer = buffer,
+                        lockedPinyin = lockedPinyin,
+                        caretIndex = "ni hao".length,
+                    )
+                    current = restored
+                    return restored
+                }
+                override fun reset() {
+                    current = null
+                }
+            }
+        }
+
+        // Case 1: Tail caret during cold start must stay at the expanded tail (6), not pull to 5.
+        session.replaceChineseEngine(createExpandedT9Engine())
+        controller.onEngineReady(
+            bufferedPinyin = bufferedTail.rawBuffer,
+            lockedPinyin = bufferedTail.lockedPinyin,
+            bufferedText = bufferedTail.text,
+            bufferedCaretIndex = bufferedTail.caretIndex,
+        )
+        assertEquals("ni hao", editor.composing)
+        assertEquals(6, editor.caretInComposing)
+
+        // Case 2: Genuine mid-span caret (2 in "64426") is preserved across engine handoff.
+        session.replaceChineseEngine(createExpandedT9Engine())
+        controller.onEngineReady(
+            bufferedPinyin = "64426",
+            lockedPinyin = null,
+            bufferedText = "64426",
+            bufferedCaretIndex = 2,
+        )
+        assertEquals("ni hao", editor.composing)
+        assertEquals(2, editor.caretInComposing)
+    }
+
+    @Test
     fun restoreMatchesProvisionalT9EditorTextWhenRestoredStateExpandsToFullPinyin() {
         val editor = FakeEditorGateway()
         val scheduler = FakeScheduler()
@@ -322,7 +402,13 @@ class ChineseInputControllerTest {
         val t9Engine = object : com.copydeep.deepkey.core.model.ChineseEngine {
             override val schema = com.copydeep.deepkey.core.model.ChineseSchema.T9
             override val composing get() = currentState
+            override val supportsInComposingCursor = true
             override fun literalText(): String? = currentState?.text
+            override fun syncComposingCaret(caretIndex: Int): com.copydeep.deepkey.core.model.ComposingState? {
+                val state = currentState ?: return null
+                currentState = state.copy(caretIndex = caretIndex.coerceIn(0, state.text.length))
+                return currentState
+            }
             override fun input(letter: Char) = input(letter, null)
             override fun input(
                 letter: Char,
@@ -382,6 +468,7 @@ class ChineseInputControllerTest {
         controller.onStartInputView(fieldKey, restarting = true)
         assertTrue("composition should be restored instead of dropped", controller.isComposing)
         assertEquals("ni hao", editor.composing)
+        assertEquals(6, editor.caretInComposing)
         assertEquals("provisional digits must be replaced without duplication", "", editor.committed.toString())
     }
 

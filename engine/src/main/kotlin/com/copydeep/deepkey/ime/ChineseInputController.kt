@@ -548,11 +548,25 @@ class ChineseInputController(
      * placeholder engine was active so the user gets real candidates without
      * losing typed letters.
      */
-    fun onEngineReady(bufferedPinyin: String?, lockedPinyin: String? = null) {
+    fun onEngineReady(
+        bufferedPinyin: String?,
+        lockedPinyin: String? = null,
+        bufferedText: String? = null,
+        bufferedCaretIndex: Int? = null,
+    ) {
         val session = sessionProvider()
         if (!bufferedPinyin.isNullOrEmpty() && isChineseMode() && canCompose() && session != null) {
-            val restored = session.restoreChinese(bufferedPinyin, lockedPinyin)
+            var restored = session.restoreChinese(bufferedPinyin, lockedPinyin)
             if (restored != null && restored.text.isNotEmpty()) {
+                val hadMidSpanCaret = bufferedCaretIndex != null &&
+                    bufferedText != null &&
+                    bufferedCaretIndex in 0 until bufferedText.length
+                if (hadMidSpanCaret && session.supportsChineseInComposingCursor) {
+                    val targetCaret = bufferedCaretIndex!!.coerceIn(0, restored.text.length)
+                    if (targetCaret < restored.text.length) {
+                        restored = session.syncChineseComposingCaret(targetCaret) ?: restored
+                    }
+                }
                 remember(applyComposingToEditor(restored))
             } else {
                 onComposingSpanEnded()
@@ -906,7 +920,11 @@ class ChineseInputController(
             clearExternalCancelBackup()
             return
         }
-        if (sessionState == null && pending != null && pending.caretIndex < state.text.length) {
+        if (sessionState == null &&
+            pending != null &&
+            pending.caretIndex < pending.text.length &&
+            pending.caretIndex < state.text.length
+        ) {
             state = session.syncChineseComposingCaret(pending.caretIndex) ?: state
         }
         val pendingText = pending?.text?.takeIf { it.isNotEmpty() && it != state.text }

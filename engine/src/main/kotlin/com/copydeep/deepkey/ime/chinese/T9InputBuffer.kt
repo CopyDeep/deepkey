@@ -263,7 +263,9 @@ class T9InputBuffer {
                 dropping = true
                 continue
             }
-            kept.add(lock)
+            // Suffix after this lock was edited, so tail Delete must delete
+            // the edited suffix down to lock.rawEnd before unwinding this lock.
+            kept.add(if (lock.rawLengthAtLock > lock.rawEnd) lock.copy(rawLengthAtLock = lock.rawEnd) else lock)
         }
         committedLocks.clear()
         committedLocks.addAll(kept)
@@ -319,12 +321,11 @@ class T9InputBuffer {
         val boundary = caretRawBoundary.coerceIn(0, raw.length)
         if (boundary <= 0) return T9DeleteOutcome.BLOCKED_AT_START
         val deleteIndex = boundary - 1
-        deleteRawAt(deleteIndex)
-        caretRawBoundary = deleteIndex
+        caretRawBoundary = deleteRawAt(deleteIndex)
         return T9DeleteOutcome.CHANGED
     }
 
-    private fun deleteRawAt(index: Int) {
+    private fun deleteRawAt(index: Int): Int {
         cycledLock = null
         var dropping = false
         val kept = ArrayList<LockedStep>(committedLocks.size)
@@ -333,18 +334,35 @@ class T9InputBuffer {
                 dropping = true
                 continue
             }
-            kept.add(lock)
+            // Suffix after this lock was edited, so tail Delete must delete
+            // the remaining suffix down to lock.rawEnd before unwinding it.
+            kept.add(if (lock.rawLengthAtLock > lock.rawEnd) lock.copy(rawLengthAtLock = lock.rawEnd) else lock)
         }
-        raw = raw.removeRange(index, index + 1)
+        var nextRaw = raw.removeRange(index, index + 1)
+        var nextCaret = index
+        // Deleting a token sitting between two explicit delimiters must not
+        // leave consecutive `''` (breaks sanitizeT9Buffer / append invariants).
+        if (nextCaret > 0 && nextCaret < nextRaw.length &&
+            nextRaw[nextCaret - 1] == '\'' && nextRaw[nextCaret] == '\''
+        ) {
+            nextRaw = nextRaw.removeRange(nextCaret, nextCaret + 1)
+        }
+        // Deleting the leading token before an explicit delimiter must not
+        // leave an orphaned leading `'` (which would trap caret=0 Delete).
+        while (nextRaw.startsWith('\'')) {
+            nextRaw = nextRaw.substring(1)
+            nextCaret = (nextCaret - 1).coerceAtLeast(0)
+        }
+        raw = nextRaw
         committedLocks.clear()
         committedLocks.addAll(kept)
-        for (i in committedLocks.indices) {
-            val lock = committedLocks[i]
-            if (lock.rawLengthAtLock > raw.length) {
-                committedLocks[i] = lock.copy(rawLengthAtLock = raw.length)
-            }
-        }
         invalidateCache()
+        return nextCaret.coerceIn(0, raw.length)
+    }
+
+    private fun resetCaretToTail() {
+        caretRawBoundary = raw.length
+        caretDisplayOffset = displayText.length
     }
 
     /**
@@ -366,6 +384,7 @@ class T9InputBuffer {
             )
             cycledLock = null
             invalidateCache()
+            resetCaretToTail()
             return true
         }
         val last = committedLocks.lastOrNull() ?: return false
@@ -376,6 +395,7 @@ class T9InputBuffer {
             rawLengthAtLock = raw.length,
         )
         invalidateCache()
+        resetCaretToTail()
         return true
     }
 
@@ -399,6 +419,7 @@ class T9InputBuffer {
                 rawLengthAtLock = raw.length,
             )
             invalidateCache()
+            resetCaretToTail()
             return true
         }
         val last = committedLocks.lastOrNull() ?: return false
@@ -416,6 +437,7 @@ class T9InputBuffer {
             rawLengthAtLock = raw.length,
         )
         invalidateCache()
+        resetCaretToTail()
         return true
     }
 
@@ -478,34 +500,311 @@ class T9InputBuffer {
         return next
     }
 
+    private data class DisplaySegment(
+        val start: Int,
+        val end: Int,
+        val text: String,
+    )
+
     private fun buildDisplayAtoms(text: String, raw: String): List<DisplayAtom> {
         if (text.isEmpty()) return emptyList()
-        val tokens = ArrayList<Int>(raw.length)
+        val rawIndices = collectNonDelimiterRawIndices(raw)
+        val segments = splitDisplaySegments(text)
+        val assigned = alignSegmentsToRaw(text.length, segments, raw, rawIndices)
+            ?: assignSequentially(text, raw, rawIndices)
+        return fillSeparatorAtoms(text.length, assigned, raw.length)
+    }
+
+    private fun collectNonDelimiterRawIndices(raw: String): IntArray {
+        var count = 0
         for (i in raw.indices) {
-            if (raw[i] != '\'') tokens.add(i)
+            if (raw[i] != '\'') count++
         }
+        val indices = IntArray(count)
+        var cursor = 0
+        for (i in raw.indices) {
+            if (raw[i] != '\'') indices[cursor++] = i
+        }
+        return indices
+    }
+
+    private fun splitDisplaySegments(text: String): List<DisplaySegment> {
+        val segments = ArrayList<DisplaySegment>(8)
+        var i = 0
+        while (i < text.length) {
+            while (i < text.length && (text[i] == ' ' || text[i] == '\'')) i++
+            if (i >= text.length) break
+            val start = i
+            while (i < text.length && text[i] != ' ' && text[i] != '\'') i++
+            segments.add(DisplaySegment(start, i, text.substring(start, i)))
+        }
+        return segments
+    }
+
+    /**
+     * Aligns display syllables/tokens to contiguous non-delimiter runs in [raw]
+     * using lightweight DP that understands exact spellings, T9 fuzzy rules
+     * (`zh/ch/sh ↔ z/c/s`, `en/in ↔ eng/ing`), 1–2 char abbrevs, and raw-digit
+     * fallback tails. Returns `null` if no T9-compatible alignment exists so
+     * callers can fall back to simple sequential alignment.
+     */
+    private fun alignSegmentsToRaw(
+        textLength: Int,
+        segments: List<DisplaySegment>,
+        raw: String,
+        rawIndices: IntArray,
+    ): Array<DisplayAtom?>? {
+        val segCount = segments.size
+        val rawCount = rawIndices.size
+        if (segCount == 0 || rawCount == 0) return null
+
+        val dp = Array(segCount + 1) { IntArray(rawCount + 1) { ALIGN_INF } }
+        val prevRaw = Array(segCount + 1) { IntArray(rawCount + 1) { -1 } }
+        dp[0][0] = 0
+
+        for (s in 0 until segCount) {
+            val seg = segments[s].text
+            val hasDigit = seg.any { it in '2'..'9' }
+            val variants = if (hasDigit) emptyList() else fuzzySyllableVariants(seg)
+            val minLen = if (hasDigit) seg.length else 1
+            val maxLen = if (hasDigit) seg.length else (seg.length + 2).coerceAtMost(rawCount)
+
+            for (rStart in 0 until rawCount) {
+                val baseCost = dp[s][rStart]
+                if (baseCost >= ALIGN_INF) continue
+                val maxEnd = (rStart + maxLen).coerceAtMost(rawCount)
+                val minEnd = rStart + minLen
+                for (rEnd in minEnd..maxEnd) {
+                    // Explicit `'` inside raw marks a hard syllable boundary.
+                    if (rawIndices[rEnd - 1] - rawIndices[rStart] != (rEnd - 1 - rStart)) break
+                    val stepCost = if (hasDigit) {
+                        digitSegmentMatchCost(seg, raw, rawIndices, rStart, rEnd)
+                    } else {
+                        letterSyllableMatchCost(seg, variants, raw, rawIndices, rStart, rEnd)
+                    }
+                    if (stepCost >= ALIGN_INF) continue
+                    val candidate = baseCost + stepCost
+                    if (candidate < dp[s + 1][rEnd]) {
+                        dp[s + 1][rEnd] = candidate
+                        prevRaw[s + 1][rEnd] = rStart
+                    }
+                }
+            }
+        }
+
+        // Prefer full consumption of all raw tokens; allow an unconsumed raw
+        // tail only when provisional display text is shorter (e.g. pendingEcho).
+        var endRaw = if (dp[segCount][rawCount] < ALIGN_INF) {
+            rawCount
+        } else {
+            var best = -1
+            for (r in rawCount - 1 downTo 1) {
+                if (dp[segCount][r] < ALIGN_INF) {
+                    best = r
+                    break
+                }
+            }
+            best
+        }
+        if (endRaw < 0) return null
+
+        val segStarts = IntArray(segCount)
+        val segEnds = IntArray(segCount)
+        var cursor = endRaw
+        for (s in segCount - 1 downTo 0) {
+            val start = prevRaw[s + 1][cursor]
+            if (start < 0) return null
+            segStarts[s] = start
+            segEnds[s] = cursor
+            cursor = start
+        }
+
+        val assigned = arrayOfNulls<DisplayAtom>(textLength)
+        for (s in 0 until segCount) {
+            val segment = segments[s]
+            val segLen = segment.end - segment.start
+            val rStart = segStarts[s]
+            val rEnd = segEnds[s]
+            val k = rEnd - rStart
+            if (segLen == k) {
+                for (c in 0 until segLen) {
+                    val rawIdx = rawIndices[rStart + c]
+                    assigned[segment.start + c] = DisplayAtom(rawIdx, rawIdx + 1)
+                }
+            } else if (segLen > k) {
+                // Abbrev or longer fuzzy spelling: first k letters map 1:1 to
+                // the k raw tokens, remaining expansion letters stay anchored
+                // at the syllable's raw end so tapping anywhere inside the
+                // expanded syllable edits that syllable rather than the tail.
+                for (c in 0 until k) {
+                    val rawIdx = rawIndices[rStart + c]
+                    assigned[segment.start + c] = DisplayAtom(rawIdx, rawIdx + 1)
+                }
+                val tailEnd = rawIndices[rEnd - 1] + 1
+                for (c in k until segLen) {
+                    assigned[segment.start + c] = DisplayAtom(tailEnd, tailEnd)
+                }
+            } else {
+                // Shorter fuzzy spelling (e.g. "zong" over 5 raw tokens "94664"):
+                // distribute raw tokens monotonically across the syllable so
+                // the end of the syllable aligns exactly with its raw end.
+                for (c in 0 until segLen) {
+                    val subStart = rStart + (c * k) / segLen
+                    val subEnd = rStart + ((c + 1) * k) / segLen
+                    assigned[segment.start + c] = DisplayAtom(
+                        rawStart = rawIndices[subStart],
+                        rawEnd = rawIndices[subEnd - 1] + 1,
+                    )
+                }
+            }
+        }
+        return assigned
+    }
+
+    private fun digitSegmentMatchCost(
+        seg: String,
+        raw: String,
+        rawIndices: IntArray,
+        rStart: Int,
+        rEnd: Int,
+    ): Int {
+        if (rEnd - rStart != seg.length) return ALIGN_INF
+        var cost = 0
+        for (i in seg.indices) {
+            val ch = seg[i].lowercaseChar()
+            val rawCh = raw[rawIndices[rStart + i]]
+            if (ch == rawCh) continue
+            if (ch in 'a'..'z' && letterMatchesRawToken(ch, rawCh)) {
+                cost += 1
+                continue
+            }
+            return ALIGN_INF
+        }
+        return cost
+    }
+
+    private fun letterSyllableMatchCost(
+        seg: String,
+        fuzzyVariants: List<String>,
+        raw: String,
+        rawIndices: IntArray,
+        rStart: Int,
+        rEnd: Int,
+    ): Int {
+        val k = rEnd - rStart
+        val lower = seg.lowercase()
+        for (i in lower.indices) {
+            val ch = lower[i]
+            if (ch !in 'a'..'z' && ch != 'ü') return ALIGN_INF
+        }
+        // 1. Exact full-length spelling.
+        if (k == lower.length && matchesAllLetters(lower, raw, rawIndices, rStart)) {
+            return 0
+        }
+        // 2. Fuzzy spelling (zh/ch/sh ↔ z/c/s, en/in ↔ eng/ing).
+        for (variant in fuzzyVariants) {
+            if (variant.length == k && matchesAllLetters(variant, raw, rawIndices, rStart)) {
+                return 2
+            }
+        }
+        // 3. Two-char retroflex abbrev (zh/ch/sh).
+        if (k == 2 && lower.length > 2 &&
+            (lower.startsWith("zh") || lower.startsWith("ch") || lower.startsWith("sh")) &&
+            letterMatchesRawToken(lower[0], raw[rawIndices[rStart]]) &&
+            letterMatchesRawToken(lower[1], raw[rawIndices[rStart + 1]])
+        ) {
+            return 4
+        }
+        // 4. Single-char initial abbrev.
+        if (k == 1 && lower.length > 1 &&
+            letterMatchesRawToken(lower[0], raw[rawIndices[rStart]])
+        ) {
+            return 5
+        }
+        return ALIGN_INF
+    }
+
+    private fun matchesAllLetters(
+        word: String,
+        raw: String,
+        rawIndices: IntArray,
+        rStart: Int,
+    ): Boolean {
+        for (i in word.indices) {
+            if (!letterMatchesRawToken(word[i], raw[rawIndices[rStart + i]])) return false
+        }
+        return true
+    }
+
+    private fun letterMatchesRawToken(letter: Char, rawToken: Char): Boolean {
+        val normalized = if (letter == 'ü') 'v' else letter
+        return when (rawToken) {
+            in '2'..'9' -> T9SyllableTable.digitFor(normalized) == rawToken
+            in 'a'..'z' -> normalized == rawToken ||
+                (normalized == 'u' && rawToken == 'v') ||
+                (normalized == 'v' && rawToken == 'u')
+            else -> false
+        }
+    }
+
+    private fun fuzzySyllableVariants(seg: String): List<String> {
+        val lower = seg.lowercase()
+        val bases = ArrayList<String>(2)
+        bases.add(lower)
+        if (lower.length >= 2 && (lower[0] == 'z' || lower[0] == 'c' || lower[0] == 's')) {
+            if (lower[1] == 'h') {
+                if (lower.length > 2) bases.add("${lower[0]}${lower.substring(2)}")
+            } else {
+                bases.add("${lower[0]}h${lower.substring(1)}")
+            }
+        }
+        val variants = ArrayList<String>(4)
+        for (base in bases) {
+            if (base != lower) variants.add(base)
+            if (base.endsWith("eng") || base.endsWith("ing")) {
+                variants.add(base.dropLast(1))
+            } else if (base.endsWith("en") || base.endsWith("in")) {
+                variants.add("${base}g")
+            }
+        }
+        return variants
+    }
+
+    private fun assignSequentially(
+        text: String,
+        raw: String,
+        rawIndices: IntArray,
+    ): Array<DisplayAtom?> {
         val assigned = arrayOfNulls<DisplayAtom>(text.length)
         var tokenCursor = 0
         for (i in text.indices) {
             val ch = text[i]
             if (ch == ' ' || ch == '\'') continue
-            if (tokenCursor < tokens.size) {
-                val rawIndex = tokens[tokenCursor++]
+            if (tokenCursor < rawIndices.size) {
+                val rawIndex = rawIndices[tokenCursor++]
                 assigned[i] = DisplayAtom(rawIndex, rawIndex + 1)
             } else {
                 assigned[i] = DisplayAtom(raw.length, raw.length)
             }
         }
-        val result = ArrayList<DisplayAtom>(text.length)
+        return assigned
+    }
+
+    private fun fillSeparatorAtoms(
+        textLength: Int,
+        assigned: Array<DisplayAtom?>,
+        rawLength: Int,
+    ): List<DisplayAtom> {
+        val result = ArrayList<DisplayAtom>(textLength)
         var previousEnd = 0
-        for (i in text.indices) {
+        for (i in 0 until textLength) {
             val atom = assigned[i]
             if (atom != null) {
                 result.add(atom)
                 previousEnd = atom.rawEnd
             } else {
-                var nextStart = raw.length
-                for (j in i + 1 until text.length) {
+                var nextStart = rawLength
+                for (j in i + 1 until textLength) {
                     val next = assigned[j]
                     if (next != null) {
                         nextStart = next.rawStart
@@ -538,13 +837,14 @@ class T9InputBuffer {
     private fun displayOffsetForRawBoundary(targetRaw: Int): Int {
         val target = targetRaw.coerceIn(0, raw.length)
         val len = displayText.length
-        if (len == 0) return 0
+        if (len == 0 || target <= 0) return 0
+        if (target >= raw.length) return len
         var bestOffset = 0
         var bestDistance = Int.MAX_VALUE
         for (offset in 0..len) {
             val boundary = rawBoundaryForDisplayOffset(offset)
             val distance = kotlin.math.abs(boundary - target)
-            if (distance < bestDistance || (distance == bestDistance && offset > bestOffset)) {
+            if (distance < bestDistance) {
                 bestDistance = distance
                 bestOffset = offset
             }
@@ -753,6 +1053,7 @@ class T9InputBuffer {
 
     companion object {
         private const val UNSET_INDEX = Int.MIN_VALUE
+        private const val ALIGN_INF = 1_000_000
 
         /** Keeps valid T9 chars (`2`–`9`, lowercase `a`–`z`, non-leading/non-duplicate `'`). */
         fun sanitizeT9Buffer(buffer: String): String =

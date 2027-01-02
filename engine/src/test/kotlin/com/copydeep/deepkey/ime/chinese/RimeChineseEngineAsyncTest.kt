@@ -1,6 +1,7 @@
 package com.copydeep.deepkey.ime.chinese
 
 import com.copydeep.deepkey.core.model.ChineseSchema
+import com.copydeep.deepkey.core.model.ComposingDeleteResult
 import com.copydeep.deepkey.core.model.ComposingState
 
 import java.util.ArrayDeque
@@ -1136,7 +1137,8 @@ class RimeChineseEngineAsyncTest {
         assertEquals("ni hao a", engine.composing?.text)
         assertEquals(4, engine.composing?.caretIndex)
 
-        // Delete at caret removes the inserted token instead of trimming the tail.
+        // Delete at caret removes the inserted token instead of trimming the tail,
+        // and re-anchoring back to "ni hao" keeps the caret before the space (offset 2).
         val provisionalDelete = engine.backspace()
         assertNotNull(provisionalDelete)
         assertEquals("64426", provisionalDelete!!.rawBuffer)
@@ -1145,7 +1147,7 @@ class RimeChineseEngineAsyncTest {
         worker.drainAll()
         main.drainAll()
         assertEquals("ni hao", engine.composing?.text)
-        assertEquals(3, engine.composing?.caretIndex)
+        assertEquals(2, engine.composing?.caretIndex)
 
         // Selecting a prefix candidate resets the caret to the end of the remaining pinyin.
         val picked = engine.select(1)
@@ -1158,5 +1160,59 @@ class RimeChineseEngineAsyncTest {
         main.drainAll()
         assertEquals("hao", engine.composing?.text)
         assertEquals(3, engine.composing?.caretIndex)
+    }
+
+    @Test
+    fun t9AbbrevMidSpanDeleteAndCyclePinyinFromStartWorkAsExpected() {
+        val worker = ManualExecutor()
+        val main = ManualExecutor()
+        val bridge = FakeNativeBridge(
+            mutableMapOf(
+                "644426" to listOf(CandidateRow("你海干", 6, comment = "ni hai gan")),
+                "64426" to listOf(CandidateRow("你好", 5, comment = "ni hao")),
+                "mi'426" to listOf(CandidateRow("米糕", 6, comment = "mi gao")),
+            ),
+        )
+        val engine = RimeChineseEngine(
+            session = 1L,
+            initialSchema = ChineseSchema.T9,
+            queryExecutor = worker,
+            mainExecutor = main,
+            bridge = bridge,
+        )
+
+        for (ch in "644426") engine.input(ch)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("ni hai gan", engine.composing?.text)
+        assertEquals(10, engine.composing?.caretIndex)
+
+        // Tap after 'g' in "gan" (offset 8): deletes '4' (g), NOT tail '6' (n).
+        engine.syncComposingCaret(8)
+        val deleted = engine.backspace()
+        assertNotNull(deleted)
+        assertEquals("64426", deleted!!.rawBuffer)
+        assertEquals(3, deleted.caretIndex)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("ni hao", engine.composing?.text)
+        assertEquals(4, engine.composing?.caretIndex)
+
+        // Move to start (0), cycle pinyin via「选拼音」-> caret resets to tail,
+        // and immediate Delete unwinds the cycled highlight instead of clamping.
+        engine.syncComposingCaret(0)
+        assertEquals(0, engine.composing?.caretIndex)
+        val cycled = engine.cyclePinyin()
+        assertNotNull(cycled)
+        assertEquals(cycled!!.text.length, cycled.caretIndex)
+        worker.drainAll()
+        main.drainAll()
+        assertEquals("mi' gao", engine.composing?.text)
+        assertEquals(7, engine.composing?.caretIndex)
+
+        val unwound = engine.backspaceWithResult()
+        assertTrue(unwound is ComposingDeleteResult.Updated)
+        assertEquals("64426", (unwound as ComposingDeleteResult.Updated).state.rawBuffer)
+        assertNull(unwound.state.lockedPinyin)
     }
 }

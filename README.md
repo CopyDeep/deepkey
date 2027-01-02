@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.5.1-007AFF" alt="v1.5.1">
+  <img src="https://img.shields.io/badge/version-v1.5.2-007AFF" alt="v1.5.2">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| **当前版本** | `v1.5.1` |
+| **当前版本** | `v1.5.2` |
 | **包名** | `com.copydeep.deepkey` |
 | **系统支持** | Android 9+（`minSdk 28` / `targetSdk 36`） |
 | **架构支持** | `arm64-v8a`（现代 64 位直板手机） |
@@ -47,7 +47,7 @@
 ### 中英文双语输入
 - **英文全键盘**：字母 / 数字 / 符号三平面；离线 QuickType 智能预测（空框、空格后及邮箱 / 地址栏均纯静态，绝不被动弹出或学习敏感记录），主动拼写时支持原文候选格、本机单词学习、无撇号缩略词提示（如 `dont → don't`、`im → I'm`）、候选级单步拼写建议与自动大小写（不做未经选择的自动改写）。
 - **中文全键盘（全拼）**：内置 `librime 1.19.0` 与预编译 `rime-ice`（雾凇拼音），开箱即用免本机编译；支持拼音横线内光标移动与部分选词撤销、平翘舌（`zh/z`、`ch/c`、`sh/s`）与部分前后鼻音（`en/eng`、`in/ing`）双向模糊音、触点感知 26 键拼音纠错（邻键按偏与非法连按）、中英混输（高频英文词、缩写与连打，三者均支持偏好设置内即时独立开关）、展开候选网格、前缀上屏与纯静态离线上下文联想。
-- **中文九宫格（T9）**：在「内置键盘」中可与中文全键盘独立按需勾选（英文常开，支持 0–2 套中文并存）；支持竖屏与横屏分栏布局、级联音节锁定与「选拼音」循环、四向快划与长按十字盘、常用标点连击及数字「更多」页；支持拼音串内点选或空格轨迹板定位光标、按光标删除/插入并整串重算（首端删除零误删，选词后光标回到剩余拼音末尾）。
+- **中文九宫格（T9）**：在「内置键盘」中可与中文全键盘独立按需勾选（英文常开，支持 0–2 套中文并存）；支持竖屏与横屏分栏布局、级联音节锁定与「选拼音」循环、四向快划与长按十字盘、常用标点连击及数字「更多」页；支持拼音串内点选或空格轨迹板定位光标、按光标删除/插入并整串重算（兼容简拼与模糊音，首端删除零误删，选词、点选拼音栏或「选拼音」后光标回到剩余拼音末尾）。
 - **输入框智能适配**：自动识别密码、邮箱、地址栏、数字/电话、多行文本及终端等场景，切换合适键盘形态与 Return 动作键。
 
 ### 高频手势与效率工具
@@ -61,11 +61,11 @@
 
 ## 安装与启用
 
-1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.5.1-arm64-v8a-release.apk`）。
+1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.5.2-arm64-v8a-release.apk`）。
 2. 安装后打开 **DeepKey**，点击 **启用键盘** 在系统设置中勾选 DeepKey，并在输入法切换器中设为当前输入法。
 3. 可选使用 `adb` 安装（部分 ROM 如 ColorOS 需加 `--no-streaming`）：
    ```bash
-   adb install --no-streaming -r deepkey-v1.5.1-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.5.2-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```

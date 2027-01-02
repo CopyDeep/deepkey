@@ -414,6 +414,172 @@ class T9InputBufferTest {
         assertEquals(T9DeleteOutcome.CHANGED, buffer.deleteAtCaret())
         assertEquals("64426", buffer.rawInput)
         assertEquals(2, buffer.rawCaretBoundary)
+        // Re-anchoring back to "ni hao" keeps caret before the space (offset 2), not jumping to 3.
+        assertEquals("ni hao", buffer.formatDisplayText("ni hao", 5))
+        assertEquals(2, buffer.caretIndex)
+    }
+
+    @Test
+    fun abbrevExpandedDisplayAlignsBySyllableInsteadOfDeletingTail() {
+        // 2-digit abbrev: "25" -> "bei jing"
+        val bj = T9InputBuffer()
+        "25".forEach { assertTrue(bj.append(it)) }
+        assertEquals("bei jing", bj.formatDisplayText("bei jing", 2))
+        assertTrue(bj.syncCaretFromEditor(3)) // "bei| jing"
+        assertEquals(1, bj.rawCaretBoundary)
+        assertFalse(bj.isCaretAtTail())
+        assertEquals(T9DeleteOutcome.CHANGED, bj.deleteAtCaret())
+        assertEquals("5", bj.rawInput)
+        assertEquals(0, bj.rawCaretBoundary)
+
+        // Mixed full + abbrev + full: "644426" -> "ni hai gan" (6 raw digits, 8 display letters)
+        val nhg = T9InputBuffer()
+        "644426".forEach { assertTrue(nhg.append(it)) }
+        assertEquals("ni hai gan", nhg.formatDisplayText("ni hai gan", 6))
+
+        // Tapping after "hai" maps to raw boundary 3 (not 5) and deletes '4' (hai).
+        assertTrue(nhg.syncCaretFromEditor(6)) // "ni hai| gan"
+        assertEquals(3, nhg.rawCaretBoundary)
+        assertFalse(nhg.isCaretAtTail())
+
+        // Tapping after 'g' in "gan" maps to raw boundary 4 (not tail 6) and deletes 'g' ('4').
+        assertTrue(nhg.syncCaretFromEditor(8)) // "ni hai g|an"
+        assertEquals(4, nhg.rawCaretBoundary)
+        assertFalse(nhg.isCaretAtTail())
+        assertEquals(T9DeleteOutcome.CHANGED, nhg.deleteAtCaret())
+        assertEquals("64426", nhg.rawInput)
+        assertEquals(3, nhg.rawCaretBoundary)
+
+        // Tapping after 'a' in "gan" maps to raw boundary 5 (not tail 6) and deletes 'a' ('2').
+        val nhg2 = T9InputBuffer()
+        "644426".forEach { assertTrue(nhg2.append(it)) }
+        nhg2.formatDisplayText("ni hai gan", 6)
+        assertTrue(nhg2.syncCaretFromEditor(9)) // "ni hai ga|n"
+        assertEquals(5, nhg2.rawCaretBoundary)
+        assertFalse(nhg2.isCaretAtTail())
+        assertEquals(T9DeleteOutcome.CHANGED, nhg2.deleteAtCaret())
+        assertEquals("64446", nhg2.rawInput)
+        assertEquals(4, nhg2.rawCaretBoundary)
+
+        // Abbrev prefix + uncovered numeric tail: "25426" -> "bei jing 426"
+        val partial = T9InputBuffer()
+        "25426".forEach { assertTrue(partial.append(it)) }
+        assertEquals("bei jing 426", partial.formatDisplayText("bei jing", 2))
+        assertTrue(partial.syncCaretFromEditor(8)) // "bei jing| 426"
+        assertEquals(2, partial.rawCaretBoundary)
+        assertTrue(partial.syncCaretFromEditor(10)) // "bei jing 4|26"
+        assertEquals(3, partial.rawCaretBoundary)
+        assertEquals(T9DeleteOutcome.CHANGED, partial.deleteAtCaret())
+        assertEquals("2526", partial.rawInput)
+        assertEquals(2, partial.rawCaretBoundary)
+    }
+
+    @Test
+    fun fuzzyPinyinLengthMismatchKeepsSubsequentSyllableBoundariesAligned() {
+        // Shorter fuzzy: raw "94664426" (zhong+hao, 8 digits) displayed as "zong hao" (7 letters).
+        val shorter = T9InputBuffer()
+        "94664426".forEach { assertTrue(shorter.append(it)) }
+        assertEquals("zong hao", shorter.formatDisplayText("zong hao", 8))
+        assertTrue(shorter.syncCaretFromEditor(4)) // "zong| hao" -> exact end of 94664 (5)
+        assertEquals(5, shorter.rawCaretBoundary)
+        assertTrue(shorter.syncCaretFromEditor(6)) // "zong h|ao" -> deletes '4' (h), not '4' (g)
+        assertEquals(6, shorter.rawCaretBoundary)
+        assertEquals(T9DeleteOutcome.CHANGED, shorter.deleteAtCaret())
+        assertEquals("9466426", shorter.rawInput)
+        assertEquals(5, shorter.rawCaretBoundary)
+
+        // Longer fuzzy: raw "9664426" (zong+hao, 7 digits) displayed as "zhong hao" (8 letters).
+        val longer = T9InputBuffer()
+        "9664426".forEach { assertTrue(longer.append(it)) }
+        assertEquals("zhong hao", longer.formatDisplayText("zhong hao", 7))
+        assertTrue(longer.syncCaretFromEditor(5)) // "zhong| hao" -> exact end of 9664 (4)
+        assertEquals(4, longer.rawCaretBoundary)
+        assertTrue(longer.syncCaretFromEditor(7)) // "zhong h|ao" -> deletes '4' (h)
+        assertEquals(5, longer.rawCaretBoundary)
+        assertEquals(T9DeleteOutcome.CHANGED, longer.deleteAtCaret())
+        assertEquals("966426", longer.rawInput)
+        assertEquals(4, longer.rawCaretBoundary)
+    }
+
+    @Test
+    fun midSpanDeleteCleansOrphanedLeadingAndDoubleDelimiters() {
+        // "6'" deleting '6' must not leave a stuck lone "'" at caret 0.
+        val lone = T9InputBuffer()
+        "6'".forEach { assertTrue(lone.append(it)) }
+        assertEquals("o'", lone.formatDisplayText("o", 1))
+        assertTrue(lone.syncCaretFromEditor(1)) // "o|'"
+        assertEquals(1, lone.rawCaretBoundary)
+        assertEquals(T9DeleteOutcome.CHANGED, lone.deleteAtCaret())
+        assertTrue(lone.isEmpty)
+        assertEquals("", lone.rawInput)
+        assertEquals(0, lone.rawCaretBoundary)
+
+        // "6'426" deleting '6' strips the orphaned leading delimiter.
+        val leading = T9InputBuffer()
+        "6'426".forEach { assertTrue(leading.append(it)) }
+        assertEquals("o hao", leading.formatDisplayText("o hao", 5))
+        assertTrue(leading.syncCaretFromEditor(1)) // "o| hao"
+        assertEquals(T9DeleteOutcome.CHANGED, leading.deleteAtCaret())
+        assertEquals("426", leading.rawInput)
+        assertEquals(0, leading.rawCaretBoundary)
+
+        // "64'4'26" deleting middle '4' collapses "''" into single "'".
+        val middle = T9InputBuffer()
+        "64'4'26".forEach { assertTrue(middle.append(it)) }
+        assertEquals("ni h an", middle.formatDisplayText("ni h an", 7))
+        assertTrue(middle.syncCaretFromEditor(4)) // "ni h| an"
+        assertEquals(4, middle.rawCaretBoundary)
+        assertEquals(T9DeleteOutcome.CHANGED, middle.deleteAtCaret())
+        assertEquals("64'26", middle.rawInput)
+        assertEquals(3, middle.rawCaretBoundary)
+    }
+
+    @Test
+    fun selectPinyinAndCyclePinyinFromMidSpanResetCaretToTailForUnwind() {
+        val cycled = T9InputBuffer()
+        "64426".forEach { assertTrue(cycled.append(it)) }
+        cycled.formatDisplayText("ni hao", 5)
+        assertTrue(cycled.syncCaretFromEditor(0)) // "|ni hao"
+        assertTrue(cycled.cyclePinyin())
+        assertTrue(cycled.isCaretAtTail())
+        assertEquals(6, cycled.caretIndex)
+        // Immediate Delete unwinds the cycled highlight instead of clamping at start.
+        assertEquals(T9DeleteOutcome.CHANGED, cycled.deleteAtCaret())
+        assertNull(cycled.lockedPinyinSpec)
+        assertEquals("64426", cycled.rawInput)
+
+        val locked = T9InputBuffer()
+        "64426".forEach { assertTrue(locked.append(it)) }
+        locked.formatDisplayText("ni hao", 5)
+        assertTrue(locked.syncCaretFromEditor(2)) // "ni| hao"
+        assertTrue(locked.selectPinyin(0))
+        assertTrue(locked.isCaretAtTail())
+        assertEquals(6, locked.caretIndex)
+        assertEquals(T9DeleteOutcome.CHANGED, locked.deleteAtCaret())
+        assertNull(locked.lockedPinyinSpec)
+        assertEquals("64426", locked.rawInput)
+    }
+
+    @Test
+    fun midSpanSuffixEditPreventsEarlierLockFromUnwindingOnTailDelete() {
+        val buffer = T9InputBuffer()
+        "64426".forEach { assertTrue(buffer.append(it)) }
+        assertTrue(buffer.selectPinyin(0)) // locks "mi" at rawLengthAtLock = 5
+        assertEquals("mi' gao", buffer.formatDisplayText("mi gao", 6))
+
+        // Delete '2' inside "gao" -> raw becomes "6446" while keeping "mi" locked.
+        assertTrue(buffer.syncCaretFromEditor(6)) // "mi' ga|o"
+        assertEquals(T9DeleteOutcome.CHANGED, buffer.deleteAtCaret())
+        assertEquals("6446", buffer.rawInput)
+        assertEquals("mi", buffer.lockedPinyinSpec)
+        assertEquals("mi'46", buffer.formatDisplayText(null, 0))
+
+        // Moving back to tail and pressing Delete must delete '6' before unwinding "mi".
+        assertTrue(buffer.syncCaretFromEditor(buffer.rimeInput.length))
+        assertTrue(buffer.isCaretAtTail())
+        assertEquals(T9DeleteOutcome.CHANGED, buffer.deleteAtCaret())
+        assertEquals("644", buffer.rawInput)
+        assertEquals("mi", buffer.lockedPinyinSpec)
     }
 
     @Test

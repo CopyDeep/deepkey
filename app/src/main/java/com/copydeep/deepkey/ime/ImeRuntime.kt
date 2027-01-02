@@ -204,7 +204,12 @@ internal class ImeRuntime(
             )
             inputSession?.replaceChineseEngine(engine)
             if (schemaOk) {
-                chineseInput.onEngineReady(buffered?.rawBuffer, buffered?.lockedPinyin)
+                chineseInput.onEngineReady(
+                    bufferedPinyin = buffered?.rawBuffer,
+                    lockedPinyin = buffered?.lockedPinyin,
+                    bufferedText = buffered?.text,
+                    bufferedCaretIndex = buffered?.caretIndex,
+                )
             } else {
                 composingSpan.reset()
                 if (buffered != null) inputController.finishComposing()

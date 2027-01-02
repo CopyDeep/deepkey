@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.5.1-007AFF" alt="v1.5.1">
+  <img src="https://img.shields.io/badge/version-v1.5.2-007AFF" alt="v1.5.2">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
@@ -19,7 +19,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 | Item | Details |
 |---|---|
-| **Version** | `v1.5.1` |
+| **Version** | `v1.5.2` |
 | **Package** | `com.copydeep.deepkey` |
 | **Android Support** | Android 9+ (`minSdk 28` / `targetSdk 36`) |
 | **ABI** | `arm64-v8a` (64-bit slab phones) |
@@ -47,7 +47,7 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 ### Bilingual English & Chinese Input
 - **English QWERTY**: letters / numbers / symbols planes with offline QuickType predictions (strictly static on empty fields, after spaces, and in email/URL fields so personal history never surfaces or learns unprompted), active-typing local word learning, raw-token cell, apostrophe-free contraction suggestions (`dont → don't`, `im → I'm`), fallback 1-edit spelling suggestions, and smart auto-capitalization (never auto-rewrites unchosen words).
 - **Chinese Full Pinyin (QWERTY)**: powered by `librime 1.19.0` and precompiled `rime-ice` (ready out of the box with no on-device compile); supports in-composing cursor editing and partial-selection undo, bidirectional `zh/z`, `ch/c`, `sh/s` and `en/eng`, `in/ing` fuzzy pinyin, touch-aware 26-key pinyin correction (adjacent-key and double-tap typos), mixed English input (all toggleable independently in Preferences), expandable candidate grid, prefix commits, and strictly static offline next-word prediction.
-- **Chinese 9-Key (T9)**: independently toggleable alongside Chinese QWERTY in **Keyboards** (English stays enabled; enable 0–2 Chinese layouts); supports portrait and split-pane landscape layouts, cascading pinyin locking and syllable cycling, 4-way flicks and cross long-press popups, punctuation tap cycling, and a numeric More page; also supports in-composing cursor positioning via tap or Spacebar trackpad, caret-aware delete/insert with whole-string requery (start-boundary guard; candidate selection resets the caret to the remaining pinyin end).
+- **Chinese 9-Key (T9)**: independently toggleable alongside Chinese QWERTY in **Keyboards** (English stays enabled; enable 0–2 Chinese layouts); supports portrait and split-pane landscape layouts, cascading pinyin locking and syllable cycling, 4-way flicks and cross long-press popups, punctuation tap cycling, and a numeric More page; also supports in-composing cursor positioning via tap or Spacebar trackpad, caret-aware delete/insert with whole-string requery (syllable-aligned across abbreviations and fuzzy pinyin; start-boundary guard; candidate selection, pinyin-bar locking, and syllable cycling reset the caret to the remaining pinyin end).
 - **Field-aware adaptation**: adapts keyboard layout, capitalization, predictions, and Return actions cleanly across password, email, URL, numeric/phone, multiline, and terminal fields.
 
 ### Gestures & Built-in Tools
@@ -61,11 +61,11 @@ A minimalist, 100% offline native Android Input Method Editor (IME) modeled on t
 
 ## Installation & Setup
 
-1. Download the latest APK (`deepkey-v1.5.1-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
+1. Download the latest APK (`deepkey-v1.5.2-arm64-v8a-release.apk`) from [Releases](https://github.com/CopyDeep/deepkey/releases).
 2. Open **DeepKey**, tap **Enable Keyboard** in Android Settings, and select DeepKey in the input method picker.
 3. Optional `adb` install (`--no-streaming` is required on some OEM ROMs such as ColorOS):
    ```bash
-   adb install --no-streaming -r deepkey-v1.5.1-arm64-v8a-release.apk
+   adb install --no-streaming -r deepkey-v1.5.2-arm64-v8a-release.apk
    adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
    adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
    ```

@@ -175,6 +175,8 @@ class T9Geom:
             return self._col_cx(col), self._row_cy(row)
         if k == "delete":
             return self._col_cx(4), self._row_cy(0)
+        if k in ("delimiter", "kaomoji"):
+            return self._col_cx(4), self._row_cy(1)
         if k == "space":
             return self._col_cx(2, col_span=2), self._row_cy(3)
         if k == "return":
@@ -185,6 +187,8 @@ class T9Geom:
             return self._col_cx(1), self._row_cy(3)
         if k == "punct":
             return self._col_cx(1), self._row_cy(0)
+        if k in ("123", "abc"):
+            return self._col_cx(0), self._row_cy(0)
         if k in ("cand0", "cand1"):
             x_pt = 24.0 if k == "cand0" else 80.0
             # Anchor to calibrated bottom spacing rather than the default constant.
@@ -192,6 +196,12 @@ class T9Geom:
                 self.bottom_area_px + (self.KEY_AREA_H_PT + self.CANDIDATE_BAR_H_PT * 0.5) * self.scale
             )
             return int(round(x_pt * self.scale)), int(round(y))
+        if k == "pinyin0":
+            y = self.h - (
+                self.bottom_area_px
+                + (self.KEY_AREA_H_PT + self.CANDIDATE_BAR_H_PT + self.PINYIN_BAR_H_PT * 0.5) * self.scale
+            )
+            return int(round(22.0 * self.scale)), int(round(y))
         raise ValueError(f"Unknown T9 key: {key}")
 
 
@@ -456,6 +466,62 @@ class DeepKeyRegressionRunner:
         assert self.client.get_state(include_events=False)["editor"]["text"] == "好"
         return "webview empty_composing recovery ok"
 
+    def test_a5_zh_selection_escape_mixed_case_english_and_mid_edit(self) -> str:
+        self.detect_and_set_mode(True)
+
+        # 1) Moving selection outside composing or forming a non-empty range ends composing.
+        self.prep("text_multiline_default", text="前", selection_start=1, selection_end=1)
+        self.type_keys("nihao", settle_s=0.20)
+        assert self.client.get_state(include_events=False)["editor"]["hasComposing"]
+        self.client.set_selection(0, 0)
+        time.sleep(0.18)
+        ed_out = self.client.get_state(include_events=False)["editor"]
+        assert not ed_out["hasComposing"] and ed_out["text"] == "前nihao", f"outside tap: {ed_out}"
+
+        self.prep("text_multiline_default")
+        self.type_keys("nihao", settle_s=0.20)
+        self.client.set_selection(1, 3)
+        time.sleep(0.18)
+        ed_range = self.client.get_state(include_events=False)["editor"]
+        assert not ed_range["hasComposing"] and ed_range["text"] == "nihao", f"range sel: {ed_range}"
+
+        # 2) Uppercase Latin commits pending pinyin literally (e.g. iOS).
+        self.prep("text_multiline_default")
+        self.tap_seq(["i", "shift", "o", "shift", "s"], sleep_between=0.05, settle_s=0.16)
+        ed_ios = self.client.get_state(include_events=False)["editor"]
+        assert not ed_ios["hasComposing"] and ed_ios["text"] == "iOS", f"mixed case got {ed_ios['text']!r}"
+
+        # 3) Mixed English: non-pinyin "wifi" -> "WiFi" in slot 0; legal short "ok" keeps Chinese first.
+        self.prep("text_multiline_default")
+        self.type_keys("wifi", settle_s=0.22)
+        self.tap_key("space", settle_s=0.18)
+        ed_wifi = self.client.get_state(include_events=False)["editor"]
+        assert not ed_wifi["hasComposing"] and ed_wifi["text"] == "WiFi", f"wifi got {ed_wifi['text']!r}"
+
+        self.prep("text_multiline_default")
+        self.type_keys("ok", settle_s=0.22)
+        self.tap_key("space", settle_s=0.18)
+        ed_ok = self.client.get_state(include_events=False)["editor"]
+        assert not ed_ok["hasComposing"] and ed_ok["text"].lower() != "ok" and len(ed_ok["text"]) > 0, (
+            f"short abbrev 'ok' should keep Chinese in slot 0, got {ed_ok['text']!r}"
+        )
+
+        # 4) Mid-span insert + delete inside QWERTY composing re-queries whole string cleanly.
+        self.prep("text_multiline_default")
+        self.type_keys("nihao", settle_s=0.20)
+        self.client.set_selection(2, 2)
+        time.sleep(0.18)
+        self.tap_key("m", settle_s=0.18)
+        ed_ins = self.client.get_state(include_events=False)["editor"]
+        assert ed_ins["composingText"] == "nimhao" and ed_ins["selectionStart"] == 3, f"ins={ed_ins}"
+        self.tap_key("delete", settle_s=0.18)
+        ed_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_del["composingText"] == "nihao" and ed_del["selectionStart"] == 2, f"del={ed_del}"
+        self.tap_key("space", settle_s=0.18)
+        ed_sp = self.client.get_state(include_events=False)["editor"]
+        assert not ed_sp["hasComposing"] and ed_sp["text"] == "你好", f"sp={ed_sp}"
+        return f"escape/range ok; iOS={ed_ios['text']!r}; wifi={ed_wifi['text']!r}; ok->{ed_ok['text']!r}; mid-edit->你好"
+
     # ======================== Group F: Chinese T9 (9-Key) Basic & Lightweight Cursor ========================
 
     def test_f1_t9_basic_space_return_confirm(self) -> str:
@@ -544,6 +610,238 @@ class DeepKeyRegressionRunner:
         )
         assert ed_track["selectionStart"] == 0, f"trackpad clamp caret={ed_track['selectionStart']}"
         return "partial select -> 你|ha caret=3 -> 你哈; trackpad clamp ni hao caret=0 preserved"
+
+    def test_f4_t9_abbrev_syllable_alignment_and_space_anchor(self) -> str:
+        self.detect_and_set_mode(True, layout="t9")
+
+        # 1) Abbrev-expanded "644426" -> "ni hai gan" (6 raw digits, 8 display letters):
+        #    tapping inside "gan" must delete 'g' (raw[3]), NOT saturate to tail 'n' (raw[5]).
+        self.prep("text_multiline_default")
+        self.type_keys("644426", settle_s=0.26)
+        ed0 = self.client.get_state(include_events=False)["editor"]
+        assert ed0["hasComposing"] and ed0["composingText"] == "ni hai gan", f"got {ed0['composingText']!r}"
+        self.client.set_selection(8, 8)  # "ni hai g|an"
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_del_g = self.client.get_state(include_events=False)["editor"]
+        assert ed_del_g["hasComposing"] and ed_del_g["composingText"] == "ni hao", (
+            f"expected deleting 'g' -> 'ni hao', got {ed_del_g['composingText']!r}"
+        )
+        assert ed_del_g["selectionStart"] == 4, f"expected caret=4 ('ni h|ao'), got {ed_del_g['selectionStart']}"
+
+        # 2) Tapping after "hai" (offset 6) deletes '4' (hai) and re-anchors caret BEFORE space (2),
+        #    rather than jumping across the space to 3.
+        self.prep("text_multiline_default")
+        self.type_keys("644426", settle_s=0.26)
+        self.client.set_selection(6, 6)  # "ni hai| gan"
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_del_hai = self.client.get_state(include_events=False)["editor"]
+        assert ed_del_hai["hasComposing"] and ed_del_hai["composingText"] == "ni hao", (
+            f"expected deleting 'hai' -> 'ni hao', got {ed_del_hai['composingText']!r}"
+        )
+        assert ed_del_hai["selectionStart"] == 2, (
+            f"expected caret=2 ('ni| hao', before space), got {ed_del_hai['selectionStart']}"
+        )
+
+        # 3) Tapping after 'a' in "gan" (offset 9) deletes 'a' (raw[4]='2'), not tail 'n' ('6').
+        self.prep("text_multiline_default")
+        self.type_keys("644426", settle_s=0.26)
+        self.client.set_selection(9, 9)  # "ni hai ga|n"
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_del_a = self.client.get_state(include_events=False)["editor"]
+        assert ed_del_a["hasComposing"] and ed_del_a["composingText"] != "ni hai ga", (
+            f"offset 9 must delete 'a', not tail 'n': {ed_del_a}"
+        )
+        assert ed_del_a["selectionStart"] < len(ed_del_a["composingText"]), (
+            f"caret should remain mid-span after deleting 'a': {ed_del_a}"
+        )
+
+        # 4) Pure 2-digit abbrev ("25": [abc][jkl] has zero 2-letter Mandarin syllables, so it
+        #    always expands into 2 spaced syllables such as "bu ke" / "bei jing"):
+        #    tapping right before the space deletes '2', leaving '5' (j/k/l) intact.
+        self.prep("text_multiline_default")
+        self.type_keys("25", settle_s=0.24)
+        ed_ab = self.client.get_state(include_events=False)["editor"]
+        comp_ab = ed_ab["composingText"]
+        assert ed_ab["hasComposing"] and " " in comp_ab and len(comp_ab) > 2, f"unexpected 25: {comp_ab!r}"
+        space_idx = comp_ab.index(" ")
+        self.client.set_selection(space_idx, space_idx)
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_ab_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_ab_del["hasComposing"] and ed_ab_del["selectionStart"] == 0, f"after 25 mid delete: {ed_ab_del}"
+        # Remaining single digit must be '5' (j/k/l), NOT '2' (a/b/c).
+        first_ch = ed_ab_del["composingText"][0].lower()
+        assert first_ch in ("j", "k", "l", "5"), f"deleted wrong digit for 25: remaining={ed_ab_del['composingText']!r}"
+        return f"ni hai g|an->ni hao(4); ni hai| gan->ni hao(2); 25({comp_ab})->del1->{ed_ab_del['composingText']}"
+
+    def test_f5_t9_delimiter_normalization_and_pinyin_lock_caret_rules(self) -> str:
+        self.detect_and_set_mode(True, layout="t9")
+
+        # 1) "6'" deleting '6' at offset 1 must clear composing cleanly (never trap lone "'").
+        self.prep("text_multiline_default")
+        self.tap_seq(["6", "delimiter"], sleep_between=0.10, settle_s=0.24)
+        ed_delim = self.client.get_state(include_events=False)["editor"]
+        assert ed_delim["hasComposing"] and ed_delim["composingText"].endswith("'"), f"6' got {ed_delim}"
+        self.client.set_selection(1, 1)
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.22)
+        ed_cleared = self.client.get_state(include_events=False)["editor"]
+        assert not ed_cleared["hasComposing"] and ed_cleared["text"] == "", (
+            f"deleting before lone delimiter must clear composing, got {ed_cleared}"
+        )
+
+        # 2) "6'426" deleting '6' before delimiter strips leading "'" cleanly -> "hao" at caret 0.
+        self.prep("text_multiline_default")
+        self.tap_seq(["6", "delimiter", "4", "2", "6"], sleep_between=0.06, settle_s=0.26)
+        ed_sep = self.client.get_state(include_events=False)["editor"]
+        assert ed_sep["hasComposing"] and " " in ed_sep["composingText"], f"6'426 got {ed_sep}"
+        first_space = ed_sep["composingText"].index(" ")
+        self.client.set_selection(first_space, first_space)
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_sep_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_sep_del["hasComposing"] and not ed_sep_del["composingText"].startswith("'"), (
+            f"leading delimiter leaked: {ed_sep_del}"
+        )
+        assert ed_sep_del["composingText"] == "hao" and ed_sep_del["selectionStart"] == 0, f"got {ed_sep_del}"
+
+        # 3) From caret=0, tapping「选拼音」resets caret to tail and immediate Delete unwinds it.
+        self.prep("text_multiline_default")
+        self.type_keys("64426", settle_s=0.24)
+        assert self.client.get_state(include_events=False)["editor"]["composingText"] == "ni hao"
+        self.client.set_selection(0, 0)
+        time.sleep(0.18)
+        self.tap_key("select_pinyin", settle_s=0.24)
+        ed_cyc = self.client.get_state(include_events=False)["editor"]
+        assert ed_cyc["hasComposing"] and "'" in ed_cyc["composingText"], f"cycle got {ed_cyc}"
+        assert ed_cyc["selectionStart"] == len(ed_cyc["composingText"]), (
+            f"cyclePinyin must reset caret to tail: {ed_cyc}"
+        )
+        self.tap_key("delete", settle_s=0.24)
+        ed_unw = self.client.get_state(include_events=False)["editor"]
+        assert ed_unw["hasComposing"] and ed_unw["composingText"] == "ni hao", (
+            f"Delete after cyclePinyin must unwind without deleting digits: {ed_unw}"
+        )
+
+        # 4) From mid-span, tapping pinyin bar option 0 resets caret to tail; after editing suffix,
+        #    moving to tail and deleting removes the trailing digit without prematurely unlocking "mi".
+        self.prep("text_multiline_default")
+        self.type_keys("64426", settle_s=0.24)
+        self.client.set_selection(2, 2)
+        time.sleep(0.18)
+        self.tap_key("pinyin0", settle_s=0.24)
+        ed_lock = self.client.get_state(include_events=False)["editor"]
+        assert ed_lock["hasComposing"] and ed_lock["composingText"].startswith("mi'"), f"pinyin0 got {ed_lock}"
+        assert ed_lock["selectionStart"] == len(ed_lock["composingText"]), f"pinyin0 caret: {ed_lock}"
+
+        # Delete '2' inside suffix ("mi' ga|o" -> offset len-1), then move to tail and press Delete.
+        self.client.set_selection(len(ed_lock["composingText"]) - 1, len(ed_lock["composingText"]) - 1)
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_suf_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_suf_del["hasComposing"] and ed_suf_del["composingText"].startswith("mi'"), (
+            f"suffix delete should keep mi' lock: {ed_suf_del}"
+        )
+        self.client.set_selection(len(ed_suf_del["composingText"]), len(ed_suf_del["composingText"]))
+        time.sleep(0.18)
+        self.tap_key("delete", settle_s=0.24)
+        ed_tail_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_tail_del["hasComposing"] and ed_tail_del["composingText"].startswith("mi'"), (
+            f"tail delete after suffix edit must trim suffix, not prematurely unlock mi': {ed_tail_del}"
+        )
+        return "6'->cleared; 6'426->hao(0); caret=0 cycle->tail->unwind; mi' suffix edit preserves lock on tail delete"
+
+    def test_f6_t9_hostile_fifo_rotation_punct_and_numeric_fallback(self) -> str:
+        self.detect_and_set_mode(True, layout="t9")
+
+        # 1) Hostile editor rejecting setSelection: T9 trackpad drag reconciles to tail,
+        #    and mid-span insert reconciles to tail before next Delete.
+        self.prep(
+            "text_multiline_default",
+            ic_policy={"rejectMethods": ["setSelection"], "nullContextMethods": ["getSurroundingText"]},
+        )
+        self.type_keys("64426", settle_s=0.24)
+        self.trackpad_drag_space(-300, hold_s=0.50, steps=6)
+        ed_rej = self.client.get_state(include_events=False)["editor"]
+        assert ed_rej["hasComposing"] and ed_rej["composingText"] == "ni hao" and ed_rej["selectionStart"] == 6, (
+            f"t9 hostile trackpad: {ed_rej}"
+        )
+        self.tap_key("delete", settle_s=0.24)
+        ed_rej_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_rej_del["hasComposing"] and ed_rej_del["composingText"] == "ni ha", (
+            f"t9 FIFO reconcile should delete tail '6' -> 'ni ha', got {ed_rej_del['composingText']!r}"
+        )
+
+        # Mid-span insert under rejected setSelection reconciles to tail before next Delete.
+        self.prep("text_multiline_default", ic_policy={"rejectMethods": ["setSelection"]})
+        self.type_keys("64426", settle_s=0.24)
+        self.client.set_selection(2, 2)
+        time.sleep(0.18)
+        self.tap_key("4", settle_s=0.26)
+        ed_mid_rej = self.client.get_state(include_events=False)["editor"]
+        assert ed_mid_rej["composingText"] == "ni hai gan" and ed_mid_rej["selectionStart"] == len("ni hai gan"), (
+            f"t9 mid-span rejected setSelection state: {ed_mid_rej}"
+        )
+        self.tap_key("delete", settle_s=0.24)
+        ed_mid_rej_del = self.client.get_state(include_events=False)["editor"]
+        assert ed_mid_rej_del["hasComposing"] and ed_mid_rej_del["composingText"] != "ni hao", (
+            f"reconciled tail delete should delete '6', not inserted '4': {ed_mid_rej_del}"
+        )
+
+        # 2) T9 rotation preserves mid-span caret & locked pinyin across P -> L -> P.
+        try:
+            self.client.set_orientation("portrait")
+            time.sleep(0.35)
+            self.prep("text_single_line")
+            self.type_keys("64426", settle_s=0.24)
+            self.client.set_selection(2, 2)
+            time.sleep(0.18)
+            self.client.set_orientation("landscape")
+            time.sleep(0.85)
+            ed_land = self.client.get_state(include_events=False)["editor"]
+            assert ed_land["hasComposing"] and ed_land["composingText"] == "ni hao" and ed_land["selectionStart"] == 2, (
+                f"T9 landscape lost composing/caret: {ed_land}"
+            )
+            self.client.set_orientation("portrait")
+            time.sleep(0.85)
+            ed_port = self.client.get_state(include_events=False)["editor"]
+            assert ed_port["hasComposing"] and ed_port["composingText"] == "ni hao" and ed_port["selectionStart"] == 2, (
+                f"T9 portrait return lost composing/caret: {ed_port}"
+            )
+            self.tap_key("space", settle_s=0.20)
+            assert self.client.get_state(include_events=False)["editor"]["text"] == "你好"
+        finally:
+            try:
+                self.client.set_orientation("unspecified")
+                time.sleep(0.35)
+            except Exception:
+                pass
+
+        # 3) T9 punctuation tap-cycling (",。?!") cycles ， -> 。 and confirms after timeout.
+        self.prep("text_multiline_default")
+        self.tap_seq(["punct", "punct"], sleep_between=0.12, settle_s=1.05)
+        ed_punct = self.client.get_state(include_events=False)["editor"]
+        assert not ed_punct["hasComposing"] and ed_punct["text"] == "。", f"t9 punct cycle got {ed_punct}"
+
+        # 4) Numeric HARD field from T9 falls back to English numeric plane and auto-restores T9 on leave.
+        self.prep("number_plain")
+        qx, qy = self.qwerty_geom.key_xy("q")
+        self.client.tap(qx, qy)
+        time.sleep(0.14)
+        ed_num = self.client.get_state(include_events=False)["editor"]
+        assert not ed_num["hasComposing"] and ed_num["text"] == "1", f"t9 numeric fallback got {ed_num}"
+        self.prep("text_multiline_default")
+        self.type_keys("64", settle_s=0.22)
+        ed_back = self.client.get_state(include_events=False)["editor"]
+        assert ed_back["hasComposing"] and ed_back["composingText"] == "ni", (
+            f"leaving numeric field must restore T9, got {ed_back}"
+        )
+        self.tap_key("delete", settle_s=0.06)
+        self.tap_key("delete", settle_s=0.06)
+        return "hostile FIFO->ni ha; T9 P->L->P ni|hao(2)->你好; punct->。; numeric->1->T9 restored"
 
     # ======================== Group B: Field Policy (HARD / SOFT / NONE) ========================
 
@@ -860,8 +1158,33 @@ class DeepKeyRegressionRunner:
         time.sleep(0.42)
         sens_inset = int(self.client.get_state(include_events=False)["geometry"]["imeBottomInsetPx"])
         assert sens_inset == base_inset, f"sens={sens_inset}, base={base_inset}"
+
+        # Interactive paste: tapping the floating capsule while Chinese composing commits
+        # the default candidate first, appends the clipped text, and collapses the capsule.
+        self.client.set_clipboard(text="DeepKeyPaste2027", sensitive=False)
+        time.sleep(0.50)
+        st_cap = self.client.get_state(include_events=False)
+        cap_inset = int(st_cap["geometry"]["imeBottomInsetPx"])
+        assert cap_inset > base_inset, f"paste capsule did not appear: cap={cap_inset}, base={base_inset}"
+        self.type_keys("nihao", settle_s=0.22)
+        screen_w = int(st_cap["geometry"]["screenWidthPx"])
+        screen_h = int(st_cap["geometry"]["screenHeightPx"])
+        paste_x = int(round(screen_w * 0.45))
+        paste_y = int(round(screen_h - base_inset - (cap_inset - base_inset) * 0.45))
+        self.client.tap(paste_x, paste_y)
+        time.sleep(0.32)
+        st_after = self.client.get_state(include_events=False)
+        ed_paste = st_after["editor"]
+        after_inset = int(st_after["geometry"]["imeBottomInsetPx"])
+        assert not ed_paste["hasComposing"] and ed_paste["text"] == "你好DeepKeyPaste2027", (
+            f"capsule paste got {ed_paste}"
+        )
+        assert after_inset == base_inset, f"capsule did not collapse after paste: {after_inset} vs {base_inset}"
         self.client.set_clipboard(clear=True)
-        return f"base={base_inset}px, normal={norm_inset}px (+{norm_inset - base_inset}px), pw={pw_inset}px, sens={sens_inset}px"
+        return (
+            f"base={base_inset}px, normal={norm_inset}px (+{norm_inset - base_inset}px), "
+            f"pw={pw_inset}px, sens={sens_inset}px, paste={ed_paste['text']!r}"
+        )
 
     def test_e3_rotation_recreate(self) -> str:
         self.detect_and_set_mode(True)
@@ -1009,6 +1332,36 @@ class DeepKeyRegressionRunner:
         )
         return f"{len(results)}/{len(all_fields)} catalog fields swept in 1 batch RPC ({res.get('elapsedMs')}ms device-side)"
 
+    def test_e5_three_layout_globe_cycle_and_composing_switch(self) -> str:
+        # Start from English QWERTY and verify fixed cycle: EN -> ZH_QWERTY -> ZH_T9 -> EN.
+        self.detect_and_set_mode(False, force_probe=True)
+        visited: List[str] = []
+        for expected in ("zh_qwerty", "zh_t9", "en"):
+            self.prep("text_multiline_default")
+            self.tap_key("globe", settle_s=0.26)
+            layout, chinese, inset = self._probe_layout_and_language()
+            self._set_active_geometry(layout, inset)
+            self.current_chinese = chinese
+            actual = "en" if not chinese else ("zh_t9" if layout == "t9" else "zh_qwerty")
+            visited.append(actual)
+            assert actual == expected, f"globe order mismatch: expected {expected}, got {actual} (visited={visited})"
+
+        # Switching language via Globe while composing commits typed letters literally.
+        self.detect_and_set_mode(True, layout="qwerty")
+        self.prep("text_multiline_default")
+        self.type_keys("nihao", settle_s=0.20)
+        self.tap_key("globe", settle_s=0.26)
+        ed_sw = self.client.get_state(include_events=False)["editor"]
+        assert not ed_sw["hasComposing"] and ed_sw["text"] == "nihao", (
+            f"globe during composing must commit literal letters, got {ed_sw}"
+        )
+        # Re-sync detected layout after manual globe tap.
+        layout, chinese, inset = self._probe_layout_and_language()
+        self._set_active_geometry(layout, inset)
+        self.current_chinese = chinese
+        assert chinese and layout == "t9", f"expected zh_t9 after globe from zh_qwerty, got {layout}/{chinese}"
+        return f"cycle={'->'.join(visited)}; composing globe->literal('nihao')->zh_t9"
+
 
 def check_logcat_crashes(serial: Optional[str] = None) -> List[str]:
     cmd = ["adb"] + (["-s", serial] if serial else []) + ["logcat", "-d", "-v", "brief", "*:E"]
@@ -1054,9 +1407,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             runner.run_case("A2", "中文全拼横线内光标 + 部分选词 + 删除撤销 + caret=0零编辑", runner.test_a2_zh_in_composing_cursor_partial_select_undo)
             runner.run_case("A3", "空格轨迹板横线内钳位 + 宿主cancel_composing触发器", runner.test_a3_zh_trackpad_clamp_and_cancel_trigger)
             runner.run_case("A4", "WebView空composing折叠恢复", runner.test_a4_webview_empty_composing)
+            runner.run_case("A5", "中文26键越界/选区退出 + 大小写混排 + 混输 + 串内插删", runner.test_a5_zh_selection_escape_mixed_case_english_and_mid_edit)
             runner.run_case("F1", "中文九宫格基础拼写 + 空格选定 + 回车确认", runner.test_f1_t9_basic_space_return_confirm)
             runner.run_case("F2", "中文九宫格串内点选光标 + 中间删除/插入 + 首端零IPC拦截", runner.test_f2_t9_mid_span_delete_insert_and_start_clamp)
             runner.run_case("F3", "中文九宫格轨迹板钳位 + 候选选词光标归末尾", runner.test_f3_t9_trackpad_caret_clamp_and_candidate_caret_reset)
+            runner.run_case("F4", "中文九宫格简拼音节级光标对齐 + 空格前锚定不跳格", runner.test_f4_t9_abbrev_syllable_alignment_and_space_anchor)
+            runner.run_case("F5", "中文九宫格显式分词符归一化 + 锁拼音/选拼音光标归尾与回退", runner.test_f5_t9_delimiter_normalization_and_pinyin_lock_caret_rules)
+            runner.run_case("F6", "中文九宫格敌意宿主FIFO + 旋转恢复 + 标点连击 + 数字框回落还原", runner.test_f6_t9_hostile_fifo_rotation_punct_and_numeric_fallback)
             runner.run_case("B1", "HARD锁英文 + 数字类直落数字页 + 离框自动还原中文", runner.test_b1_hard_lock_and_number_plane)
             runner.run_case("B2", "SOFT临时英文 + 地球键回切 + 密码/邮箱/URI屏蔽AutoCaps", runner.test_b2_soft_fallback_and_caps_conflicts)
             runner.run_case("B3", "NONE保持中文（直播间无类多行/未知类0xF/URI/音标）", runner.test_b3_none_keep_chinese_edge_classes)
@@ -1073,6 +1430,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             runner.run_case("E2", "剪贴板悬浮胶囊隐私隔离（普通/密码/敏感）", runner.test_e2_clipboard_capsule_privacy)
             runner.run_case("E3", "旋转Activity真实销毁重建恢复", runner.test_e3_rotation_recreate)
             runner.run_case("E4", "全量84个KeySlate目录字段单次batch极速遍历", runner.test_e4_batch_sweep_all_84_catalog_fields)
+            runner.run_case("E5", "三布局地球键固定顺序轮转 + 组词态切语言保留原文", runner.test_e5_three_layout_globe_cycle_and_composing_switch)
         finally:
             try:
                 runner.detect_and_set_mode(True, force_probe=True)
